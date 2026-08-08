@@ -31,8 +31,17 @@ namespace cfg {
 // FIRST-DRIVE CHECK: push forward on the stick —
 //   robot drives backward -> negate BOTH sides' signs
 //   robot spins in place  -> negate ONE side's signs
-inline constexpr int8_t LEFT_MOTOR_PORTS[] = {-10, -9, -8}; // front, middle, back
-inline constexpr int8_t RIGHT_MOTOR_PORTS[] = {7, 6, 5}; // front, middle, back
+//
+// MIDDLE MOTORS (ports 9 and 6) ARE 5.5W — 4x11W + 2x5.5W = the 55W
+// drivetrain cap (rule R11). 5.5W motors misreport encoder position inside
+// motor groups (LemLib issue #186), so everything that MEASURES distance uses
+// the 11W-only TRACKING_MOTOR_PORTS groups below; all 6 still DRIVE.
+inline constexpr int8_t LEFT_MOTOR_PORTS[] = {-10, -9, -8}; // front, middle(5.5W), back
+inline constexpr int8_t RIGHT_MOTOR_PORTS[] = {7, 6, 5}; // front, middle(5.5W), back
+
+// 11W motors only — used for odometry math, never for driving.
+inline constexpr int8_t LEFT_TRACKING_MOTOR_PORTS[] = {-10, -8};
+inline constexpr int8_t RIGHT_TRACKING_MOTOR_PORTS[] = {7, 5};
 
 inline constexpr float TRACK_WIDTH = 11.3; // in, left wheels to right wheels
 inline constexpr float DRIVE_WHEEL_DIAMETER = 3.25; // in, lemlib::Omniwheel::OLD_325
@@ -44,6 +53,12 @@ inline constexpr float HORIZONTAL_DRIFT = 2; // lemlib: 2 = all omnis, 8 = tract
 // Odometry pods + IMU
 // ---------------------------------------------------------------------------
 inline constexpr int IMU_PORT = 19;
+
+// The pods are OFF the robot right now (build issue). While false, LemLib
+// odometry runs from the 11W tracking motor groups + IMU instead of the pods
+// (no horizontal wheel -> sideways drift is invisible, expect lower accuracy).
+// Flip back to true when the pods are remounted.
+inline constexpr bool PODS_INSTALLED = false;
 
 // Negative port = rotation sensor reversed.
 // POD DIRECTION CHECK (watch the COMPARE tab pose): push the robot forward ->

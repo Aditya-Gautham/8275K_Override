@@ -26,6 +26,7 @@ void skills();
 
 // test / tuning routines
 void compareDrive();
+void driveDiag();
 void tuneLateral();
 void tuneAngular();
 void autonNone();

@@ -18,7 +18,20 @@
 
 namespace ui {
 
-enum Tab { TAB_SELECT = 0, TAB_HEALTH, TAB_COMPARE };
+enum Tab { TAB_SELECT = 0, TAB_HEALTH, TAB_MOTORS, TAB_COMPARE };
+
+/** Result of the "Drive Diag" auton — shown on the MOTORS tab. */
+struct DriveDiagResult {
+        bool valid = false;
+        float velLeft[3] = {0, 0, 0}; // rpm during the straight push (F, M, B)
+        float velRight[3] = {0, 0, 0};
+        float curLeft[3] = {0, 0, 0}; // mA during the push
+        float curRight[3] = {0, 0, 0};
+        float avgVelLeft = 0, avgVelRight = 0; // 11W motors only (5.5W scale oddly)
+        float headingDriftDegPerSec = 0; // + = veers right (CW), - = veers left
+};
+
+void publishDriveDiag(const DriveDiagResult& result);
 
 /** Start the UI task (call once from initialize, after devices exist). */
 void start();

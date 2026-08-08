@@ -111,10 +111,12 @@ void button(int x1, int y1, int x2, int y2, uint32_t fill, uint32_t text, const 
 // ---------------------------------------------------------------------------
 // tab bar
 // ---------------------------------------------------------------------------
+constexpr int TAB_COUNT = 4;
+
 void drawTabs() {
-    static const char* names[3] = {"SELECT", "HEALTH", "COMPARE"};
-    for (int i = 0; i < 3; i++) {
-        const int x1 = i * (SCREEN_W / 3), x2 = x1 + SCREEN_W / 3 - 1;
+    static const char* names[TAB_COUNT] = {"SELECT", "HEALTH", "MOTORS", "COMPARE"};
+    for (int i = 0; i < TAB_COUNT; i++) {
+        const int x1 = i * (SCREEN_W / TAB_COUNT), x2 = x1 + SCREEN_W / TAB_COUNT - 1;
         button(x1, 0, x2, TAB_H - 1, i == activeTab ? COL_PANEL : COL_BG,
                i == activeTab ? COL_TEXT : COL_DIM, names[i]);
     }
@@ -123,7 +125,7 @@ void drawTabs() {
 // ---------------------------------------------------------------------------
 // SELECT tab
 // ---------------------------------------------------------------------------
-constexpr int BTN_W = 225, BTN_H = 36, BTN_GAP = 6;
+constexpr int BTN_W = 225, BTN_H = 30, BTN_GAP = 4;
 
 void autonButtonRect(int i, int& x1, int& y1, int& x2, int& y2) {
     const int col = i % 2, row = i / 2;
@@ -184,12 +186,16 @@ void drawHealth() {
     allOk &= imuOk;
 
     // pods
-    const bool vOk = verticalEnc.is_installed();
-    healthRow(row++, vOk, "Vertical pod", vOk ? "installed" : "NOT DETECTED");
-    allOk &= vOk;
-    const bool hOk = horizontalEnc.is_installed();
-    healthRow(row++, hOk, "Horizontal pod", hOk ? "installed" : "NOT DETECTED");
-    allOk &= hOk;
+    if (cfg::PODS_INSTALLED) {
+        const bool vOk = verticalEnc.is_installed();
+        healthRow(row++, vOk, "Vertical pod", vOk ? "installed" : "NOT DETECTED");
+        allOk &= vOk;
+        const bool hOk = horizontalEnc.is_installed();
+        healthRow(row++, hOk, "Horizontal pod", hOk ? "installed" : "NOT DETECTED");
+        allOk &= hOk;
+    } else {
+        healthRow(row++, true, "Pods", "removed — motor-encoder odom (config.hpp)");
+    }
 
     // distance sensors
     for (int i = 0; i < cfg::DS_COUNT; i++) {
@@ -217,6 +223,110 @@ void drawHealth() {
     pen(allOk ? COL_GOOD : COL_BAD);
     pros::screen::fill_rect(8, SCREEN_H - 36, SCREEN_W - 8, SCREEN_H - 6);
     label(16, SCREEN_H - 30, 0x000000, allOk ? "ALL SYSTEMS GO" : "FIX FAILURES BEFORE QUEUING");
+}
+
+// ---------------------------------------------------------------------------
+// MOTORS tab — live per-motor data + last Drive Diag result
+// ---------------------------------------------------------------------------
+DriveDiagResult diagResult;
+
+/** one live motor row; returns the motor's velocity (0 if unplugged) */
+float motorRow(int y, const char* name, bool is55W, double vel, int32_t cur, double temp) {
+    const bool ok = cur != PROS_ERR && std::isfinite(vel);
+    pen(ok ? COL_GOOD : COL_BAD);
+    pros::screen::fill_circle(12, y + 6, 5);
+    if (!ok) {
+        label(24, y, COL_BAD, "%-6s UNPLUGGED / NO DATA", name);
+        return 0;
+    }
+    label(24, y, is55W ? COL_WARN : COL_TEXT, "%-6s %5.0frpm %5ldmA %3.0fC%s", name, vel, long(cur),
+          temp, is55W ? " 5.5W" : "");
+    return float(vel);
+}
+
+void drawMotors() {
+    const std::vector<double> lv = leftMotors.get_actual_velocity_all();
+    const std::vector<double> rv = rightMotors.get_actual_velocity_all();
+    const std::vector<std::int32_t> lc = leftMotors.get_current_draw_all();
+    const std::vector<std::int32_t> rc = rightMotors.get_current_draw_all();
+    const std::vector<double> lt = leftMotors.get_temperature_all();
+    const std::vector<double> rt = rightMotors.get_temperature_all();
+
+    static const char* posName[3] = {"front", "mid", "back"};
+    int y = TAB_H + 6;
+    label(6, y, COL_TEXT, "LEFT  (ports 10/9/8)");
+    label(246, y, COL_TEXT, "RIGHT (ports 7/6/5)");
+    y += 16;
+    for (int i = 0; i < 3; i++) {
+        char n[12];
+        snprintf(n, sizeof(n), "L-%s", posName[i]);
+        if (i < (int)lv.size()) motorRow(y, n, i == 1, lv[i], lc[i], lt[i]);
+        snprintf(n, sizeof(n), "R-%s", posName[i]);
+        pros::screen::set_pen(pros::Color(COL_TEXT));
+        if (i < (int)rv.size()) {
+            const bool ok = rc[i] != PROS_ERR && std::isfinite(rv[i]);
+            pen(ok ? COL_GOOD : COL_BAD);
+            pros::screen::fill_circle(252, y + 6, 5);
+            if (ok)
+                label(264, y, i == 1 ? COL_WARN : COL_TEXT, "%-6s %5.0frpm %5ldmA %3.0fC%s", n,
+                      rv[i], long(rc[i]), rt[i], i == 1 ? " 5.5W" : "");
+            else label(264, y, COL_BAD, "%-6s UNPLUGGED / NO DATA", n);
+        }
+        y += 17;
+    }
+    y += 6;
+    label(6, y, COL_DIM, "5.5W rows: readings can scale oddly (known VEXos quirk)");
+    y += 20;
+
+    if (!diagResult.valid) {
+        label(6, y, COL_DIM, "Run the 'Drive Diag' auton for the straight-line test:");
+        y += 15;
+        label(6, y, COL_DIM, "it pushes forward 2s and measures every motor + IMU drift.");
+        return;
+    }
+
+    const DriveDiagResult& d = diagResult;
+    label(6, y, COL_TEXT, "DRIVE DIAG  (straight push, 11W avgs)");
+    y += 16;
+    const float mismatch = d.avgVelLeft - d.avgVelRight;
+    label(6, y, std::fabs(mismatch) > 15 ? COL_BAD : COL_GOOD, "L %4.0frpm  R %4.0frpm  (L-R %+4.0f)",
+          d.avgVelLeft, d.avgVelRight, mismatch);
+    y += 16;
+    label(6, y, std::fabs(d.headingDriftDegPerSec) > 2 ? COL_BAD : COL_GOOD,
+          "heading drift %+5.1f deg/s (%s)", d.headingDriftDegPerSec,
+          d.headingDriftDegPerSec < -0.5f ? "veers LEFT"
+                                          : (d.headingDriftDegPerSec > 0.5f ? "veers RIGHT" : "straight"));
+    y += 16;
+    for (int i = 0; i < 3; i++) {
+        label(6, y, COL_DIM, "L-%-5s %4.0frpm %5.0fmA   R-%-5s %4.0frpm %5.0fmA", posName[i],
+              d.velLeft[i], d.curLeft[i], posName[i], d.velRight[i], d.curRight[i]);
+        y += 14;
+    }
+    // simple automated hints
+    y += 4;
+    auto hint = [&y](uint32_t color, const char* fmt, const char* arg) {
+        label(6, y, color, fmt, arg);
+        y += 14;
+    };
+    // a motor is suspect if it barely moves, or spins against its own side.
+    // references are the 11W side averages (the 5.5W scale differently).
+    const float magL = std::fabs(d.avgVelLeft), magR = std::fabs(d.avgVelRight);
+    for (int i = 0; i < 3 && (magL > 1 || magR > 1); i++) {
+        char m[16];
+        snprintf(m, sizeof(m), "L-%s", posName[i]);
+        if (magL > 1 && std::fabs(d.velLeft[i]) < 0.2f * magL)
+            hint(COL_BAD, "HINT: %s barely moving — dead/loose?", m);
+        else if (d.velLeft[i] * d.avgVelLeft < 0)
+            hint(COL_BAD, "HINT: %s spinning BACKWARD — reversed?", m);
+        snprintf(m, sizeof(m), "R-%s", posName[i]);
+        if (magR > 1 && std::fabs(d.velRight[i]) < 0.2f * magR)
+            hint(COL_BAD, "HINT: %s barely moving — dead/loose?", m);
+        else if (d.velRight[i] * d.avgVelRight < 0)
+            hint(COL_BAD, "HINT: %s spinning BACKWARD — reversed?", m);
+    }
+    if (std::fabs(mismatch) > 15)
+        hint(COL_WARN, "HINT: %s side slower at equal voltage -> check friction there",
+             mismatch < 0 ? "LEFT" : "RIGHT");
 }
 
 // ---------------------------------------------------------------------------
@@ -369,8 +479,8 @@ void uiTask() {
         if (pressed && !wasPressed) {
             uiMutex.take(TIMEOUT_MAX);
             if (touch.y < TAB_H) {
-                const int tab = touch.x / (SCREEN_W / 3);
-                activeTab = Tab(tab < 0 ? 0 : (tab > 2 ? 2 : tab));
+                const int tab = touch.x / (SCREEN_W / TAB_COUNT);
+                activeTab = Tab(tab < 0 ? 0 : (tab >= TAB_COUNT ? TAB_COUNT - 1 : tab));
             } else if (activeTab == TAB_SELECT) {
                 // lock the selector once the match is running
                 if (!pros::competition::is_connected() || pros::competition::is_disabled())
@@ -390,6 +500,7 @@ void uiTask() {
         switch (activeTab) {
             case TAB_SELECT: drawSelect(); break;
             case TAB_HEALTH: drawHealth(); break;
+            case TAB_MOTORS: drawMotors(); break;
             case TAB_COMPARE: drawCompare(); break;
         }
         uiMutex.give();
@@ -421,6 +532,12 @@ void takeSnapshot() {
     const DistanceOdom::Divergence div = distanceOdom.getDivergence();
     snapshot.divergence = div.dist;
     snapshot.valid = true;
+}
+
+void publishDriveDiag(const DriveDiagResult& result) {
+    uiMutex.take(TIMEOUT_MAX);
+    diagResult = result;
+    uiMutex.give();
 }
 
 } // namespace ui

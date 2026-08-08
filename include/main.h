@@ -47,6 +47,8 @@ extern lemlib::Chassis chassis;
 extern pros::Imu imu;
 extern pros::Rotation verticalEnc;
 extern pros::Rotation horizontalEnc;
+extern pros::MotorGroup leftMotors;
+extern pros::MotorGroup rightMotors;
 extern DistanceOdom distanceOdom;
 
 namespace robot {

@@ -1,5 +1,7 @@
 #include "autons.h"
 
+#include <cmath>
+
 #include "main.h"
 #include "pros/rtos.hpp"
 #include "robot/distance_odom.hpp"
@@ -97,6 +99,63 @@ void compareDrive() {
     ui::takeSnapshot(); // freeze final estimates on the COMPARE tab
 }
 
+/**
+ * Straight-line drive diagnosis — answers "why does it curve?" with numbers.
+ * Pushes both sides at equal voltage (open loop: no PID, no odometry, no
+ * curves involved) for ~2s, measuring every motor's velocity + current and
+ * the IMU heading drift. Results + automated hints land on the MOTORS tab.
+ * Run it with ~8 feet of clear space in front of the robot.
+ */
+void driveDiag() {
+    ui::DriveDiagResult r {};
+    chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
+
+    chassis.setDrive(6000, 6000); // 50% voltage, both sides identical
+    pros::delay(400); // let it spin up before measuring
+
+    const double h1 = imu.get_rotation();
+    double vl[3] = {0}, vr[3] = {0}, cl[3] = {0}, cr[3] = {0};
+    int nl[3] = {0}, nr[3] = {0};
+    const int SAMPLES = 30; // 30 x 50ms = 1.5s measurement window
+    for (int t = 0; t < SAMPLES; t++) {
+        const std::vector<double> lv = leftMotors.get_actual_velocity_all();
+        const std::vector<double> rv = rightMotors.get_actual_velocity_all();
+        const std::vector<std::int32_t> lc = leftMotors.get_current_draw_all();
+        const std::vector<std::int32_t> rc = rightMotors.get_current_draw_all();
+        for (int i = 0; i < 3; i++) {
+            if (i < (int)lv.size() && std::isfinite(lv[i]) && lc[i] != PROS_ERR) {
+                vl[i] += lv[i];
+                cl[i] += lc[i];
+                nl[i]++;
+            }
+            if (i < (int)rv.size() && std::isfinite(rv[i]) && rc[i] != PROS_ERR) {
+                vr[i] += rv[i];
+                cr[i] += rc[i];
+                nr[i]++;
+            }
+        }
+        pros::delay(50);
+    }
+    const double h2 = imu.get_rotation();
+    chassis.setDrive(0, 0);
+
+    for (int i = 0; i < 3; i++) {
+        r.velLeft[i] = nl[i] ? float(vl[i] / nl[i]) : 0;
+        r.curLeft[i] = nl[i] ? float(cl[i] / nl[i]) : 0;
+        r.velRight[i] = nr[i] ? float(vr[i] / nr[i]) : 0;
+        r.curRight[i] = nr[i] ? float(cr[i] / nr[i]) : 0;
+    }
+    // side averages from the 11W motors only (front + back) — the 5.5W
+    // middles report on their own scale and would poison the comparison
+    r.avgVelLeft = (r.velLeft[0] + r.velLeft[2]) / 2;
+    r.avgVelRight = (r.velRight[0] + r.velRight[2]) / 2;
+    r.headingDriftDegPerSec = float((h2 - h1) / (SAMPLES * 0.05));
+    r.valid = true;
+
+    ui::publishDriveDiag(r);
+    ui::setTab(ui::TAB_MOTORS);
+}
+
 /** Drive 24" out and back. Tune cfg lateral PID until it settles fast, no overshoot. */
 void tuneLateral() {
     chassis.setPose(0, 0, 0);
@@ -132,6 +191,7 @@ const AutonRoutine AUTON_LIST[] = {
     {"Right Qual", rightQual},
     {"Skills", skills},
     {"Compare Drive", compareDrive},
+    {"Drive Diag", driveDiag},
     {"Tune Lateral", tuneLateral},
     {"Tune Angular", tuneAngular},
     {"None", autonNone},

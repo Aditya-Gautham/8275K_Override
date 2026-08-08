@@ -19,6 +19,16 @@ pros::MotorGroup rightMotors(
     std::vector<std::int8_t>(std::begin(cfg::RIGHT_MOTOR_PORTS), std::end(cfg::RIGHT_MOTOR_PORTS)),
     pros::MotorGearset::blue);
 
+// 11W-only groups for odometry math — the 5.5W middles misreport position
+// inside motor groups (LemLib #186), so they never feed a measurement.
+pros::MotorGroup leftTracking(std::vector<std::int8_t>(std::begin(cfg::LEFT_TRACKING_MOTOR_PORTS),
+                                                       std::end(cfg::LEFT_TRACKING_MOTOR_PORTS)),
+                              pros::MotorGearset::blue);
+pros::MotorGroup rightTracking(
+    std::vector<std::int8_t>(std::begin(cfg::RIGHT_TRACKING_MOTOR_PORTS),
+                             std::end(cfg::RIGHT_TRACKING_MOTOR_PORTS)),
+    pros::MotorGearset::blue);
+
 pros::Imu imu(cfg::IMU_PORT);
 
 pros::Rotation verticalEnc(cfg::VERTICAL_POD_PORT);
@@ -27,6 +37,12 @@ pros::Rotation horizontalEnc(cfg::HORIZONTAL_POD_PORT);
 lemlib::TrackingWheel vertical(&verticalEnc, cfg::POD_WHEEL_DIAMETER, cfg::VERTICAL_POD_OFFSET);
 lemlib::TrackingWheel horizontal(&horizontalEnc, cfg::POD_WHEEL_DIAMETER,
                                  cfg::HORIZONTAL_POD_OFFSET);
+
+// pods-removed fallback: left/right 11W motor encoders as tracking wheels
+lemlib::TrackingWheel motorTrackLeft(&leftTracking, cfg::DRIVE_WHEEL_DIAMETER,
+                                     -cfg::TRACK_WIDTH / 2, cfg::DRIVE_WHEEL_RPM);
+lemlib::TrackingWheel motorTrackRight(&rightTracking, cfg::DRIVE_WHEEL_DIAMETER,
+                                      cfg::TRACK_WIDTH / 2, cfg::DRIVE_WHEEL_RPM);
 
 // distance sensors, indexed by cfg::DistanceSensorId (F, B, L, R)
 pros::Distance distanceFront(cfg::DISTANCE_SENSORS[cfg::DS_FRONT].port);
@@ -99,10 +115,12 @@ lemlib::ControllerSettings angularController180(1.59, 0, 11, 0, 2, 200, 4, 250, 
 // heading hold for the alternate lateral controller
 lemlib::ControllerSettings headingControllerCurve(3, 0, 30, 0, 1, 100, 2, 500, 0);
 
-lemlib::OdomSensors sensors(&vertical, // vertical tracking wheel
-                            nullptr, // second vertical: none
-                            &horizontal, // horizontal tracking wheel
-                            nullptr, // second horizontal: none
+// with pods: vertical + horizontal tracking wheels
+// without:   left/right 11W motor-encoder wheels, no horizontal tracking
+lemlib::OdomSensors sensors(cfg::PODS_INSTALLED ? &vertical : &motorTrackLeft,
+                            cfg::PODS_INSTALLED ? nullptr : &motorTrackRight,
+                            cfg::PODS_INSTALLED ? &horizontal : nullptr,
+                            nullptr, // second horizontal: never
                             &imu,
                             &distanceLeft, &distanceRight, &distanceFront, &distanceBack);
 
@@ -115,7 +133,7 @@ lemlib::Chassis chassis(drivetrain, linearController, angularController, heading
                         angularController180, headingControllerCurve, sensors, &throttleCurve,
                         &steerCurve);
 
-DistanceOdom distanceOdom(&imu, &leftMotors, &rightMotors, kDistanceSensors);
+DistanceOdom distanceOdom(&imu, &leftTracking, &rightTracking, kDistanceSensors);
 
 // ===========================================================================
 // Competition callbacks
@@ -137,7 +155,7 @@ void autonomous() {
     ui::setTab(ui::TAB_COMPARE); // watch both estimators + resets live
 
     // refuse to run a pod-based auton with a dead pod — the pose would be garbage
-    if (!verticalEnc.is_installed() || !horizontalEnc.is_installed()) {
+    if (cfg::PODS_INSTALLED && (!verticalEnc.is_installed() || !horizontalEnc.is_installed())) {
         controller.rumble("---");
         return;
     }
