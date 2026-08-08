@@ -65,7 +65,9 @@ lemlib::Drivetrain drivetrain(&leftMotors, &rightMotors, cfg::TRACK_WIDTH,
                               cfg::HORIZONTAL_DRIFT);
 
 // lateral motion controller
-lemlib::ControllerSettings linearController(3.94, // kP
+// auto-tune pass 1 (2026-08-08): every P step up to 6.38 improved with zero
+// overshoot — optimum is at or above this; pass 2 climbs further.
+lemlib::ControllerSettings linearController(6.38, // kP
                                             0, // kI
                                             4, // kD
                                             0, // anti windup

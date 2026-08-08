@@ -347,10 +347,11 @@ void tuneLateral() {
     fflush(stdout);
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD); // match auton conditions
 
-    // Phase 1 — P ladder at stable baseline damping; the Push Back carry-over
-    // (3.94) sits mid-ladder so the search brackets it from both sides.
+    // Phase 1 — P ladder at stable baseline damping. Pass-1 result (6.38)
+    // seeds the ladder: every rung below it improved monotonically with zero
+    // overshoot, so this pass climbs until the bounce point actually appears.
     constexpr float D_BASE = 4;
-    const float pLadder[] = {2.6f, 3.2f, 3.94f, 4.8f, 5.8f};
+    const float pLadder[] = {6.38f, 7.3f, 8.4f, 9.7f, 11.2f};
     float bestP = pLadder[0], bestScore = 1e9f;
     for (float p : pLadder) {
         const CandResult r = tryLateralGains(p, D_BASE);
