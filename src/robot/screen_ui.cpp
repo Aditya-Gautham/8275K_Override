@@ -135,6 +135,23 @@ void autonButtonRect(int i, int& x1, int& y1, int& x2, int& y2) {
     y2 = y1 + BTN_H;
 }
 
+// bottom row: alliance toggle (left half) + RUN button (right half)
+constexpr int BAR_Y1 = SCREEN_H - 40, BAR_Y2 = SCREEN_H - 6;
+constexpr int RUN_X1 = SCREEN_W / 2 + 4;
+
+bool testRunning = false; // a RUN-button routine is executing
+
+void runSelectedAuton() {
+    if (testRunning) return;
+    testRunning = true;
+    // countdown so hands are clear before the robot moves
+    controller.rumble("- -");
+    pros::delay(2000);
+    if (autonIndex >= 0 && autonIndex < AUTON_COUNT) AUTON_LIST[autonIndex].run();
+    chassis.setDrive(0, 0);
+    testRunning = false;
+}
+
 void drawSelect() {
     for (int i = 0; i < AUTON_COUNT; i++) {
         int x1, y1, x2, y2;
@@ -143,9 +160,16 @@ void drawSelect() {
         button(x1, y1, x2, y2, sel ? (allianceRed ? COL_RED : COL_BLUE) : COL_PANEL,
                sel ? COL_TEXT : COL_DIM, AUTON_LIST[i].name);
     }
-    // alliance toggle across the bottom
-    button(8, SCREEN_H - 40, SCREEN_W - 8, SCREEN_H - 6, allianceRed ? COL_RED : COL_BLUE,
-           COL_TEXT, allianceRed ? "ALLIANCE: RED  (tap to switch)" : "ALLIANCE: BLUE  (tap to switch)");
+    button(8, BAR_Y1, SCREEN_W / 2 - 4, BAR_Y2, allianceRed ? COL_RED : COL_BLUE, COL_TEXT,
+           allianceRed ? "ALLIANCE: RED" : "ALLIANCE: BLUE");
+    // RUN: only without field control (a comp switch/field runs autons itself)
+    if (testRunning) {
+        button(RUN_X1, BAR_Y1, SCREEN_W - 8, BAR_Y2, COL_WARN, 0x000000, "RUNNING...");
+    } else if (pros::competition::is_connected()) {
+        button(RUN_X1, BAR_Y1, SCREEN_W - 8, BAR_Y2, COL_BG, COL_DIM, "RUN (use field ctrl)");
+    } else {
+        button(RUN_X1, BAR_Y1, SCREEN_W - 8, BAR_Y2, COL_GOOD, 0x000000, "RUN (2s delay)");
+    }
 }
 
 void touchSelect(int x, int y) {
@@ -157,7 +181,12 @@ void touchSelect(int x, int y) {
             return;
         }
     }
-    if (inRect(x, y, 8, SCREEN_H - 40, SCREEN_W - 8, SCREEN_H - 6)) allianceRed = !allianceRed;
+    if (inRect(x, y, 8, BAR_Y1, SCREEN_W / 2 - 4, BAR_Y2)) {
+        allianceRed = !allianceRed;
+    } else if (inRect(x, y, RUN_X1, BAR_Y1, SCREEN_W - 8, BAR_Y2)) {
+        if (!pros::competition::is_connected() && !testRunning)
+            new pros::Task(runSelectedAuton, "test-auton");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -525,6 +554,8 @@ void setTab(Tab tab) {
 int selectedAutonIndex() { return autonIndex; }
 
 bool isRedAlliance() { return allianceRed; }
+
+bool testAutonActive() { return testRunning; }
 
 void takeSnapshot() {
     snapshot.pods = chassis.getPose();

@@ -43,6 +43,7 @@ void opcontrol(void);
 class DistanceOdom;
 
 // global devices (defined in main.cpp)
+extern pros::Controller controller;
 extern lemlib::Chassis chassis;
 extern pros::Imu imu;
 extern pros::Rotation verticalEnc;

@@ -48,4 +48,8 @@ bool isRedAlliance();
 /** Freeze the current compare numbers into the snapshot row (also on touch). */
 void takeSnapshot();
 
+/** True while a routine started from the SELECT tab's RUN button is running.
+ * opcontrol must not command the drivetrain while this is set. */
+bool testAutonActive();
+
 } // namespace ui

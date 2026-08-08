@@ -170,6 +170,12 @@ void opcontrol() {
 
     uint32_t lastHud = 0;
     while (true) {
+        // a SELECT-tab RUN routine owns the drivetrain — don't fight it
+        if (ui::testAutonActive()) {
+            pros::delay(50);
+            continue;
+        }
+
         // drive — joystick layout selected by cfg::DRIVE_SCHEME (config.hpp)
         if (cfg::DRIVE_SCHEME == cfg::DriveScheme::TANK) {
             chassis.tank(controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y),
