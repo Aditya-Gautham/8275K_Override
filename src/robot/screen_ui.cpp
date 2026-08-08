@@ -178,7 +178,9 @@ void drawHealth() {
     const double rot = imu.get_rotation();
     const bool imuOk = !imu.is_calibrating() && rot != PROS_ERR_F && !std::isinf(rot) && !std::isnan(rot);
     snprintf(detail, sizeof(detail), imu.is_calibrating() ? "calibrating..." : "rot %.1f deg", rot);
-    healthRow(row++, imuOk, "IMU (port 7)", detail);
+    char imuName[24];
+    snprintf(imuName, sizeof(imuName), "IMU (port %d)", cfg::IMU_PORT);
+    healthRow(row++, imuOk, imuName, detail);
     allOk &= imuOk;
 
     // pods

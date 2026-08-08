@@ -26,9 +26,13 @@ namespace cfg {
 // ---------------------------------------------------------------------------
 // Drivetrain
 // ---------------------------------------------------------------------------
-// Negative port = motor reversed (PROS convention).
-inline constexpr int8_t LEFT_MOTOR_PORTS[] = {-3, -16, -6};
-inline constexpr int8_t RIGHT_MOTOR_PORTS[] = {1, 13, 2};
+// Negative port = motor reversed (PROS convention). All left motors spin one
+// way, all right motors the other, so exactly one side is reversed here.
+// FIRST-DRIVE CHECK: push forward on the stick —
+//   robot drives backward -> negate BOTH sides' signs
+//   robot spins in place  -> negate ONE side's signs
+inline constexpr int8_t LEFT_MOTOR_PORTS[] = {-10, -9, -8}; // front, middle, back
+inline constexpr int8_t RIGHT_MOTOR_PORTS[] = {7, 6, 5}; // front, middle, back
 
 inline constexpr float TRACK_WIDTH = 11.3; // in, left wheels to right wheels
 inline constexpr float DRIVE_WHEEL_DIAMETER = 3.25; // in, lemlib::Omniwheel::OLD_325
@@ -39,11 +43,14 @@ inline constexpr float HORIZONTAL_DRIFT = 2; // lemlib: 2 = all omnis, 8 = tract
 // ---------------------------------------------------------------------------
 // Odometry pods + IMU
 // ---------------------------------------------------------------------------
-inline constexpr int IMU_PORT = 7;
+inline constexpr int IMU_PORT = 19;
 
 // Negative port = rotation sensor reversed.
-inline constexpr int VERTICAL_POD_PORT = -17;
-inline constexpr int HORIZONTAL_POD_PORT = -14;
+// POD DIRECTION CHECK (watch the COMPARE tab pose): push the robot forward ->
+// pods Y must increase; rotate/push so the horizontal wheel rolls right ->
+// X term must behave. If an axis moves backward, negate that port.
+inline constexpr int VERTICAL_POD_PORT = 1;
+inline constexpr int HORIZONTAL_POD_PORT = 4;
 
 inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 inline constexpr float VERTICAL_POD_OFFSET = -0.95; // in, left of tracking center = negative
@@ -71,10 +78,10 @@ enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 
 inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
     // port   x      y      angle   height
-    {9, 0.0, 6.0, 0, 6.0}, // FRONT  (VERIFY x/y/height)
-    {15, 0.0, -6.0, 180, 6.0}, // BACK   (NEW SENSOR — set real port + mount)
-    {20, -2.88, 0.0, 270, 6.0}, // LEFT   (VERIFY x/y/height)
-    {8, 3.00, 0.0, 90, 6.0}, // RIGHT  (VERIFY x/y/height)
+    {17, 0.0, 6.0, 0, 6.0}, // FRONT  (MEASURE x/y/height to the lens)
+    {18, 0.0, -6.0, 180, 6.0}, // BACK   (MEASURE x/y/height to the lens)
+    {3, -2.88, 0.0, 270, 6.0}, // LEFT   (MEASURE x/y/height to the lens)
+    {2, 3.00, 0.0, 90, 6.0}, // RIGHT  (MEASURE x/y/height to the lens)
 };
 
 inline constexpr const char* DISTANCE_SENSOR_NAMES[DS_COUNT] = {"F", "B", "L", "R"};
@@ -126,6 +133,17 @@ inline constexpr int UPDATE_PERIOD_MS = 10;
 // ---------------------------------------------------------------------------
 // Driver control
 // ---------------------------------------------------------------------------
+/**
+ * Joystick layout — change DRIVE_SCHEME and rebuild to switch:
+ *   ARCADE_LEFT   single stick: left Y = throttle, left X = steer (default)
+ *   ARCADE_RIGHT  single stick: right Y = throttle, right X = steer
+ *   SPLIT_ARCADE  left Y = throttle, right X = steer
+ *   TANK          left Y = left side, right Y = right side
+ */
+enum class DriveScheme { ARCADE_LEFT, ARCADE_RIGHT, SPLIT_ARCADE, TANK };
+
+inline constexpr DriveScheme DRIVE_SCHEME = DriveScheme::ARCADE_LEFT;
+
 inline constexpr int JOYSTICK_DEADBAND = 7; // out of 127, applied to throttle
 
 } // namespace cfg

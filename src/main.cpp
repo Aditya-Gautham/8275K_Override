@@ -152,11 +152,29 @@ void opcontrol() {
 
     uint32_t lastHud = 0;
     while (true) {
-        // drive
-        int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
-        const int steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_X);
-        if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
-        chassis.arcade(throttle, steer);
+        // drive — joystick layout selected by cfg::DRIVE_SCHEME (config.hpp)
+        if (cfg::DRIVE_SCHEME == cfg::DriveScheme::TANK) {
+            chassis.tank(controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y),
+                         controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_Y));
+        } else {
+            int throttle = 0, steer = 0;
+            switch (cfg::DRIVE_SCHEME) {
+                case cfg::DriveScheme::ARCADE_LEFT: // single stick, left
+                    throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
+                    steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_X);
+                    break;
+                case cfg::DriveScheme::ARCADE_RIGHT: // single stick, right
+                    throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_Y);
+                    steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
+                    break;
+                default: // SPLIT_ARCADE
+                    throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
+                    steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
+                    break;
+            }
+            if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
+            chassis.arcade(throttle, steer);
+        }
 
         // comparison-tool shortcuts
         if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_X)) ui::takeSnapshot();

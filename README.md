@@ -70,8 +70,8 @@ touches heading. `distanceOdom.snapToWalls()` does the same for the tracker.
 
 ## Before first drive — VERIFY checklist
 
-- [ ] Every port in `config.hpp` against the actual wiring (back distance
-      sensor was assigned port 15 — it did not exist last season).
+- [ ] Motor/pod reversal signs in `config.hpp` on first drive (ports are the
+      real Override wiring; see the FIRST-DRIVE and POD DIRECTION comments).
 - [ ] Distance sensor mount x/y/angle/height (measure to the lens).
 - [ ] Track width, pod offsets on the new drivetrain, then retune PID
       (values are Push Back carry-overs). Order: `Tune Lateral` →
