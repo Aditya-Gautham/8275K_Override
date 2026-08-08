@@ -1,6 +1,8 @@
 #include "autons.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "main.h"
 #include "pros/rtos.hpp"
@@ -166,17 +168,140 @@ void tuneLateral() {
     chassis.waitUntilDone();
 }
 
-/** 90 / 180 / 45 turns. Tune angular PID sets (short/135/180 selectors too). */
+// ---------------------------------------------------------------------------
+// Angular PID auto-tuner (P + D only, kI = 0)
+// ---------------------------------------------------------------------------
+// Runs staged 90-degree turns against the REAL turnToHeading motion (which
+// reads the public chassis.angularPID), measures each attempt with the IMU,
+// and walks kP up until the turn overshoots, then kD up until the overshoot
+// dies. Every attempt streams one TUNE line over USB (`pros terminal`), and
+// the winner is applied live + printed as BEST. The winning constants still
+// need to be committed to angularController in main.cpp afterward.
+
+namespace {
+
+/** wrap a degree difference into [-180, 180) */
+float wrapDeg(float a) {
+    a = std::fmod(a + 180.0f, 360.0f);
+    if (a < 0) a += 360.0f;
+    return a - 180.0f;
+}
+
+struct TurnScore {
+        float overshoot = 0; // deg driven past the target
+        float residual = 0; // deg of error left at the end
+        int settleMs = -1; // time until it stayed within the band (-1 = never)
+        int oscillations = 0; // extra error sign flips after the first
+        float score = 0; // lower = better
+};
+
+/** one 90-degree turn with the current chassis.angularPID, fully measured */
+TurnScore measureTurn(float targetDeg) {
+    constexpr int WINDOW_MS = 2600, STEP_MS = 10; // > the 2000ms turn timeout
+    constexpr int N = WINDOW_MS / STEP_MS;
+    constexpr float BAND = 1.2f; // "settled" = inside this band to the end
+    static float err[N]; // static: one tuner runs at a time, keep stack small
+
+    const float startErr = wrapDeg(targetDeg - chassis.getPose().theta);
+    const float approachSign = startErr >= 0 ? 1.0f : -1.0f;
+
+    chassis.turnToHeading(targetDeg, 2000); // async; we sample while it runs
+    for (int i = 0; i < N; i++) {
+        err[i] = wrapDeg(targetDeg - chassis.getPose().theta);
+        pros::delay(STEP_MS);
+    }
+    chassis.waitUntilDone();
+
+    TurnScore s;
+    int firstCross = -1;
+    for (int i = 0; i < N; i++) {
+        s.overshoot = std::fmax(s.overshoot, -err[i] * approachSign);
+        if (i > 0 && err[i] != 0 && err[i - 1] != 0 && (err[i] > 0) != (err[i - 1] > 0)) {
+            if (firstCross < 0) firstCross = i;
+            else s.oscillations++;
+        }
+    }
+    // settled = the terminal stretch inside the band, if it lasted >= 300ms
+    int settleIdx = N;
+    while (settleIdx > 0 && std::fabs(err[settleIdx - 1]) < BAND) settleIdx--;
+    if (settleIdx <= N - 30) s.settleMs = settleIdx * STEP_MS;
+    for (int i = N - 20; i < N; i++) s.residual += std::fabs(err[i]) / 20.0f;
+
+    s.score = (s.settleMs >= 0 ? s.settleMs : 3500) + 500.0f * std::fmax(0.0f, s.overshoot - 1.0f) +
+              400.0f * s.residual + 250.0f * s.oscillations;
+    return s;
+}
+
+struct CandResult {
+        float score, overshoot;
+        int oscillations;
+};
+
+/** test one (kP, kD): out 90 and back, averaged; always ends at baseTheta */
+CandResult tryGains(float p, float d, float baseTheta) {
+    chassis.angularPID.setGains(p, 0, d);
+    const TurnScore a = measureTurn(baseTheta + 90);
+    pros::delay(250);
+    const TurnScore b = measureTurn(baseTheta);
+    pros::delay(250);
+    CandResult r;
+    r.score = (a.score + b.score) / 2;
+    r.overshoot = std::fmax(a.overshoot, b.overshoot);
+    r.oscillations = std::max(a.oscillations, b.oscillations);
+    printf("TUNE kP=%.2f kD=%.1f | os %.2f/%.2f settle %d/%d res %.2f/%.2f osc %d/%d -> score %.0f\n",
+           p, d, a.overshoot, b.overshoot, a.settleMs, b.settleMs, a.residual, b.residual,
+           a.oscillations, b.oscillations, r.score);
+    fflush(stdout);
+    return r;
+}
+
+} // namespace
+
 void tuneAngular() {
-    chassis.setPose(0, 0, 0);
-    chassis.turnToHeading(90, 2000);
-    chassis.waitUntilDone();
-    pros::delay(400);
-    chassis.turnToHeading(270, 2000);
-    chassis.waitUntilDone();
-    pros::delay(400);
-    chassis.turnToHeading(0, 2000);
-    chassis.waitUntilDone();
+    printf("TUNE START angular auto-tune (P/D, 90 deg turns)\n");
+    fflush(stdout);
+    chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD); // match auton conditions
+    const float base = chassis.getPose().theta;
+
+    // Phase 1 — raise kP (kD = 0) until the turn overshoots ~3 deg or rings.
+    // That kP has authority; the D phase then damps it.
+    const float pLadder[] = {1.2f, 1.7f, 2.4f, 3.2f, 4.2f};
+    float kP = pLadder[0];
+    for (float p : pLadder) {
+        kP = p;
+        const CandResult r = tryGains(p, 0, base);
+        if (r.overshoot >= 3.0f || r.oscillations >= 2) break;
+    }
+
+    // Phase 2 — raise kD until the overshoot dies; keep the best score.
+    const float dLadder[] = {4, 7, 11, 16, 22, 30};
+    float bestD = 0, bestScore = 1e9f;
+    int worseStreak = 0;
+    for (float d : dLadder) {
+        const CandResult r = tryGains(kP, d, base);
+        if (r.score < bestScore) {
+            bestScore = r.score;
+            bestD = d;
+            worseStreak = 0;
+        } else if (++worseStreak >= 2) break; // past the sweet spot
+        if (r.overshoot < 0.5f && r.score < 700) break; // good enough, stop early
+    }
+
+    // Phase 3 — nudge kP around the winner in case D moved the optimum.
+    float bestP = kP;
+    for (float p : {kP * 1.15f, kP * 0.85f}) {
+        const CandResult r = tryGains(p, bestD, base);
+        if (r.score < bestScore) {
+            bestScore = r.score;
+            bestP = p;
+        }
+    }
+
+    chassis.angularPID.setGains(bestP, 0, bestD); // leave the winner active
+    printf("TUNE BEST kP=%.2f kD=%.1f score=%.0f  << copy into angularController in main.cpp\n",
+           bestP, bestD, bestScore);
+    fflush(stdout);
+    controller.rumble("...");
 }
 
 void autonNone() {}
