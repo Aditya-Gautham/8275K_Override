@@ -923,6 +923,13 @@ class Chassis {
          * Used by autons for wall/ramp squaring pushes where PID is undesirable.
          */
         void setDrive(double left, double right);
+        /**
+         * @brief Live-tune the default lateral PID gains (pidSelector 0).
+         * Motions copy gains from settings when they start, so this takes
+         * effect on the NEXT moveToPoint/moveToPose. Used by the lateral
+         * auto-tuner; kI is intentionally left alone.
+         */
+        void setLateralGains(float kP, float kD);
         /*
          * Distance-sensor position resets moved to robot/wall_localizer.hpp
          * (wallloc::resetFromWalls). One field-aware implementation replaces

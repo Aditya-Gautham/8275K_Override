@@ -158,25 +158,15 @@ void driveDiag() {
     ui::setTab(ui::TAB_MOTORS);
 }
 
-/** Drive 24" out and back. Tune cfg lateral PID until it settles fast, no overshoot. */
-void tuneLateral() {
-    chassis.setPose(0, 0, 0);
-    chassis.moveToPoint(0, 24, 4000);
-    chassis.waitUntilDone();
-    pros::delay(500);
-    chassis.moveToPoint(0, 0, 4000, {.forwards = false});
-    chassis.waitUntilDone();
-}
 
 // ---------------------------------------------------------------------------
-// Angular PID auto-tuner (P + D only, kI = 0)
+// PID auto-tuners (P + D only, kI = 0)
 // ---------------------------------------------------------------------------
-// Runs staged 90-degree turns against the REAL turnToHeading motion (which
-// reads the public chassis.angularPID), measures each attempt with the IMU,
-// and walks kP up until the turn overshoots, then kD up until the overshoot
-// dies. Every attempt streams one TUNE line over USB (`pros terminal`), and
-// the winner is applied live + printed as BEST. The winning constants still
-// need to be committed to angularController in main.cpp afterward.
+// Both tuners drive the REAL motions (turnToHeading via chassis.angularPID,
+// moveToPoint via setLateralGains), measure every attempt (overshoot, settle
+// time, residual, ringing), and ladder P up until it bounces, then D. Every
+// attempt streams one TUNE/LTUNE line over USB (`pros terminal`); the winner
+// is applied live + printed as BEST, then must be committed to main.cpp.
 
 namespace {
 
@@ -187,19 +177,43 @@ float wrapDeg(float a) {
     return a - 180.0f;
 }
 
-struct TurnScore {
-        float overshoot = 0; // deg driven past the target
-        float residual = 0; // deg of error left at the end
+/** measurement of one test motion (units: deg for turns, inches for moves) */
+struct TestScore {
+        float overshoot = 0; // driven past the target
+        float residual = 0; // error left at the end
         int settleMs = -1; // time until it stayed within the band (-1 = never)
         int oscillations = 0; // extra error sign flips after the first
         float score = 0; // lower = better
 };
 
+constexpr int STEP_MS = 10;
+
+/** score a sampled error trace: overshoot, ringing, terminal settle, residual */
+TestScore analyze(const float* err, int n, float band, float approachSign) {
+    TestScore s;
+    int firstCross = -1;
+    for (int i = 0; i < n; i++) {
+        s.overshoot = std::fmax(s.overshoot, -err[i] * approachSign);
+        if (i > 0 && err[i] != 0 && err[i - 1] != 0 && (err[i] > 0) != (err[i - 1] > 0)) {
+            if (firstCross < 0) firstCross = i;
+            else s.oscillations++;
+        }
+    }
+    // settled = the terminal stretch inside the band, if it lasted >= 300ms
+    int settleIdx = n;
+    while (settleIdx > 0 && std::fabs(err[settleIdx - 1]) < band) settleIdx--;
+    if (settleIdx <= n - 300 / STEP_MS) s.settleMs = settleIdx * STEP_MS;
+    for (int i = n - 20; i < n; i++) s.residual += std::fabs(err[i]) / 20.0f;
+
+    s.score = (s.settleMs >= 0 ? s.settleMs : n * STEP_MS + 900) +
+              500.0f * std::fmax(0.0f, s.overshoot - band) + 400.0f * s.residual +
+              250.0f * s.oscillations;
+    return s;
+}
+
 /** one 90-degree turn with the current chassis.angularPID, fully measured */
-TurnScore measureTurn(float targetDeg) {
-    constexpr int WINDOW_MS = 2600, STEP_MS = 10; // > the 2000ms turn timeout
-    constexpr int N = WINDOW_MS / STEP_MS;
-    constexpr float BAND = 1.2f; // "settled" = inside this band to the end
+TestScore measureTurn(float targetDeg) {
+    constexpr int N = 2600 / STEP_MS; // window > the 2000ms turn timeout
     static float err[N]; // static: one tuner runs at a time, keep stack small
 
     const float startErr = wrapDeg(targetDeg - chassis.getPose().theta);
@@ -211,25 +225,29 @@ TurnScore measureTurn(float targetDeg) {
         pros::delay(STEP_MS);
     }
     chassis.waitUntilDone();
+    return analyze(err, N, 1.2f, approachSign); // 1.2 deg settle band
+}
 
-    TurnScore s;
-    int firstCross = -1;
+/** one straight move of `dist` inches (sign = direction) along the current
+ * heading, driven by the real moveToPoint and measured as 1-D path progress */
+TestScore measureMove(float dist) {
+    constexpr int N = 3200 / STEP_MS; // window > the 2500ms move timeout
+    static float err[N];
+
+    const lemlib::Pose start = chassis.getPose();
+    const float th = start.theta * float(M_PI) / 180.0f;
+    const float dx = std::sin(th), dy = std::cos(th);
+    const float approachSign = dist >= 0 ? 1.0f : -1.0f;
+
+    chassis.moveToPoint(start.x + dx * dist, start.y + dy * dist, 2500, {.forwards = dist >= 0});
     for (int i = 0; i < N; i++) {
-        s.overshoot = std::fmax(s.overshoot, -err[i] * approachSign);
-        if (i > 0 && err[i] != 0 && err[i - 1] != 0 && (err[i] > 0) != (err[i - 1] > 0)) {
-            if (firstCross < 0) firstCross = i;
-            else s.oscillations++;
-        }
+        const lemlib::Pose p = chassis.getPose();
+        const float progress = (p.x - start.x) * dx + (p.y - start.y) * dy;
+        err[i] = dist - progress;
+        pros::delay(STEP_MS);
     }
-    // settled = the terminal stretch inside the band, if it lasted >= 300ms
-    int settleIdx = N;
-    while (settleIdx > 0 && std::fabs(err[settleIdx - 1]) < BAND) settleIdx--;
-    if (settleIdx <= N - 30) s.settleMs = settleIdx * STEP_MS;
-    for (int i = N - 20; i < N; i++) s.residual += std::fabs(err[i]) / 20.0f;
-
-    s.score = (s.settleMs >= 0 ? s.settleMs : 3500) + 500.0f * std::fmax(0.0f, s.overshoot - 1.0f) +
-              400.0f * s.residual + 250.0f * s.oscillations;
-    return s;
+    chassis.waitUntilDone();
+    return analyze(err, N, 0.5f, approachSign); // half-inch settle band
 }
 
 struct CandResult {
@@ -237,22 +255,36 @@ struct CandResult {
         int oscillations;
 };
 
-/** test one (kP, kD): out 90 and back, averaged; always ends at baseTheta */
-CandResult tryGains(float p, float d, float baseTheta) {
-    chassis.angularPID.setGains(p, 0, d);
-    const TurnScore a = measureTurn(baseTheta + 90);
-    pros::delay(250);
-    const TurnScore b = measureTurn(baseTheta);
-    pros::delay(250);
+CandResult summarize(const char* tag, float p, float d, const TestScore& a, const TestScore& b) {
     CandResult r;
     r.score = (a.score + b.score) / 2;
     r.overshoot = std::fmax(a.overshoot, b.overshoot);
     r.oscillations = std::max(a.oscillations, b.oscillations);
-    printf("TUNE kP=%.2f kD=%.1f | os %.2f/%.2f settle %d/%d res %.2f/%.2f osc %d/%d -> score %.0f\n",
-           p, d, a.overshoot, b.overshoot, a.settleMs, b.settleMs, a.residual, b.residual,
+    printf("%s kP=%.2f kD=%.1f | os %.2f/%.2f settle %d/%d res %.2f/%.2f osc %d/%d -> score %.0f\n",
+           tag, p, d, a.overshoot, b.overshoot, a.settleMs, b.settleMs, a.residual, b.residual,
            a.oscillations, b.oscillations, r.score);
     fflush(stdout);
     return r;
+}
+
+/** test one angular (kP, kD): out 90 and back, averaged; ends at baseTheta */
+CandResult tryGains(float p, float d, float baseTheta) {
+    chassis.angularPID.setGains(p, 0, d);
+    const TestScore a = measureTurn(baseTheta + 90);
+    pros::delay(250);
+    const TestScore b = measureTurn(baseTheta);
+    pros::delay(250);
+    return summarize("TUNE", p, d, a, b);
+}
+
+/** test one lateral (kP, kD): 24 inches out and back, averaged */
+CandResult tryLateralGains(float p, float d) {
+    chassis.setLateralGains(p, d);
+    const TestScore a = measureMove(24);
+    pros::delay(300);
+    const TestScore b = measureMove(-24);
+    pros::delay(300);
+    return summarize("LTUNE", p, d, a, b);
 }
 
 } // namespace
@@ -302,6 +334,55 @@ void tuneAngular() {
 
     chassis.angularPID.setGains(bestP, 0, bestD); // leave the winner active
     printf("TUNE BEST kP=%.2f kD=%.1f score=%.0f  << copy into angularController in main.cpp\n",
+           bestP, bestD, bestScore);
+    fflush(stdout);
+    controller.rumble("...");
+}
+
+void tuneLateral() {
+    printf("LTUNE START lateral auto-tune (P/D, 24 inch moves)\n");
+    fflush(stdout);
+    chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD); // match auton conditions
+
+    // Phase 1 — P ladder at stable baseline damping; the Push Back carry-over
+    // (3.94) sits mid-ladder so the search brackets it from both sides.
+    constexpr float D_BASE = 4;
+    const float pLadder[] = {2.6f, 3.2f, 3.94f, 4.8f, 5.8f};
+    float bestP = pLadder[0], bestScore = 1e9f;
+    for (float p : pLadder) {
+        const CandResult r = tryLateralGains(p, D_BASE);
+        if (r.score < bestScore) {
+            bestScore = r.score;
+            bestP = p;
+        }
+        if (r.overshoot >= 2.5f || r.oscillations >= 2) break; // bouncing — stop climbing
+    }
+
+    // Phase 2 — D around the baseline (low rung first: this drivetrain has
+    // stalled when overdamped in every angular test).
+    float bestD = D_BASE;
+    int worseStreak = 0;
+    for (float d : {2.5f, 6.0f, 8.0f, 11.0f}) {
+        const CandResult r = tryLateralGains(bestP, d);
+        if (r.score < bestScore) {
+            bestScore = r.score;
+            bestD = d;
+            worseStreak = 0;
+        } else if (++worseStreak >= 2) break; // past the sweet spot
+    }
+
+    // Phase 3 — nudge kP around the winner.
+    const float refineBase = bestP;
+    for (float p : {refineBase * 1.1f, refineBase * 0.9f}) {
+        const CandResult r = tryLateralGains(p, bestD);
+        if (r.score < bestScore) {
+            bestScore = r.score;
+            bestP = p;
+        }
+    }
+
+    chassis.setLateralGains(bestP, bestD); // leave the winner active
+    printf("LTUNE BEST kP=%.2f kD=%.1f score=%.0f  << copy into linearController in main.cpp\n",
            bestP, bestD, bestScore);
     fflush(stdout);
     controller.rumble("...");
