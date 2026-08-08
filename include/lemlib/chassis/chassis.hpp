@@ -19,7 +19,9 @@ class OdomSensors {
     public:
 
         OdomSensors(TrackingWheel* vertical1, TrackingWheel* vertical2, TrackingWheel* horizontal1,
-                    TrackingWheel* horizontal2, pros::Imu* imu, pros::Distance* distanceLeft, pros::Distance* distanceRight, pros::Distance* distanceFront);
+                    TrackingWheel* horizontal2, pros::Imu* imu, pros::Distance* distanceLeft,
+                    pros::Distance* distanceRight, pros::Distance* distanceFront,
+                    pros::Distance* distanceBack = nullptr);
         TrackingWheel* vertical1;
         TrackingWheel* vertical2;
         TrackingWheel* horizontal1;
@@ -28,6 +30,7 @@ class OdomSensors {
         pros::Distance* distanceLeft;
         pros::Distance* distanceRight;
         pros::Distance* distanceFront;
+        pros::Distance* distanceBack;
 };
 
 /**
@@ -916,48 +919,16 @@ class Chassis {
          */
         bool isInMotion() const;
         /**
-         * @brief Resets the x and y position of the robot
-         * without interfering with the heading.
-         *
-         * @b Example
-         * @code {.cpp}
-         * // set robot position to x = 10, y = 15, and heading 90
-         * chassis.setPose(10, 15, 90);
-         * // reset the robot's x and y position
-         * chassis.resetLocalPosition();
-         * // the robot's position is now x = 0, y = 0, and heading 90
-         * @endcode
+         * @brief Drive both sides open-loop, in millivolts (-12000 to 12000).
+         * Used by autons for wall/ramp squaring pushes where PID is undesirable.
          */
-        void resetLocalPosition();
-        /**
-         * reset with distance sensor
+        void setDrive(double left, double right);
+        /*
+         * Distance-sensor position resets moved to robot/wall_localizer.hpp
+         * (wallloc::resetFromWalls). One field-aware implementation replaces
+         * the old Left/Right/Front x Always x Skills matrix.
          */
 
-        void resetPositionLeft();
-        void resetPositionRight();
-        void resetPositionFront();
-        void setDrive(double left, double right);
-        void wiggle(double times, double velocity);
-        double getFrontDistance();
-        void resetPositionLeftAlways();
-        void resetPositionRightAlways();
-        void resetPositionFrontAlways();
-        void resetPositionWithSensorAlways(pros::Distance* sensor, double sensor_offset, double sensor_angle_offset);
-        void resetPositionWithSensorSkills(pros::Distance* sensor, double sensor_offset, double sensor_angle_offset);
-        void resetPositionLeftSkills();
-        void resetPositionRightSkills();
-        void resetPositionFrontSkills();
-        void resetPositionLeftAlwaysSafe();
-        void resetPositionRightAlwaysSafe();
-        void resetPositionFrontAlwaysSafe();
-        void resetPositionWithSensorFallback(pros::Distance* primary, double primary_offset, double primary_angle_offset,
-        pros::Distance* fallback, double fallback_offset, double fallback_angle_offset);
-        void resetPositionLeftFirst();
-        void resetPositionRightFirst();
-        
-        // The master logic function used by the wrappers above
-        void resetPositionWithSensor(pros::Distance* sensor, double sensor_offset, double sensor_angle_offset);
-       
         PID lateralPID;
         /**
          * PIDs are exposed so advanced users can implement things like gain scheduling

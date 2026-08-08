@@ -1,24 +1,31 @@
-//constants
+#pragma once
 
-//test autons
-void odomTest();
+/**
+ * @file autons.h
+ *
+ * Override (2026-27) autonomous routines. Routines register themselves in
+ * AUTON_LIST (autons.cpp); the brain-screen SELECT tab and autonomous()
+ * dispatch from that one table — never edit main.cpp to change autons again.
+ */
 
-//match autons
-void leftFourLongFourMiddle();
-void leftFourLongFourMiddleWing();
-void leftFourLong();
-void leftSixLong();
-void leftSevenLong();
-void leftSixLongThreeMiddle();
-void rightFourLongThreeLow();
-void rightFourLong();
-void rightSixLong();
-void rightSevenLong();
-void rightNineLong();
-void rightSixLongThreeLow();
-void rightThreeGoal();
-void soloWinPoint();
+struct AutonRoutine {
+        const char* name; // shown on the selector button
+        void (*run)(); // the routine
+};
 
+extern const AutonRoutine AUTON_LIST[];
+extern const int AUTON_COUNT;
 
-//skills
+// match autons
+void soloAWP();
+void leftQual();
+void rightQual();
+
+// skills
 void skills();
+
+// test / tuning routines
+void compareDrive();
+void tuneLateral();
+void tuneAngular();
+void autonNone();

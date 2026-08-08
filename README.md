@@ -1,72 +1,89 @@
-<img src="docs/assets/LemLib_Banner_V3.png">
-<p align="center">
-    <img src="https://img.shields.io/github/contributors/LemLib/LemLib?style=for-the-badge">
-    <img src="https://img.shields.io/github/stars/LemLib/LemLib?style=for-the-badge">
-    <img src="https://img.shields.io/github/downloads/LemLib/LemLib/total?style=for-the-badge">
-    <img src="https://img.shields.io/github/actions/workflow/status/LemLib/LemLib/pros-build.yml?style=for-the-badge">
-    <img src="https://img.shields.io/badge/version-v0.5.2-blue?style=for-the-badge">
-</p>
-<hr>
-Welcome to LemLib! This open-source PROS template aims to introduce common algorithms like Pure Pursuit and Odometry for new and experienced teams alike.
+# 8275K — V5RC Override (2026-27)
 
-The creation of this template was inspired by [EZ-Template](https://github.com/EZ-Robotics/EZ-Template) and [OkapiLib](https://github.com/OkapiLib/OkapiLib). We aim to develop a library that strikes a balance between ease-of-use, akin to that of EZ-Template, and comprehensive functionality, similar to that of OkapiLib.
+PROS 4.2.2 + a team-customized [LemLib](https://github.com/LemLib/LemLib) 0.5.2
+(MIT licensed — see `LICENSE`). Ported from the Push Back codebase on
+2026-08-08; the final Push Back code is preserved in the first git commit.
 
-> Want a place to chat with the devs and other users? Join our [Discord server](https://discord.gg/pCHr7XZUTj).
+## Layout
 
-## License
-This project is licensed under the MIT license. Check [LICENSE](https://github.com/LemLib/LemLib/blob/master/LICENSE) for more details.
+```
+include/robot/ + src/robot/     the season-specific layer
+  config.hpp                    EVERY port, dimension, sensor mount, filter gain
+  field.hpp                     Override field model (walls, Toggles, Goals, Loaders)
+  wall_localizer.*              distance reading -> validated absolute X/Y observation
+  distance_odom.*               Kalman wall-tracker (odometry WITHOUT pods)
+  screen_ui.*                   SELECT / HEALTH / COMPARE brain-screen tabs
+src/autons.cpp                  auton routines + the selector registry
+src/main.cpp                    devices, PID settings, competition callbacks
+*lemlib/                        the motion library (customized 0.5.2)
+```
 
-## Features
-- Generic PID class
-- Odometry
-- Odom turn to face point
-- [Boomerang controller](https://www.desmos.com/calculator/sptjw5szex)
-- Pure Pursuit
-- Motion Chaining
-- Driver Control
+Conventions everywhere: inches + degrees, field origin at center (+X east,
++Y north), heading 0 = north, clockwise positive. One coordinate system for
+match autons AND skills — the old skills-vs-match reset split is gone.
 
-## Example Project
-You can find a fully annotated example project [here](https://github.com/LemLib/LemLib/blob/stable/src/main.cpp).
+## The two odometries
 
-## Tutorials
-The [tutorials](https://lemlib.readthedocs.io/en/v0.5.0/tutorials/1_getting_started.html) provide a detailed walkthrough through all the features of LemLib. It covers everything from installation to Path Following:
+1. **Pods (LemLib)** — vertical + horizontal tracking wheels + IMU. Drives all
+   motion control, exactly like last season.
+2. **`distanceOdom` (experimental)** — IMU + drive encoders dead reckoning,
+   corrected continuously by the 4 wall-facing distance sensors through a
+   per-axis Kalman filter. Never controls the robot; it runs in parallel so it
+   can be judged against the pods.
 
-## FAQ
-_**1. Help! Why is my controller vibrating?**_
-If your controller vibrated more than once, your inertial sensor calibration failed.
-Check if its connected to the right port and try again.
+Readings are validated against the Override field model before they touch the
+filter: range/confidence gates, beam-incidence limit, and rejection of beams
+that would land on a **Toggle** (triangular prisms centered on every wall,
+~1.8" proud — a naive wall reset there is silently ~1.8" off), a **Loader**,
+or pass through a **Goal** footprint below goal height.
 
-_**2. What drivetrains are supported?**_
-Only tank/differential.
-This is not going to change until other drivetrains are competitive.
+### Running the comparison
 
-_**3. Do I need tracking wheels?**_
-No, but it is recommended.
-You should absolutely have a horizontal tracking wheel if you don't have traction wheels, and you have to spend extra effort tuning your movements to prevent any wheel slip.
+1. HEALTH tab: everything green.
+2. Place the robot at a known pose (corner jig is ideal) and run the
+   **Compare Drive** auton — or just drive in opcontrol.
+3. COMPARE tab: cyan = pods, orange = distance odom, with trails on the field
+   map. `delta` is the live disagreement; `max`/`rms` accumulate since the
+   last reset. Per-sensor rows show the last reading or why it was rejected
+   (`TOG` toggle, `GOAL` goal shadow, `ANG` too oblique, `OUT` outlier gate,
+   `RNG`/`CONF`/`N/A` sensor-level) plus its acceptance percentage.
+4. Buttons / controller: `SYNC` (B) restart both from the same pose,
+   `RST` (Y) clear stats, `SNAP` (X) freeze numbers to write down.
+   The controller HUD shows `d`/`mx` live while driving.
 
-_**4. Do I need an inertial sensor?**_
-No, but it is highly recommended.
-The one exception to this would be if you have 2 parallel tracking wheels which are tuned well and are perfectly square. LemLib will work without it, but the accuracy will be compromised. 
+Judge with: divergence after a repeatable route, snapshot error vs a measured
+physical pose, and per-sensor acceptance rates (a starved filter can't win).
 
-_**5. Do I need an SD card?**_
-As of v0.5.0, no SD card is necessary.
+## Wall resets in autons
 
-_**6. What are the units?**_
-The units are inches and degrees.
-In a future release, Qunits will be used so you can use whatever units you like.
+The old `resetPositionLeft/Right/Front` x `Always` x `Skills` matrix is one
+call now, used while (near-)stationary:
 
-_**7. Is LemLib V5RC legal?**_
-Yes.
-Per the RECF student-centred policy, in the context of third-party libraries.
-> Students should be able to understand and explain the code used on their robots
+```cpp
+wallloc::resetFromWalls();                                   // all sensors
+wallloc::resetFromWalls(wallloc::maskOf(cfg::DS_BACK)
+                        | wallloc::maskOf(cfg::DS_LEFT));    // specific ones
+```
 
-In other words, you need to know how LemLib works. You don't need to know the details like all the math, just more or less how the algorithm works. If you want to learn more about LemLib, you can look through the documentation and ask questions on our Discord server.
+It medians 5 samples per sensor, fuses agreeing sensors per axis, and never
+touches heading. `distanceOdom.snapToWalls()` does the same for the tracker.
 
-## Documentation
-Check out the [Documentation](https://lemlib.readthedocs.io/en/v0.5.0/index.html).
+## Before first drive — VERIFY checklist
 
-## Contributing
-Want to contribute? Please read [CONTRIBUTING.md](https://github.com/LemLib/LemLib/blob/master/.github/CONTRIBUTING.md) and join our [Discord server](https://discord.gg/pCHr7XZUTj).
+- [ ] Every port in `config.hpp` against the actual wiring (back distance
+      sensor was assigned port 15 — it did not exist last season).
+- [ ] Distance sensor mount x/y/angle/height (measure to the lens).
+- [ ] Track width, pod offsets on the new drivetrain, then retune PID
+      (values are Push Back carry-overs). Order: `Tune Lateral` →
+      `Tune Angular` → heading.
+- [ ] `field.hpp` items marked VERIFY on a real field: goal positions, loader
+      spans, toggle band heights. Wrong entries show up as bogus
+      rejects/accepts on the COMPARE sensor rows.
+- [ ] Rule check after the **Sept 3, 2026 manual update** — AWP criteria
+      (SC8) get harder for Worlds-qualifying events.
 
-## Code of Conduct
-See the [Code of Conduct](https://github.com/LemLib/LemLib/blob/master/.github/CODE_OF_CONDUCT.md) on how to behave like an adult.
+## Build
+
+`pros make` / VS Code PROS extension. Note: the Homebrew `arm-none-eabi-gcc`
+(10.x) is too old for this kernel's `gnu++26`; the PROS extension's bundled
+toolchain (14.x) is what works.

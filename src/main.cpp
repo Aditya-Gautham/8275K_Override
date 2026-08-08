@@ -1,402 +1,180 @@
 #include "main.h"
-#include "lemlib/chassis/chassis.hpp"
-#include "lemlib/chassis/odom.hpp"
-#include "pros/distance.hpp"
-#include "pros/motors.h"
-#include "pros/screen.h"
+
+#include <vector>
+
+#include "robot/config.hpp"
+#include "robot/distance_odom.hpp"
+#include "robot/screen_ui.hpp"
+
+// ===========================================================================
+// Devices — every port and dimension comes from robot/config.hpp
+// ===========================================================================
 
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
 
-pros::MotorGroup leftMotors({-3, -16, -6}, pros::MotorGearset::blue);
-pros::MotorGroup rightMotors({1, 13, 2}, pros::MotorGearset::blue);
-pros::Motor bottomIntakeMotor(12, pros::MotorGearset::blue);
-pros::Motor middleIntakeMotor(-15, pros::MotorGearset::blue);
-pros::Motor topIntakeMotor(11, pros::MotorGearset::blue);
+pros::MotorGroup leftMotors(
+    std::vector<std::int8_t>(std::begin(cfg::LEFT_MOTOR_PORTS), std::end(cfg::LEFT_MOTOR_PORTS)),
+    pros::MotorGearset::blue);
+pros::MotorGroup rightMotors(
+    std::vector<std::int8_t>(std::begin(cfg::RIGHT_MOTOR_PORTS), std::end(cfg::RIGHT_MOTOR_PORTS)),
+    pros::MotorGearset::blue);
 
+pros::Imu imu(cfg::IMU_PORT);
 
-pros::adi::DigitalOut matchLoadPneumatic('a');//a
-pros::adi::DigitalOut intakePneumatic('d');//d
-pros::adi::DigitalOut wingPneumatic('c');//c
-pros::adi::DigitalOut descorePneumatic('e');//e
-pros::adi::DigitalOut intakeLiftPneumatic('b');//b
+pros::Rotation verticalEnc(cfg::VERTICAL_POD_PORT);
+pros::Rotation horizontalEnc(cfg::HORIZONTAL_POD_PORT);
 
-pros::Imu imu(7);
+lemlib::TrackingWheel vertical(&verticalEnc, cfg::POD_WHEEL_DIAMETER, cfg::VERTICAL_POD_OFFSET);
+lemlib::TrackingWheel horizontal(&horizontalEnc, cfg::POD_WHEEL_DIAMETER,
+                                 cfg::HORIZONTAL_POD_OFFSET);
 
-pros::Optical colorSensor(2);
+// distance sensors, indexed by cfg::DistanceSensorId (F, B, L, R)
+pros::Distance distanceFront(cfg::DISTANCE_SENSORS[cfg::DS_FRONT].port);
+pros::Distance distanceBack(cfg::DISTANCE_SENSORS[cfg::DS_BACK].port);
+pros::Distance distanceLeft(cfg::DISTANCE_SENSORS[cfg::DS_LEFT].port);
+pros::Distance distanceRight(cfg::DISTANCE_SENSORS[cfg::DS_RIGHT].port);
 
-// horizontal tracking wheel encoder. Rotation sensor, port 20, not reversed
-pros::Rotation horizontalEnc(-14);
-// vertical tracking wheel encoder. Rotation sensor, port 11, reversed
-pros::Rotation verticalEnc(-17);
-// horizontal tracking wheel. 2.75" diameter, 5.75" offset, back of the robot (negative)
-lemlib::TrackingWheel horizontal(&horizontalEnc, 1.99, -3.5);
-// vertical tracking wheel. 2.75" diameter, 2.5" offset, left of the robot (negative)
-lemlib::TrackingWheel vertical(&verticalEnc, 1.99, -0.95);
+static pros::Distance* const kDistanceSensors[cfg::DS_COUNT] = {&distanceFront, &distanceBack,
+                                                                &distanceLeft, &distanceRight};
 
-pros::Distance distanceLeft(20);
-pros::Distance distanceRight(8);
-pros::Distance distanceFront(9);
+pros::Distance* robot::distanceSensor(int id) { return kDistanceSensors[id]; }
 
-lemlib::Drivetrain drivetrain(&leftMotors,
-                            &rightMotors,
-                              11.3, // 11.05 inch track width
-                              lemlib::Omniwheel::OLD_325, // using old 3.25" omnis
-                              450, // drivetrain rpm is 450
-                              2 // horizontal drift is 2. If we had traction wheels, it would have been 8
-);
+// ===========================================================================
+// Chassis — PID values carried over from Push Back as starting points.
+// RETUNE on the Override drivetrain (see README, "Tuning order").
+// ===========================================================================
+
+lemlib::Drivetrain drivetrain(&leftMotors, &rightMotors, cfg::TRACK_WIDTH,
+                              cfg::DRIVE_WHEEL_DIAMETER, cfg::DRIVE_WHEEL_RPM,
+                              cfg::HORIZONTAL_DRIFT);
 
 // lateral motion controller
-lemlib::ControllerSettings linearController(3.94, // (kP) 4.067
-                                            0, // (kI)
-                                            4, // (kD)
-                                            0, //
-                                            1, // small error range, in inches
-                                            100, // small error range timeout, in milliseconds
-                                            3, // large error range, in inches`
-                                            300, // large error range timeout, in milliseconds
-                                            15 // maximum acceleration (slew)
+lemlib::ControllerSettings linearController(3.94, // kP
+                                            0, // kI
+                                            4, // kD
+                                            0, // anti windup
+                                            1, // small error range, in
+                                            100, // small error timeout, ms
+                                            3, // large error range, in
+                                            300, // large error timeout, ms
+                                            15 // max acceleration (slew)
 );
 
 // angular motion controller
-lemlib::ControllerSettings angularController(1.82, // (kP) 1.82
-                                             0, // (kI)
-                                            11, // (kD)11 10.5
+lemlib::ControllerSettings angularController(1.82, // kP
+                                             0, // kI
+                                             11, // kD
                                              0, // anti windup
-                                             2, // small error range, in degrees 1, 100, 2, 500
-                                             200, // small error range timeout, in milliseconds
-                                             4, // large error range, in degrees
-                                             250, // large error range timeout, in milliseconds
-                                             20 // maximum acceleration (slew)
+                                             2, // small error range, deg
+                                             200, // small error timeout, ms
+                                             4, // large error range, deg
+                                             250, // large error timeout, ms
+                                             20 // max acceleration (slew)
 );
 
-
-// heading motion controller
-lemlib::ControllerSettings headingController(1, // (kP) 2 1
-                                             0, // (kI)
-                                             30, // (kD) 20 1
+// heading hold while driving straight
+lemlib::ControllerSettings headingController(1, // kP
+                                             0, // kI
+                                             30, // kD
                                              0, // anti windup
-                                             1, // small error range, in degrees
-                                             100, // small error range timeout, in milliseconds
-                                             2, // large error range, in degrees
-                                             500, // large error range timeout, in milliseconds
-                                             0 // maximum acceleration (slew)
+                                             1, // small error range, deg
+                                             100, // small error timeout, ms
+                                             2, // large error range, deg
+                                             500, // large error timeout, ms
+                                             0 // max acceleration (slew)
 );
 
-// extra lateral motion controller
-lemlib::ControllerSettings linearControllerCurve(4, // (kP) 4.067
-                                                 0, // (kI)
-                                                 4, // (kD)
-                                                 0, //
-                                                 1, // small error range, in inches
-                                                 100, // small error range timeout, in milliseconds
-                                                 3, // large error range, in inches
-                                                 300, // large error range timeout, in milliseconds
-                                                 15 // maximum acceleration (slew)
-);
+// alternate lateral values (pidSelector = 1 in motion params)
+lemlib::ControllerSettings linearControllerCurve(4, 0, 4, 0, 1, 100, 3, 300, 15);
 
-// extra angular motion controller
-lemlib::ControllerSettings angularControllerShort(2.07, // (kP)1.7 1.6
-                                                  0, // (kI)
-                                                  11, // (kD)11 10.5
-                                                  0, // anti windup
-                                                  2, // small error range, in degrees
-                                                  200, // small error range timeout, in milliseconds
-                                                  4, // large error range, in degrees
-                                                  250, // large error range timeout, in milliseconds
-                                                  20 // maximum acceleration (slew)
-);
+// short turns (pidSelector = 1)
+lemlib::ControllerSettings angularControllerShort(2.07, 0, 11, 0, 2, 200, 4, 250, 20);
 
-// extra angular motion controller
-lemlib::ControllerSettings angularController135(1.69, // (kP)1.7 1.6
-                                                  0, // (kI)
-                                                  11, // (kD)11 10.5
-                                                  0, // anti windup
-                                                  2, // small error range, in degrees
-                                                  200, // small error range timeout, in milliseconds
-                                                  4, // large error range, in degrees
-                                                  250, // large error range timeout, in milliseconds
-                                                  20 // maximum acceleration (slew)
-);
+// ~135 degree turns (pidSelector = 2)
+lemlib::ControllerSettings angularController135(1.69, 0, 11, 0, 2, 200, 4, 250, 20);
 
-// extra angular motion controller
-lemlib::ControllerSettings angularController180(1.59, // (kP)1.7 1.6
-                                                  0, // (kI)
-                                                  11, // (kD)11 10.5
-                                                  0, // anti windup
-                                                  2, // small error range, in degrees
-                                                  200, // small error range timeout, in milliseconds
-                                                  4, // large error range, in degrees
-                                                  250, // large error range timeout, in milliseconds
-                                                  20 // maximum acceleration (slew)
-);
+// ~180 degree turns (pidSelector = 3)
+lemlib::ControllerSettings angularController180(1.59, 0, 11, 0, 2, 200, 4, 250, 20);
 
-// extra heading motion controller
-lemlib::ControllerSettings headingControllerCurve(3, // (kP) 2 1
-                                                  0, // (kI)
-                                                  30, // (kD) 20 1
-                                                  0, // anti windup
-                                                  1, // small error range, in degrees
-                                                  100, // small error range timeout, in milliseconds
-                                                  2, // large error range, in degrees
-                                                  500, // large error range timeout, in milliseconds
-                                                  0 // maximum acceleration (slew)
-);
+// heading hold for the alternate lateral controller
+lemlib::ControllerSettings headingControllerCurve(3, 0, 30, 0, 1, 100, 2, 500, 0);
 
-// sensors for odometry
-lemlib::OdomSensors sensors(&vertical,
-                            nullptr,
-                            &horizontal,
-                            nullptr,
+lemlib::OdomSensors sensors(&vertical, // vertical tracking wheel
+                            nullptr, // second vertical: none
+                            &horizontal, // horizontal tracking wheel
+                            nullptr, // second horizontal: none
                             &imu,
-                            &distanceLeft,
-                            &distanceRight,
-                            &distanceFront
-);
+                            &distanceLeft, &distanceRight, &distanceFront, &distanceBack);
 
-// input curve for throttle input during driver control
-lemlib::ExpoDriveCurve throttleCurve(10, // joystick deadband out of 127
-                                     10, // minimum output where drivetrain will move out of 127
-                                     1.019 // expo curve gain
-);
+// driver input curves (deadband / min output / expo gain)
+lemlib::ExpoDriveCurve throttleCurve(10, 10, 1.019);
+lemlib::ExpoDriveCurve steerCurve(10, 10, 1.019);
 
-// input curve for steer input during driver control
-lemlib::ExpoDriveCurve steerCurve(10, // joystick deadband out of 127
-                                  10, // minimum output where drivetrain will move out of 127
-                                  1.019 // expo curve gain
-);
+lemlib::Chassis chassis(drivetrain, linearController, angularController, headingController,
+                        linearControllerCurve, angularControllerShort, angularController135,
+                        angularController180, headingControllerCurve, sensors, &throttleCurve,
+                        &steerCurve);
 
-// create the chassis
-lemlib::Chassis chassis(drivetrain, linearController, angularController, headingController, linearControllerCurve, angularControllerShort, angularController135, angularController180, headingControllerCurve, sensors);
+DistanceOdom distanceOdom(&imu, &leftMotors, &rightMotors, kDistanceSensors);
 
-Intake intake(bottomIntakeMotor, middleIntakeMotor, topIntakeMotor, colorSensor, intakePneumatic);
-
-Matchload matchload(matchLoadPneumatic);
-
-Wing wing(wingPneumatic);
-
-Descore descore(descorePneumatic);
-
-IntakeLift intakeLift(intakeLiftPneumatic);
-
-bool skillsFlag = false;
+// ===========================================================================
+// Competition callbacks
+// ===========================================================================
 
 void initialize() {
-    pros::screen::set_eraser(pros::Color::black);
-    pros::screen::set_pen(pros::Color::white);
-    if (skillsFlag){
-        intakeLift.intakeLiftV(1);
-        intakeLift.intakeLiftUp = true;
-    }
-    chassis.calibrate();
-    // red alliance - true, blue alliance - false
-    intake.calibrate(true);
-    matchload.calibrate();
-    wing.calibrate();
-    descore.calibrate();
+    chassis.calibrate(); // blocks while the IMU calibrates (rumbles "." when done)
+    distanceOdom.start();
+    distanceOdom.syncToPods();
+    ui::start(); // SELECT / HEALTH / COMPARE tabs
 }
 
 void disabled() {}
 
-void competitionInitialize() {}
-
-// get a path used for pure pursuit
-ASSET(example_txt); // '.' replaced with "_" to make c++ happy
+void competitionInitialize() { ui::setTab(ui::TAB_SELECT); }
 
 void autonomous() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
-    intake.driverControl = false;
-    //intake.intakeJam(true);
-    bool runAuton = true;
-    if (!horizontalEnc.is_installed()) {
-        pros::screen::print(pros::E_TEXT_LARGE, 3, "Horizontal Encoder not installed");
-        runAuton = false;
-    }
-    if (!verticalEnc.is_installed()) {
-        pros::screen::print(pros::E_TEXT_LARGE, 4, "Vertical Encoder not installed");
-        runAuton = false;
-    }
-    pros::Task printCoordsTask([]() {
-        bool thetaExceeded90 = false; // Track if theta has ever exceeded 90
-        while (true) {
-            lemlib::Pose pose = chassis.getPose();
-            pros::screen::print(pros::E_TEXT_MEDIUM, 0, "x: %.2f",pose.x);
-            pros::screen::print(pros::E_TEXT_MEDIUM, 1, "y: %.2f", pose.y);
-            pros::screen::print(pros::E_TEXT_MEDIUM, 2, "theta: %.2f", pose.theta);
-            if (pose.theta > 136) {
-                pros::screen::print(pros::E_TEXT_MEDIUM, 3, "Theta exceeded 91!");
-           }
-            pros::delay(20); // Update every 20ms
-        }
-    });
+    ui::setTab(ui::TAB_COMPARE); // watch both estimators + resets live
 
-    if (runAuton)
-    {
-    //odomTest();
-    //leftFourLongFourMiddle();
-    leftFourLongFourMiddleWing();
-    //leftFourLong();
-    //leftSevenLong();
-    //leftSixLongThreeMiddle();
-    //rightFourLongThreeLow();
-    //rightFourLong();
-    //rightSixLong();
-    //rightSevenLong();
-    //rightNineLong();
-    //rightSixLongThreeLow();
-    //rightThreeGoal();
-    //soloWinPoint();
-    //skills();
+    // refuse to run a pod-based auton with a dead pod — the pose would be garbage
+    if (!verticalEnc.is_installed() || !horizontalEnc.is_installed()) {
+        controller.rumble("---");
+        return;
     }
+
+    const int idx = ui::selectedAutonIndex();
+    if (idx >= 0 && idx < AUTON_COUNT) AUTON_LIST[idx].run();
 }
 
 void opcontrol() {
-    intakeLift.intakeLiftV(0);
-    intake.driverControl = true;
-    intake.colorSortActive = false;
-    // intake hold state machine for L1/R2
-    enum IntakeHoldState { IH_Off, IH_PreReverse, IH_Intake };
-    IntakeHoldState holdState = IH_Off;
-    unsigned long holdStart = 0;
-    bool holdSourceL1 = false; // true if the current hold was started by L1, false if R2
-    bool prevL1 = false;  // still track to identify transitions if needed
-    bool prevR2 = false;
+    chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
+    ui::setTab(ui::TAB_COMPARE);
+
+    uint32_t lastHud = 0;
     while (true) {
-        int vert = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
-        int horz = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_X);
-        if (abs(vert) < 7) vert = 0;
-        chassis.arcade(vert, horz);
+        // drive
+        int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
+        const int steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_X);
+        if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
+        chassis.arcade(throttle, steer);
 
-        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2)) {
-            if (skillsFlag) {
-                intakeLift.intakeLiftV(1);
-                intake.outtakeSkills();
-            }
-            else
-            {
-                intake.outtake();
-            }
-        }
-        else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)) {
-            intake.middleGoal();
-        }
-/*
-       else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) ||
-                controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2))
-        {
-            bool curL1 = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1);
-            bool curR2 = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2);
-            bool active = curL1 || curR2;
-
-            if (active && holdSourceL1) {
-                if (holdState == IH_Off) {
-                    holdState = IH_PreReverse;
-                    holdStart = pros::millis();
-                    intake.moveBottomIntake(-300);
-                    holdSourceL1 = curL1;
-                }
-                if (holdState == IH_PreReverse) {
-                    if (pros::millis() - holdStart >= 100) {
-                        holdState = IH_Intake;
-                    }
-                }
-                if (holdState == IH_Intake) {
-                        intake.intakePneumaticV(1);
-                        intakeLift.intakeLiftV(0);
-                        intake.longGoal();
-                }
-            }
-
-            if (active && !holdSourceL1) {
-                if (holdState == IH_Off) {
-                    holdState = IH_PreReverse;
-                    holdStart = pros::millis();
-                    intake.moveBottomIntake(-600);
-                    intake.moveMiddleIntake(-600);
-                    intake.moveTopIntake(-600);
-                    holdSourceL1 = curL1;
-                }
-                if (holdState == IH_PreReverse) {
-                    if (pros::millis() - holdStart >= 150) {
-                        holdState = IH_Intake;
-                    }
-                }
-                if (holdState == IH_Intake) {
-                        intake.skillsMiddleGoalDriver();
-                }
-            }
-
-            prevL1 = curL1; // track L1 now
-            prevR2 = curR2;
-        }
-*/
-        // handle holds on either L1 or R2 with non-blocking timer
-        else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1))
-        {
-            bool curL1 = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1);
-            bool active = curL1;
-            if (active) {
-                if (holdState == IH_Off) {
-                    holdState = IH_PreReverse;
-                    holdStart = pros::millis();
-                    intake.moveBottomIntake(-300);
-                    holdSourceL1 = curL1;
-                }
-                if (holdState == IH_PreReverse) {
-                    if (pros::millis() - holdStart >= 100) {
-                        holdState = IH_Intake;
-                    }
-                }
-                if (holdState == IH_Intake) {
-                        intake.intakePneumaticV(1);
-                        intakeLift.intakeLiftV(0);
-                        intake.longGoal();
-                }
-            }
-            
-
-            prevL1 = curL1;
-        }
-        
-        else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1))
-        {
-            intake.intakePneumaticV(0);
-            intakeLift.intakeLiftV(0);
-            intake.hoard();
-        }
-        //else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y))
-        //{
-        //    intake.intakeOutSkills();
-        //}
-        else {
-            intake.stopIntake();
-            // reset state and prev flags when no button is held
-            holdState = IH_Off;
-            prevL1 = prevR2 = false;
-        }
-
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_X)) {
-            if(descore.descoreValue())
-            {
-                descore.descoreV(0);
-                pros::delay(100);
-            }
-            matchload.matchloadChange();
-        }
-
+        // comparison-tool shortcuts
+        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_X)) ui::takeSnapshot();
+        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_Y))
+            distanceOdom.resetStats();
         if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_B)) {
-            if(matchload.matchloadValue())
-            {
-                matchload.matchloadV(1);
-                pros::delay(100);
-            }
-            descore.descoreChange();
+            distanceOdom.syncToPods();
+            distanceOdom.resetStats();
         }
 
-
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_A)) {
-            wing.wingChange();
+        // divergence HUD on the controller screen
+        const uint32_t now = pros::millis();
+        if (now - lastHud > 250) {
+            lastHud = now;
+            const DistanceOdom::Divergence div = distanceOdom.getDivergence();
+            controller.print(0, 0, "d%4.1f mx%4.1f    ", div.dist, div.maxDist);
         }
+
         pros::delay(10);
-
     }
 }

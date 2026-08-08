@@ -1,38 +1,17 @@
 /**
  * \file main.h
  *
- * Contains common definitions and header files used throughout your PROS
- * project.
+ * 8275K — V5RC Override (2026-27).
  *
- * \copyright Copyright (c) 2017-2023, Purdue University ACM SIGBots.
- * All rights reserved.
- *
- * This Source Code Form is subject to the terms of the Mozilla Public
- * License, v. 2.0. If a copy of the MPL was not distributed with this
- * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ * Global device declarations live here; definitions are in main.cpp and all
+ * ports/geometry come from robot/config.hpp. Conventions (units, field frame,
+ * heading) are documented at the top of robot/config.hpp.
  */
 
 #ifndef _PROS_MAIN_H_
 #define _PROS_MAIN_H_
 
-/**
- * If defined, some commonly used enums will have preprocessor macros which give
- * a shorter, more convenient naming pattern. If this isn't desired, simply
- * comment the following line out.
- *
- * For instance, E_CONTROLLER_MASTER has a shorter name: CONTROLLER_MASTER.
- * E_CONTROLLER_MASTER is pedantically correct within the PROS styleguide, but
- * not convenient for most student programmers.
- */
-#include "lemlib/chassis/chassis.hpp"
 #define PROS_USE_SIMPLE_NAMES
-
-/**
- * If defined, C++ literals will be available for use. All literals are in the
- * pros::literals namespace.
- *
- * For instance, you can do `4_mtr = 50` to set motor 4's target velocity to 50
- */
 #define PROS_USE_LITERALS
 
 #include "api.h"
@@ -40,23 +19,6 @@
 #include "lemlib/api.hpp"
 
 #include "autons.h"
-
-/**
- * You should add more #includes here
- */
-//#include "okapi/api.hpp"
-
-/**
- * If you find doing pros::Motor() to be tedious and you'd prefer just to do
- * Motor, you can use the namespace with the following commented out line.
- *
- * IMPORTANT: Only the okapi or pros namespace may be used, not both
- * concurrently! The okapi namespace will export all symbols inside the pros
- * namespace.
- */
-// using namespace pros;
-// using namespace pros::literals;
-// using namespace okapi;
 
 /**
  * Prototypes for the competition control tasks are redefined here to ensure
@@ -76,31 +38,21 @@ void opcontrol(void);
 #endif
 
 #ifdef __cplusplus
-/**
- * You can add C++-only headers here
- */
-//#include <iostream>
-#include "pros/apix.h"
-// Forward declarations
-class Intake;
-class Matchload;
-class Wing;
-class Park;
-class Descore;
-class IntakeLift;
+#include "robot/config.hpp"
 
-// External global objects (defined in main.cpp)
-extern lemlib::Chassis chassis; //normal
-extern lemlib::Chassis chassisLong; //long turn
-extern lemlib::Chassis chassisShort; //short turn
-extern lemlib::Chassis chassisSwing; //swing pid
-extern lemlib::Chassis chassisReverse; //reverse drive 
-extern Intake intake;
-extern Matchload matchload;
-extern Wing wing;
-extern Park park;
-extern Descore descore;
-extern IntakeLift intakeLift;
+class DistanceOdom;
+
+// global devices (defined in main.cpp)
+extern lemlib::Chassis chassis;
+extern pros::Imu imu;
+extern pros::Rotation verticalEnc;
+extern pros::Rotation horizontalEnc;
+extern DistanceOdom distanceOdom;
+
+namespace robot {
+/** Distance sensor by cfg::DistanceSensorId index (DS_FRONT/BACK/LEFT/RIGHT). */
+pros::Distance* distanceSensor(int id);
+} // namespace robot
 #endif
 
-#endif  // _PROS_MAIN_H_
+#endif // _PROS_MAIN_H_

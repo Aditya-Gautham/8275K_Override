@@ -1,0 +1,96 @@
+#pragma once
+
+/**
+ * @file wall_localizer.hpp
+ *
+ * Turns one V5 distance-sensor reading into one validated observation of the
+ * robot's absolute X or Y coordinate, using the Override field model.
+ *
+ * This is the single source of truth for wall math. Both consumers use it:
+ *   - resetFromWalls(): stationary hard resets in autons (replaces last
+ *     season's resetPositionLeft/Right/Front + Always + Skills variants)
+ *   - DistanceOdom: the continuous Kalman wall-tracker
+ *
+ * Pipeline per reading: range/confidence gates -> raycast from the sensor's
+ * world pose to the nearest wall -> incidence-angle gate -> reject hits on
+ * Toggles/loaders/goals -> invert to a robot-center coordinate + noise sigma.
+ */
+
+#include "pros/distance.hpp"
+#include "robot/config.hpp"
+#include "robot/field.hpp"
+
+namespace lemlib {
+class Chassis;
+} // namespace lemlib
+
+namespace wallloc {
+
+enum class Status : uint8_t {
+    OK = 0,
+    Disabled, // no sensor in this slot (port 0)
+    NoReading, // unplugged sensor or nothing in view
+    OutOfRange, // reading outside [DISTANCE_MIN_RANGE, DISTANCE_MAX_RANGE]
+    LowConfidence, // sensor's own confidence below DISTANCE_MIN_CONFIDENCE
+    BadIncidence, // beam too oblique to the wall to trust
+    ToggleSpan, // beam would land on a Toggle (angled faces, do not trust)
+    Obstructed, // beam would land on a loader / EXTRA_OBSTRUCTIONS span
+    BlockedByGoal, // beam passes through a goal footprint below goal height
+    OffField, // raycast failed (pose estimate is badly wrong)
+};
+
+/** short label for the brain screen, e.g. "OK", "TOG", "GOAL" */
+const char* statusLabel(Status s);
+
+/** One validated observation of the robot's absolute X or Y coordinate. */
+struct Observation {
+        Status status = Status::Disabled;
+        bool isX = false; // true: `value` observes pose.x, false: pose.y
+        float value = 0; // in, robot-center coordinate implied by the reading
+        float sigma = 0; // in, 1-sigma measurement noise estimate
+        float measured = 0; // in, raw sensor reading (diagnostics)
+        float incidence = 0; // deg, beam angle vs wall normal (diagnostics)
+        field::Wall wall = field::WALL_NONE; // wall the beam hit
+
+        bool ok() const { return status == Status::OK; }
+};
+
+/**
+ * @brief Compute the observation one distance sensor makes, assuming the
+ * robot is at (poseX, poseY, headingDeg).
+ *
+ * @param mount mounting description from cfg::DISTANCE_SENSORS
+ * @param sensor the pros device (may be nullptr)
+ * @param maxIncidenceDeg gate on beam obliqueness (RESET_MAX_INCIDENCE for
+ *        hard resets, TRACK_MAX_INCIDENCE for the continuous tracker)
+ */
+Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
+                    float poseY, float headingDeg, float maxIncidenceDeg);
+
+/**
+ * @brief Median-of-N version of observe() for stationary hard resets.
+ * Blocks for roughly samples * periodMs. Status is OK only if a majority of
+ * samples individually validated against the same wall.
+ */
+Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
+                          float poseY, float headingDeg, float maxIncidenceDeg, int samples = 5,
+                          int periodMs = 12);
+
+/** Bitmask helpers for selecting sensors (indices from cfg::DistanceSensorId). */
+inline constexpr uint8_t maskOf(int id) { return uint8_t(1u << id); }
+
+inline constexpr uint8_t ALL_SENSORS = 0xFF;
+
+/**
+ * @brief Hard-reset the LemLib pose from the walls. Call while STATIONARY
+ * (e.g. backed into a wall or matchloader) — it medians each sensor, fuses
+ * agreeing observations per axis by inverse variance, and writes the pose
+ * axis-isolated (heading is never touched; that belongs to the IMU).
+ *
+ * @param mask which sensors to use, e.g. maskOf(cfg::DS_LEFT) | maskOf(cfg::DS_BACK)
+ * @return number of axes actually corrected (0, 1 or 2)
+ */
+int resetFromWalls(uint8_t mask = ALL_SENSORS,
+                   float maxIncidenceDeg = cfg::RESET_MAX_INCIDENCE);
+
+} // namespace wallloc
