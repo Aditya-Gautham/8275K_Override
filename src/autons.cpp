@@ -263,33 +263,36 @@ void tuneAngular() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD); // match auton conditions
     const float base = chassis.getPose().theta;
 
-    // Phase 1 — raise kP (kD = 0) until the turn overshoots ~3 deg or rings.
-    // That kP has authority; the D phase then damps it.
-    const float pLadder[] = {1.2f, 1.7f, 2.4f, 3.2f, 4.2f};
-    float kP = pLadder[0];
+    // Phase 1 — P ladder at a known-stable baseline damping (raising P at
+    // D=0 just trips the overshoot guard on the first rung). First entry is
+    // the current champion, so a new winner must actually beat it.
+    constexpr float D_BASE = 4;
+    const float pLadder[] = {1.38f, 1.55f, 1.75f, 1.95f, 2.2f};
+    float bestP = pLadder[0], bestScore = 1e9f;
     for (float p : pLadder) {
-        kP = p;
-        const CandResult r = tryGains(p, 0, base);
-        if (r.overshoot >= 3.0f || r.oscillations >= 2) break;
+        const CandResult r = tryGains(p, D_BASE, base);
+        if (r.score < bestScore) {
+            bestScore = r.score;
+            bestP = p;
+        }
+        if (r.overshoot >= 3.0f || r.oscillations >= 2) break; // ringing — stop climbing
     }
 
-    // Phase 2 — raise kD until the overshoot dies; keep the best score.
-    const float dLadder[] = {4, 7, 11, 16, 22, 30};
-    float bestD = 0, bestScore = 1e9f;
+    // Phase 2 — D ladder at the best P (D_BASE already covered in phase 1).
+    float bestD = D_BASE;
     int worseStreak = 0;
-    for (float d : dLadder) {
-        const CandResult r = tryGains(kP, d, base);
+    for (float d : {5.5f, 7.0f, 9.0f}) {
+        const CandResult r = tryGains(bestP, d, base);
         if (r.score < bestScore) {
             bestScore = r.score;
             bestD = d;
             worseStreak = 0;
         } else if (++worseStreak >= 2) break; // past the sweet spot
-        if (r.overshoot < 0.5f && r.score < 700) break; // good enough, stop early
     }
 
     // Phase 3 — nudge kP around the winner in case D moved the optimum.
-    float bestP = kP;
-    for (float p : {kP * 1.15f, kP * 0.85f}) {
+    const float refineBase = bestP;
+    for (float p : {refineBase * 1.1f, refineBase * 0.9f}) {
         const CandResult r = tryGains(p, bestD, base);
         if (r.score < bestScore) {
             bestScore = r.score;
