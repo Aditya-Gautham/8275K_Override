@@ -336,6 +336,9 @@ void tuneAngular() {
     printf("TUNE BEST kP=%.2f kD=%.1f score=%.0f  << copy into angularController in main.cpp\n",
            bestP, bestD, bestScore);
     fflush(stdout);
+    char verdict[28];
+    snprintf(verdict, sizeof(verdict), "ANG P%.2f D%.1f s%.0f", bestP, bestD, bestScore);
+    ui::publishTuneResult(verdict); // survives on screen even if no USB listener
     controller.rumble("...");
 }
 
@@ -385,6 +388,9 @@ void tuneLateral() {
     printf("LTUNE BEST kP=%.2f kD=%.1f score=%.0f  << copy into linearController in main.cpp\n",
            bestP, bestD, bestScore);
     fflush(stdout);
+    char verdict[28];
+    snprintf(verdict, sizeof(verdict), "LAT P%.2f D%.1f s%.0f", bestP, bestD, bestScore);
+    ui::publishTuneResult(verdict); // survives on screen even if no USB listener
     controller.rumble("...");
 }
 

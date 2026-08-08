@@ -73,6 +73,7 @@ struct Snapshot {
 
 Snapshot snapshot;
 DriveDiagResult diagResult; // last "Drive Diag" run, shown on MOTORS + controller
+char tuneResult[28] = ""; // last tuner BEST line, survives dead USB listeners
 pros::Mutex uiMutex;
 
 // ---------------------------------------------------------------------------
@@ -182,6 +183,7 @@ void drawSelect() {
     }
     label(ACT_X1, RUN_Y2 + 8, COL_DIM, "ctrl: <> sel  UP color");
     label(ACT_X1, RUN_Y2 + 22, COL_DIM, "      hold DOWN = run");
+    if (tuneResult[0]) label(ACT_X1, RUN_Y2 + 40, COL_GOOD, "TUNE: %s", tuneResult);
 }
 
 void touchSelect(int x, int y) {
@@ -244,7 +246,8 @@ void controllerUiTick() {
             break;
         }
         default:
-            if (diagResult.valid)
+            if (tuneResult[0]) snprintf(buf, sizeof(buf), "%-19s", tuneResult);
+            else if (diagResult.valid)
                 snprintf(buf, sizeof(buf), "L%3.0f R%3.0f dr%+4.1f ", diagResult.avgVelLeft,
                          diagResult.avgVelRight, diagResult.headingDriftDegPerSec);
             else snprintf(buf, sizeof(buf), "DOWN hold = run    ");
@@ -637,6 +640,12 @@ void takeSnapshot() {
 void publishDriveDiag(const DriveDiagResult& result) {
     uiMutex.take(TIMEOUT_MAX);
     diagResult = result;
+    uiMutex.give();
+}
+
+void publishTuneResult(const char* text) {
+    uiMutex.take(TIMEOUT_MAX);
+    snprintf(tuneResult, sizeof(tuneResult), "%s", text);
     uiMutex.give();
 }
 

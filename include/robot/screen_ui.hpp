@@ -56,4 +56,9 @@ void takeSnapshot();
  * opcontrol must not command the drivetrain while this is set. */
 bool testAutonActive();
 
+/** Persist a tuner verdict (e.g. "P 1.38 D 4.0"): shown on the SELECT tab and
+ * in the controller LCD rotation until reboot, so results survive a dead
+ * USB listener. */
+void publishTuneResult(const char* text);
+
 } // namespace ui
