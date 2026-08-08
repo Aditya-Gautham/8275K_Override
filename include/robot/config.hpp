@@ -91,12 +91,14 @@ struct DistanceMount {
 // Index into DISTANCE_SENSORS — keep this order everywhere.
 enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 
+// Planar offsets measured 2026-08-08. Heights are still the 6.0 placeholder —
+// measure lens-to-tile when convenient (they only gate obstruction modeling).
 inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
     // port   x      y      angle   height
-    {17, 0.0, 6.0, 0, 6.0}, // FRONT  (MEASURE x/y/height to the lens)
-    {18, 0.0, -6.0, 180, 6.0}, // BACK   (MEASURE x/y/height to the lens)
-    {3, -2.88, 0.0, 270, 6.0}, // LEFT   (MEASURE x/y/height to the lens)
-    {2, 3.00, 0.0, 90, 6.0}, // RIGHT  (MEASURE x/y/height to the lens)
+    {17, 0.0, -0.75, 0, 6.0}, // FRONT — lens 0.75" behind tracking center
+    {18, 0.0, -3.0, 180, 6.0}, // BACK  — lens 3" behind tracking center
+    {3, -5.75, 0.0, 270, 6.0}, // LEFT  — lens 5.75" left of tracking center
+    {2, 5.25, 0.0, 90, 6.0}, // RIGHT — lens 5.25" right of tracking center
 };
 
 inline constexpr const char* DISTANCE_SENSOR_NAMES[DS_COUNT] = {"F", "B", "L", "R"};
