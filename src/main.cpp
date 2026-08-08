@@ -77,9 +77,12 @@ lemlib::ControllerSettings linearController(3.94, // kP
 );
 
 // angular motion controller
-lemlib::ControllerSettings angularController(1.82, // kP
+// auto-tuned 2026-08-08 on the Override drivetrain (90 deg turns: ~0.4s
+// settle, <1.4 deg overshoot, ~0.25 deg residual). This bot stalls short of
+// the target when overdamped — don't raise kD without re-measuring.
+lemlib::ControllerSettings angularController(1.38, // kP
                                              0, // kI
-                                             11, // kD
+                                             4, // kD
                                              0, // anti windup
                                              2, // small error range, deg
                                              200, // small error timeout, ms
