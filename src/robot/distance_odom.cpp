@@ -24,8 +24,11 @@ DistanceOdom::DistanceOdom(pros::Imu* imu, pros::MotorGroup* leftMotors,
 }
 
 float DistanceOdom::motorGroupInches(pros::MotorGroup* group) const {
-    // average every healthy encoder in the group, in output-wheel inches
-    const std::vector<double> positions = group->get_position_all(); // deg at the motor
+    // average every healthy encoder in the group, in output-wheel inches.
+    // NOTE: these ports run in ROTATIONS mode — LemLib's motor TrackingWheel
+    // constructor sets that device-wide on the tracking groups, and start()
+    // re-asserts it so we never mix units.
+    const std::vector<double> positions = group->get_position_all(); // motor rotations
     double sum = 0;
     int n = 0;
     for (double p : positions) {
@@ -34,9 +37,9 @@ float DistanceOdom::motorGroupInches(pros::MotorGroup* group) const {
         n++;
     }
     if (n == 0) return 0;
-    const float motorDeg = float(sum / n);
+    const float motorRot = float(sum / n);
     const float gearRatio = cfg::DRIVE_WHEEL_RPM / cfg::MOTOR_CARTRIDGE_RPM;
-    return motorDeg / 360.0f * gearRatio * float(M_PI) * cfg::DRIVE_WHEEL_DIAMETER;
+    return motorRot * gearRatio * float(M_PI) * cfg::DRIVE_WHEEL_DIAMETER;
 }
 
 float DistanceOdom::rawHeading() const {
@@ -141,6 +144,9 @@ void DistanceOdom::taskEntry(void* self) {
 }
 
 void DistanceOdom::start() {
+    // pin the tracking encoders to rotations (see motorGroupInches)
+    left->set_encoder_units_all(pros::E_MOTOR_ENCODER_ROTATIONS);
+    right->set_encoder_units_all(pros::E_MOTOR_ENCODER_ROTATIONS);
     if (task == nullptr) task = new pros::Task(taskEntry, this, "distance-odom");
 }
 
