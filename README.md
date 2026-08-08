@@ -49,7 +49,10 @@ or pass through a **Goal** footprint below goal height.
    `RNG`/`CONF`/`N/A` sensor-level) plus its acceptance percentage.
 4. Buttons / controller: `SYNC` (B) restart both from the same pose,
    `RST` (Y) clear stats, `SNAP` (X) freeze numbers to write down.
-   The controller HUD shows `d`/`mx` live while driving.
+   The controller LCD rotates selection / live `d`/`mx` divergence / last
+   Drive Diag summary, and mirrors the selector: LEFT/RIGHT cycle the auton,
+   UP toggles alliance, holding DOWN ~0.6s fires the selected routine
+   (disabled whenever field control is plugged in).
 
 Judge with: divergence after a repeatable route, snapshot error vs a measured
 physical pose, and per-sensor acceptance rates (a starved filter can't win).

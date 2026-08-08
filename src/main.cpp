@@ -168,7 +168,6 @@ void opcontrol() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     ui::setTab(ui::TAB_COMPARE);
 
-    uint32_t lastHud = 0;
     while (true) {
         // a SELECT-tab RUN routine owns the drivetrain — don't fight it
         if (ui::testAutonActive()) {
@@ -209,14 +208,7 @@ void opcontrol() {
             distanceOdom.resetStats();
         }
 
-        // divergence HUD on the controller screen
-        const uint32_t now = pros::millis();
-        if (now - lastHud > 250) {
-            lastHud = now;
-            const DistanceOdom::Divergence div = distanceOdom.getDivergence();
-            controller.print(0, 0, "d%4.1f mx%4.1f    ", div.dist, div.maxDist);
-        }
-
+        // (controller screen is owned by the UI task — see controllerUiTick)
         pros::delay(10);
     }
 }

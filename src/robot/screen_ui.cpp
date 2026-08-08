@@ -72,6 +72,7 @@ struct Snapshot {
 };
 
 Snapshot snapshot;
+DriveDiagResult diagResult; // last "Drive Diag" run, shown on MOTORS + controller
 pros::Mutex uiMutex;
 
 // ---------------------------------------------------------------------------
@@ -123,23 +124,26 @@ void drawTabs() {
 }
 
 // ---------------------------------------------------------------------------
-// SELECT tab
+// SELECT tab — auton grid on the left, big ALLIANCE + RUN column on the right
+// (the bottom edge of the V5 screen is recessed and hard to press, so nothing
+// interactive lives down there)
 // ---------------------------------------------------------------------------
-constexpr int BTN_W = 225, BTN_H = 30, BTN_GAP = 4;
+constexpr int BTN_W = 152, BTN_H = 30, BTN_GAP = 4;
+
+// right-side action column
+constexpr int ACT_X1 = 320, ACT_X2 = SCREEN_W - 8;
+constexpr int ALLY_Y1 = TAB_H + 10, ALLY_Y2 = ALLY_Y1 + 56;
+constexpr int RUN_Y1 = ALLY_Y2 + 12, RUN_Y2 = RUN_Y1 + 130;
+
+bool testRunning = false; // a RUN-button routine is executing
 
 void autonButtonRect(int i, int& x1, int& y1, int& x2, int& y2) {
     const int col = i % 2, row = i / 2;
-    x1 = 8 + col * (BTN_W + BTN_GAP + 8);
+    x1 = 4 + col * (BTN_W + BTN_GAP);
     y1 = TAB_H + 8 + row * (BTN_H + BTN_GAP);
     x2 = x1 + BTN_W;
     y2 = y1 + BTN_H;
 }
-
-// bottom row: alliance toggle (left half) + RUN button (right half)
-constexpr int BAR_Y1 = SCREEN_H - 40, BAR_Y2 = SCREEN_H - 6;
-constexpr int RUN_X1 = SCREEN_W / 2 + 4;
-
-bool testRunning = false; // a RUN-button routine is executing
 
 void runSelectedAuton() {
     if (testRunning) return;
@@ -152,6 +156,12 @@ void runSelectedAuton() {
     testRunning = false;
 }
 
+/** start the selected routine from any UI surface (touch or controller) */
+void requestTestRun() {
+    if (!pros::competition::is_connected() && !testRunning)
+        new pros::Task(runSelectedAuton, "test-auton");
+}
+
 void drawSelect() {
     for (int i = 0; i < AUTON_COUNT; i++) {
         int x1, y1, x2, y2;
@@ -160,16 +170,18 @@ void drawSelect() {
         button(x1, y1, x2, y2, sel ? (allianceRed ? COL_RED : COL_BLUE) : COL_PANEL,
                sel ? COL_TEXT : COL_DIM, AUTON_LIST[i].name);
     }
-    button(8, BAR_Y1, SCREEN_W / 2 - 4, BAR_Y2, allianceRed ? COL_RED : COL_BLUE, COL_TEXT,
-           allianceRed ? "ALLIANCE: RED" : "ALLIANCE: BLUE");
+    button(ACT_X1, ALLY_Y1, ACT_X2, ALLY_Y2, allianceRed ? COL_RED : COL_BLUE, COL_TEXT,
+           allianceRed ? "RED" : "BLUE");
     // RUN: only without field control (a comp switch/field runs autons itself)
     if (testRunning) {
-        button(RUN_X1, BAR_Y1, SCREEN_W - 8, BAR_Y2, COL_WARN, 0x000000, "RUNNING...");
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_WARN, 0x000000, "RUNNING...");
     } else if (pros::competition::is_connected()) {
-        button(RUN_X1, BAR_Y1, SCREEN_W - 8, BAR_Y2, COL_BG, COL_DIM, "RUN (use field ctrl)");
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_BG, COL_DIM, "RUN: field ctrl");
     } else {
-        button(RUN_X1, BAR_Y1, SCREEN_W - 8, BAR_Y2, COL_GOOD, 0x000000, "RUN (2s delay)");
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_GOOD, 0x000000, "RUN  (2s)");
     }
+    label(ACT_X1, RUN_Y2 + 8, COL_DIM, "ctrl: <> sel  UP color");
+    label(ACT_X1, RUN_Y2 + 22, COL_DIM, "      hold DOWN = run");
 }
 
 void touchSelect(int x, int y) {
@@ -181,12 +193,65 @@ void touchSelect(int x, int y) {
             return;
         }
     }
-    if (inRect(x, y, 8, BAR_Y1, SCREEN_W / 2 - 4, BAR_Y2)) {
-        allianceRed = !allianceRed;
-    } else if (inRect(x, y, RUN_X1, BAR_Y1, SCREEN_W - 8, BAR_Y2)) {
-        if (!pros::competition::is_connected() && !testRunning)
-            new pros::Task(runSelectedAuton, "test-auton");
+    if (inRect(x, y, ACT_X1, ALLY_Y1, ACT_X2, ALLY_Y2)) allianceRed = !allianceRed;
+    else if (inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) requestTestRun();
+}
+
+// ---------------------------------------------------------------------------
+// Controller interface — mirror of the selector plus a rotating status line.
+// LEFT/RIGHT cycle autons, UP toggles alliance, holding DOWN ~0.6s runs the
+// selected routine (same path + guards as the on-screen RUN button).
+// ---------------------------------------------------------------------------
+void controllerUiTick() {
+    // selection changes allowed unless we're enabled on field control
+    const bool locked = pros::competition::is_connected() && !pros::competition::is_disabled();
+    if (!locked && !testRunning) {
+        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_LEFT))
+            autonIndex = (autonIndex + AUTON_COUNT - 1) % AUTON_COUNT;
+        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_RIGHT))
+            autonIndex = (autonIndex + 1) % AUTON_COUNT;
+        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_UP))
+            allianceRed = !allianceRed;
     }
+
+    // hold-DOWN-to-run with a one-shot latch
+    static uint32_t downSince = 0;
+    static bool downFired = false;
+    if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_DOWN)) {
+        if (downSince == 0) downSince = pros::millis();
+        if (!downFired && pros::millis() - downSince > 600) {
+            downFired = true;
+            requestTestRun();
+        }
+    } else {
+        downSince = 0;
+        downFired = false;
+    }
+
+    // one controller LCD line per tick (the LCD drops writes faster than 50ms)
+    static int line = 0;
+    char buf[24];
+    switch (line) {
+        case 0:
+            if (testRunning) snprintf(buf, sizeof(buf), "RUNNING %-11s", AUTON_LIST[autonIndex].name);
+            else
+                snprintf(buf, sizeof(buf), "<%-13s> %s", AUTON_LIST[autonIndex].name,
+                         allianceRed ? "RED" : "BLU");
+            break;
+        case 1: {
+            const DistanceOdom::Divergence div = distanceOdom.getDivergence();
+            snprintf(buf, sizeof(buf), "d%4.1f mx%4.1f      ", div.dist, div.maxDist);
+            break;
+        }
+        default:
+            if (diagResult.valid)
+                snprintf(buf, sizeof(buf), "L%3.0f R%3.0f dr%+4.1f ", diagResult.avgVelLeft,
+                         diagResult.avgVelRight, diagResult.headingDriftDegPerSec);
+            else snprintf(buf, sizeof(buf), "DOWN hold = run    ");
+            break;
+    }
+    controller.print(line, 0, "%s", buf);
+    line = (line + 1) % 3;
 }
 
 // ---------------------------------------------------------------------------
@@ -257,7 +322,6 @@ void drawHealth() {
 // ---------------------------------------------------------------------------
 // MOTORS tab — live per-motor data + last Drive Diag result
 // ---------------------------------------------------------------------------
-DriveDiagResult diagResult;
 
 /** one live motor row; returns the motor's velocity (0 if unplugged) */
 float motorRow(int y, const char* name, bool is55W, double vel, int32_t cur, double temp) {
@@ -520,6 +584,11 @@ void uiTask() {
             uiMutex.give();
         }
         wasPressed = pressed;
+
+        // controller mirror: d-pad selection + rotating status line
+        uiMutex.take(TIMEOUT_MAX);
+        controllerUiTick();
+        uiMutex.give();
 
         // redraw
         uiMutex.take(TIMEOUT_MAX);

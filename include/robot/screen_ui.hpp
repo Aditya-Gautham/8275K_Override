@@ -12,8 +12,12 @@
  *             both pose estimates + trails, divergence stats (now/max/RMS),
  *             per-sensor accept/reject status, and SYNC / RST / SNAP buttons.
  *
- * Controller shortcuts (wired in opcontrol): X = snapshot, Y = reset stats,
- * B = sync distance odom to pods.
+ * Controller interface (runs alongside the tabs):
+ *   LEFT/RIGHT cycle the auton, UP toggles alliance color, holding DOWN for
+ *   ~0.6s runs the selected routine (blocked whenever field control is
+ *   connected). The controller LCD rotates: selection / live divergence /
+ *   last Drive Diag summary. Opcontrol hotkeys: X = snapshot, Y = reset
+ *   stats, B = sync distance odom to pods.
  */
 
 namespace ui {
