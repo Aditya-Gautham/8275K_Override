@@ -36,8 +36,14 @@ namespace cfg {
 // drivetrain cap (rule R11). 5.5W motors misreport encoder position inside
 // motor groups (LemLib issue #186), so everything that MEASURES distance uses
 // the 11W-only TRACKING_MOTOR_PORTS groups below; all 6 still DRIVE.
-inline constexpr int8_t LEFT_MOTOR_PORTS[] = {-10, -9, -8}; // front, middle(5.5W), back
-inline constexpr int8_t RIGHT_MOTOR_PORTS[] = {7, 6, 5}; // front, middle(5.5W), back
+inline constexpr int8_t LEFT_MOTOR_PORTS[] = {-3, -7, -5}; // front, middle(5.5W), back
+inline constexpr int8_t RIGHT_MOTOR_PORTS[] = {2, 6, 10}; // front, middle(5.5W), back
+
+constexpr std::int8_t INTAKE_MOTOR_PORT = -20; // <-- set to your actual port
+constexpr std::int8_t CASCADE_MOTOR_PORT = 15; // <-- set to your actual port
+constexpr std::int8_t WRIST_MOTOR_PORT = 16; // 5.5W motor — <-- set to your actual port
+constexpr std::int8_t KLAW_MOTOR_PORT = 17; // 5.5W motor — <-- set to your actual port
+
 
 // 11W motors only — used for odometry math, never for driving.
 inline constexpr int8_t LEFT_TRACKING_MOTOR_PORTS[] = {-10, -8};

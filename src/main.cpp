@@ -12,6 +12,11 @@
 
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
 
+pros::Motor intake(cfg::INTAKE_MOTOR_PORT);
+pros::Motor cascade(cfg::CASCADE_MOTOR_PORT);
+pros::Motor wrist(cfg::WRIST_MOTOR_PORT);
+pros::Motor klaw(cfg::KLAW_MOTOR_PORT);
+
 pros::MotorGroup leftMotors(
     std::vector<std::int8_t>(std::begin(cfg::LEFT_MOTOR_PORTS), std::end(cfg::LEFT_MOTOR_PORTS)),
     pros::MotorGearset::blue);
@@ -157,6 +162,7 @@ void competitionInitialize() { ui::setTab(ui::TAB_SELECT); }
 
 void autonomous() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
+    cascade.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD); // hold lift position during auton
     ui::setTab(ui::TAB_COMPARE); // watch both estimators + resets live
 
     // refuse to run a pod-based auton with a dead pod — the pose would be garbage
@@ -171,6 +177,7 @@ void autonomous() {
 
 void opcontrol() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
+    cascade.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD); // lift holds position even in driver control
     ui::setTab(ui::TAB_COMPARE);
 
     while (true) {
@@ -189,10 +196,10 @@ void opcontrol() {
             switch (cfg::DRIVE_SCHEME) {
                 case cfg::DriveScheme::ARCADE_LEFT: // single stick, left
                     throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
-                    steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_X);
+                    steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
                     break;
                 case cfg::DriveScheme::ARCADE_RIGHT: // single stick, right
-                    throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_Y);
+                    throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
                     steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
                     break;
                 default: // SPLIT_ARCADE
@@ -202,6 +209,26 @@ void opcontrol() {
             }
             if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
             chassis.arcade(throttle, steer);
+        }
+
+        // intake — R1 in, R2 out, released = stop
+        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1)) {
+            intake.move(127);
+            klaw.move(127);
+        } else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)) {
+            intake.move(-127);
+            klaw.move(-127);
+        } else {
+            intake.move(0);
+        }
+
+        // cascade lift — L1 up, L2 down, released = stop
+        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1)) {
+            cascade.move(127);
+        } else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2)) {
+            cascade.move(-127);
+        } else {
+            cascade.move(0);
         }
 
         // comparison-tool shortcuts
