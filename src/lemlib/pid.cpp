@@ -27,11 +27,4 @@ void PID::reset() {
     integral = 0;
     prevError = 0;
 }
-
-void PID::setGains(float newKP, float newKI, float newKD) {
-    kP = newKP;
-    kI = newKI;
-    kD = newKD;
-    integral = 0; // stale integral under new gains is meaningless
-}
 } // namespace lemlib

@@ -206,8 +206,3 @@ void lemlib::Chassis::setDrive(double left, double right) {
     drivetrain.leftMotors->move_voltage(left);
     drivetrain.rightMotors->move_voltage(right);
 }
-
-void lemlib::Chassis::setLateralGains(float kP, float kD) {
-    lateralSettings.kP = kP;
-    lateralSettings.kD = kD;
-}

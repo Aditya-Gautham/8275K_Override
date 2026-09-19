@@ -61,8 +61,8 @@ static pros::Distance* const kDistanceSensors[cfg::DS_COUNT] = {&distanceFront, 
 pros::Distance* robot::distanceSensor(int id) { return kDistanceSensors[id]; }
 
 // ===========================================================================
-// Chassis — PID values carried over from Push Back as starting points.
-// RETUNE on the Override drivetrain (see README, "Tuning order").
+// Chassis — PID gains. Lateral and angular were measured on the Override
+// drivetrain on 2026-08-08; heading is still a Push Back carry-over.
 // ===========================================================================
 
 lemlib::Drivetrain drivetrain(&leftMotors, &rightMotors, cfg::TRACK_WIDTH,
@@ -70,8 +70,9 @@ lemlib::Drivetrain drivetrain(&leftMotors, &rightMotors, cfg::TRACK_WIDTH,
                               cfg::HORIZONTAL_DRIFT);
 
 // lateral motion controller
-// auto-tune pass 1 (2026-08-08): every P step up to 6.38 improved with zero
-// overshoot — optimum is at or above this; pass 2 climbs further.
+// Measured 2026-08-08 (24 in moves): zero overshoot up to kP 6.38, and every
+// step up to it still improved — the sweep stopped here, so the optimum may
+// be somewhat higher. Retune by hand if 24 in moves fall short.
 lemlib::ControllerSettings linearController(6.38, // kP
                                             0, // kI
                                             4, // kD
@@ -84,9 +85,9 @@ lemlib::ControllerSettings linearController(6.38, // kP
 );
 
 // angular motion controller
-// auto-tuned 2026-08-08 on the Override drivetrain (90 deg turns: ~0.4s
-// settle, <1.4 deg overshoot, ~0.25 deg residual). This bot stalls short of
-// the target when overdamped — don't raise kD without re-measuring.
+// Measured 2026-08-08 (90 deg turns: ~0.4s settle, <1.4 deg overshoot,
+// ~0.25 deg residual). This bot stalls short of the target when overdamped —
+// don't raise kD without re-measuring.
 lemlib::ControllerSettings angularController(1.38, // kP
                                              0, // kI
                                              4, // kD

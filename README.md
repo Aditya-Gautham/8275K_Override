@@ -76,9 +76,9 @@ touches heading. `distanceOdom.snapToWalls()` does the same for the tracker.
 - [ ] Motor/pod reversal signs in `config.hpp` on first drive (ports are the
       real Override wiring; see the FIRST-DRIVE and POD DIRECTION comments).
 - [ ] Distance sensor mount x/y/angle/height (measure to the lens).
-- [ ] Track width, pod offsets on the new drivetrain, then retune PID
-      (values are Push Back carry-overs). Order: `Tune Lateral` →
-      `Tune Angular` → heading.
+- [ ] Track width and pod offsets on the new drivetrain, then re-check PID
+      in `main.cpp` (lateral/angular were measured 2026-08-08; heading is
+      still a Push Back carry-over).
 - [ ] `field.hpp` items marked VERIFY on a real field: goal positions, loader
       spans, toggle band heights. Wrong entries show up as bogus
       rejects/accepts on the COMPARE sensor rows.

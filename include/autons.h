@@ -24,9 +24,7 @@ void rightQual();
 // skills
 void skills();
 
-// test / tuning routines
+// test / diagnostic routines
 void compareDrive();
 void driveDiag();
-void tuneLateral();
-void tuneAngular();
 void autonNone();

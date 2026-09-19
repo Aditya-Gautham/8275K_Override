@@ -60,18 +60,11 @@ class PID {
          * @endcode
          */
         void reset();
-
-        /**
-         * @brief Change the gains at runtime (integral state is reset).
-         * Used for gain scheduling and by the angular auto-tuner, which
-         * retunes chassis.angularPID between measured test turns.
-         */
-        void setGains(float kP, float kI, float kD);
     protected:
-        // gains (non-const so setGains can retune live)
-        float kP;
-        float kI;
-        float kD;
+        // gains
+        const float kP;
+        const float kI;
+        const float kD;
 
         // optimizations
         const float windupRange;
