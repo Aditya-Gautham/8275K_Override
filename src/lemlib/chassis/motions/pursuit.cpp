@@ -10,6 +10,7 @@
 #include "lemlib/logger/logger.hpp"
 #include "lemlib/chassis/chassis.hpp"
 #include "lemlib/util.hpp"
+#include "robot/telemetry.hpp"
 
 /**
  * @brief function that returns elements in a file line, separated by a delimeter
@@ -205,6 +206,7 @@ void lemlib::Chassis::follow(const asset& path, float lookahead, int timeout, bo
     this->requestMotionStart();
     // were all motions cancelled?
     if (!this->motionRunning) return;
+    tlm::target(NAN, NAN, NAN); // telemetry: a path has no single target pose
     // if the function is async, run it in a new task
     if (async) {
         pros::Task task([&]() { follow(path, lookahead, timeout, forwards, false); });

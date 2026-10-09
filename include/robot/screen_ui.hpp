@@ -3,11 +3,14 @@
 /**
  * @file screen_ui.hpp
  *
- * Brain-screen UI, three tabs:
+ * Brain-screen UI, four tabs:
  *   SELECT  — pick the auton + alliance color by touch (no more editing code
  *             in the queue line). Locks once the match starts.
- *   HEALTH  — pre-match diagnostics: IMU, both pods, all 4 distance sensors,
- *             battery. Everything green = safe to queue.
+ *   PREMATCH — one-glance go/no-go before queuing: selected auton + alliance,
+ *             IMU, pods, 4 distance sensors | battery, drive + mechanism
+ *             motors (plugged in, temps), controller. Red = NO-GO, yellow =
+ *             look at it, all green = GO.
+ *   MOTORS  — live per-motor data + the last Drive Diag result.
  *   COMPARE — the pods-vs-distance-sensor odometry tool. Live field map with
  *             both pose estimates + trails, divergence stats (now/max/RMS),
  *             per-sensor accept/reject status, and SYNC / RST / SNAP buttons.
@@ -22,7 +25,7 @@
 
 namespace ui {
 
-enum Tab { TAB_SELECT = 0, TAB_HEALTH, TAB_MOTORS, TAB_COMPARE };
+enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE };
 
 /** Result of the "Drive Diag" auton — shown on the MOTORS tab. */
 struct DriveDiagResult {

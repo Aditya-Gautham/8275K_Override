@@ -43,7 +43,7 @@ float DistanceOdom::motorGroupInches(pros::MotorGroup* group) const {
 }
 
 float DistanceOdom::rawHeading() const {
-    const double rot = imu->get_rotation(); // deg, clockwise positive (compass-style)
+    const double rot = imu->get_rotation() * cfg::IMU_SCALE; // deg, clockwise positive (compass-style)
     if (rot == PROS_ERR_F || std::isinf(rot) || std::isnan(rot)) return prevHeadingDeg;
     return float(rot) + headingOffset;
 }
@@ -154,7 +154,7 @@ void DistanceOdom::setPose(float newX, float newY, float thetaDeg) {
     mutex.take(TIMEOUT_MAX);
     x = newX;
     y = newY;
-    const double rot = imu->get_rotation();
+    const double rot = imu->get_rotation() * cfg::IMU_SCALE; // same correction as LemLib odom
     if (rot != PROS_ERR_F && !std::isinf(rot) && !std::isnan(rot))
         headingOffset = thetaDeg - float(rot);
     prevHeadingDeg = thetaDeg;

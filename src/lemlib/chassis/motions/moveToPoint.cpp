@@ -2,6 +2,7 @@
 #include "lemlib/timer.hpp"
 #include "main.h"
 #include "math.h"
+#include "robot/telemetry.hpp"
 using namespace std;
 
 void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointParams params, bool async) {
@@ -9,6 +10,7 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
     this->requestMotionStart();
     // were all motions cancelled?
     if (!this->motionRunning) return;
+    tlm::target(x, y, NAN); // telemetry: what this motion is aiming at
     // if the function is async, run it in a new task
     if (async) {
         pros::Task task([&]() { moveToPoint(x, y, timeout, params, false); });

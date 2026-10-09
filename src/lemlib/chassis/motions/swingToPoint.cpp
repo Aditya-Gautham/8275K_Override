@@ -4,6 +4,7 @@
 #include "lemlib/timer.hpp"
 #include "lemlib/util.hpp"
 #include "pros/misc.hpp"
+#include "robot/telemetry.hpp"
 
 void lemlib::Chassis::swingToPoint(float x, float y, DriveSide lockedSide, int timeout, SwingToPointParams params,
                                    bool async) {
@@ -11,6 +12,7 @@ void lemlib::Chassis::swingToPoint(float x, float y, DriveSide lockedSide, int t
     this->requestMotionStart();
     // were all motions cancelled?
     if (!this->motionRunning) return;
+    tlm::target(x, y, NAN); // telemetry: what this motion is aiming at
     // if the function is async, run it in a new task
     if (async) {
         pros::Task task([&]() { swingToPoint(x, y, lockedSide, timeout, params, false); });

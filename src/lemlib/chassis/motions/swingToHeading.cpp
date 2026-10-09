@@ -4,6 +4,7 @@
 #include "lemlib/timer.hpp"
 #include "lemlib/util.hpp"
 #include "pros/misc.hpp"
+#include "robot/telemetry.hpp"
 
 void lemlib::Chassis::swingToHeading(float theta, DriveSide lockedSide, int timeout, SwingToHeadingParams params,
                                      bool async) {
@@ -11,6 +12,7 @@ void lemlib::Chassis::swingToHeading(float theta, DriveSide lockedSide, int time
     this->requestMotionStart();
     // were all motions cancelled?
     if (!this->motionRunning) return;
+    tlm::target(NAN, NAN, theta); // telemetry: what this motion is aiming at
     // if the function is async, run it in a new task
     if (async) {
         pros::Task task([&]() { swingToHeading(theta, lockedSide, timeout, params, false); });

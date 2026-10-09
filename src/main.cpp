@@ -4,6 +4,7 @@
 
 #include "robot/config.hpp"
 #include "robot/distance_odom.hpp"
+#include "robot/lift.hpp"
 #include "robot/screen_ui.hpp"
 
 // ===========================================================================
@@ -13,7 +14,8 @@
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
 
 pros::Motor intake(cfg::INTAKE_MOTOR_PORT);
-pros::Motor cascade(cfg::CASCADE_MOTOR_PORT);
+pros::MotorGroup cascade(std::vector<std::int8_t>(std::begin(cfg::CASCADE_MOTOR_PORTS),
+                                                  std::end(cfg::CASCADE_MOTOR_PORTS)));
 pros::Motor wrist(cfg::WRIST_MOTOR_PORT);
 pros::Motor klaw(cfg::KLAW_MOTOR_PORT);
 
@@ -35,6 +37,8 @@ pros::MotorGroup rightTracking(
     pros::MotorGearset::blue);
 
 pros::Imu imu(cfg::IMU_PORT);
+
+pros::Rotation liftRotation(cfg::LIFT_ROTATION_PORT); // cascade height (robot/lift.hpp)
 
 pros::Rotation verticalEnc(cfg::VERTICAL_POD_PORT);
 pros::Rotation horizontalEnc(cfg::HORIZONTAL_POD_PORT);
@@ -73,7 +77,7 @@ lemlib::Drivetrain drivetrain(&leftMotors, &rightMotors, cfg::TRACK_WIDTH,
 // Measured 2026-08-08 (24 in moves): zero overshoot up to kP 6.38, and every
 // step up to it still improved — the sweep stopped here, so the optimum may
 // be somewhat higher. Retune by hand if 24 in moves fall short.
-lemlib::ControllerSettings linearController(6.38, // kP
+lemlib::ControllerSettings linearController(4.1, // kP
                                             0, // kI
                                             4, // kD
                                             0, // anti windup
@@ -88,14 +92,14 @@ lemlib::ControllerSettings linearController(6.38, // kP
 // Measured 2026-08-08 (90 deg turns: ~0.4s settle, <1.4 deg overshoot,
 // ~0.25 deg residual). This bot stalls short of the target when overdamped —
 // don't raise kD without re-measuring.
-lemlib::ControllerSettings angularController(1.38, // kP
+lemlib::ControllerSettings angularController(1.09, // kP
                                              0, // kI
                                              4, // kD
-                                             0, // anti windup
-                                             2, // small error range, deg
-                                             200, // small error timeout, ms
-                                             4, // large error range, deg
-                                             250, // large error timeout, ms
+                                             5, // anti windup
+                                             1, // small error range, deg
+                                             100, // small error timeout, ms
+                                             3, // large error range, deg
+                                             200, // large error timeout, ms
                                              20 // max acceleration (slew)
 );
 
@@ -154,7 +158,8 @@ void initialize() {
     chassis.calibrate(); // blocks while the IMU calibrates (rumbles "." when done)
     distanceOdom.start();
     distanceOdom.syncToPods();
-    ui::start(); // SELECT / HEALTH / COMPARE tabs
+    lift::start(); // zeroes the cascade — lift must be fully down at power-on
+    ui::start(); // SELECT / PREMATCH / MOTORS / COMPARE tabs
 }
 
 void disabled() {}
@@ -163,7 +168,7 @@ void competitionInitialize() { ui::setTab(ui::TAB_SELECT); }
 
 void autonomous() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
-    cascade.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD); // hold lift position during auton
+    cascade.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD); // hold lift position during auton
     ui::setTab(ui::TAB_COMPARE); // watch both estimators + resets live
 
     // refuse to run a pod-based auton with a dead pod — the pose would be garbage
@@ -172,13 +177,13 @@ void autonomous() {
         return;
     }
 
-    const int idx = ui::selectedAutonIndex();
-    if (idx >= 0 && idx < AUTON_COUNT) AUTON_LIST[idx].run();
+    runRoutine(ui::selectedAutonIndex());
 }
 
 void opcontrol() {
+    lift::release(); // auton presets off — the driver owns the cascade now
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
-    cascade.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD); // lift holds position even in driver control
+    cascade.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD); // lift holds position even in driver control
     ui::setTab(ui::TAB_COMPARE);
 
     while (true) {

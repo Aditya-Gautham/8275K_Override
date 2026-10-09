@@ -15,6 +15,7 @@
 #include "robot/config.hpp"
 #include "robot/distance_odom.hpp"
 #include "robot/field.hpp"
+#include "robot/lift.hpp"
 
 namespace ui {
 
@@ -115,7 +116,7 @@ void button(int x1, int y1, int x2, int y2, uint32_t fill, uint32_t text, const 
 constexpr int TAB_COUNT = 4;
 
 void drawTabs() {
-    static const char* names[TAB_COUNT] = {"SELECT", "HEALTH", "MOTORS", "COMPARE"};
+    static const char* names[TAB_COUNT] = {"SELECT", "PREMATCH", "MOTORS", "COMPARE"};
     for (int i = 0; i < TAB_COUNT; i++) {
         const int x1 = i * (SCREEN_W / TAB_COUNT), x2 = x1 + SCREEN_W / TAB_COUNT - 1;
         button(x1, 0, x2, TAB_H - 1, i == activeTab ? COL_PANEL : COL_BG,
@@ -151,7 +152,7 @@ void runSelectedAuton() {
     // countdown so hands are clear before the robot moves
     controller.rumble("- -");
     pros::delay(2000);
-    if (autonIndex >= 0 && autonIndex < AUTON_COUNT) AUTON_LIST[autonIndex].run();
+    runRoutine(autonIndex);
     chassis.setDrive(0, 0);
     testRunning = false;
 }
@@ -255,68 +256,143 @@ void controllerUiTick() {
 }
 
 // ---------------------------------------------------------------------------
-// HEALTH tab
+// PREMATCH tab — one-glance go/no-go before queuing. Green = fine, yellow =
+// look at it (doesn't block GO), red = fix it. Left column: sensors the auton
+// trusts. Right column: power + motors. Thresholds live right here.
 // ---------------------------------------------------------------------------
-void healthRow(int row, bool ok, const char* name, const char* detail) {
-    const int y = TAB_H + 10 + row * 24;
-    pen(ok ? COL_GOOD : COL_BAD);
-    pros::screen::fill_circle(16, y + 7, 7);
-    label(32, y, COL_TEXT, "%s", name);
-    label(200, y, ok ? COL_DIM : COL_BAD, "%s", detail);
+constexpr double BATT_BAD = 50, BATT_WARN = 80; // %
+constexpr double TEMP_BAD = 55, TEMP_WARN = 45; // C — V5 motors throttle at 55
+constexpr int CTRL_BATT_WARN = 30; // %
+
+enum Check { CHECK_OK, CHECK_WARN, CHECK_BAD };
+
+struct Prematch {
+        int rows[2] = {0, 0}; // next free row per column
+        int warns = 0, bads = 0;
+        char firstBad[24] = "";
+};
+
+Check level(double value, double bad, double warn, bool higherIsBetter) {
+    if (higherIsBetter) return value < bad ? CHECK_BAD : (value < warn ? CHECK_WARN : CHECK_OK);
+    return value >= bad ? CHECK_BAD : (value >= warn ? CHECK_WARN : CHECK_OK);
 }
 
-void drawHealth() {
-    int row = 0;
-    bool allOk = true;
-    char detail[48];
+void checkRow(Prematch& pm, int col, Check check, const char* name, const char* detail) {
+    const int x = 8 + col * 238, y = TAB_H + 40 + pm.rows[col]++ * 21;
+    const uint32_t color = check == CHECK_OK ? COL_GOOD : (check == CHECK_WARN ? COL_WARN : COL_BAD);
+    pen(color);
+    pros::screen::fill_circle(x + 6, y + 6, 6);
+    label(x + 20, y, COL_TEXT, "%s", name);
+    label(x + 108, y, check == CHECK_OK ? COL_DIM : color, "%s", detail);
+    if (check == CHECK_WARN) pm.warns++;
+    if (check == CHECK_BAD && pm.bads++ == 0) snprintf(pm.firstBad, sizeof(pm.firstBad), "%s", name);
+}
 
-    // IMU
-    const double rot = imu.get_rotation();
-    const bool imuOk = !imu.is_calibrating() && rot != PROS_ERR_F && !std::isinf(rot) && !std::isnan(rot);
-    snprintf(detail, sizeof(detail), imu.is_calibrating() ? "calibrating..." : "rot %.1f deg", rot);
-    char imuName[24];
-    snprintf(imuName, sizeof(imuName), "IMU (port %d)", cfg::IMU_PORT);
-    healthRow(row++, imuOk, imuName, detail);
-    allOk &= imuOk;
+void drawPrematch() {
+    Prematch pm;
+    char name[24], detail[32];
 
-    // pods
+    // what we're about to run — the thing most often wrong in the queue line
+    pen(allianceRed ? COL_RED : COL_BLUE);
+    pros::screen::fill_rect(8, TAB_H + 6, SCREEN_W - 8, TAB_H + 30);
+    label(16, TAB_H + 12, COL_TEXT, "%s  -  %s alliance", AUTON_LIST[autonIndex].name,
+          allianceRed ? "RED" : "BLUE");
+
+    // ---- left column: sensors ----
+    // "raw" is the unscaled total rotation: spin 10 turns and copy it into
+    // cfg::IMU_DEG_PER_10_TURNS. "hdg" is the corrected heading everything uses.
+    const double raw = imu.get_rotation();
+    const bool imuOk = !imu.is_calibrating() && std::isfinite(raw);
+    if (imu.is_calibrating()) snprintf(detail, sizeof(detail), "calibrating...");
+    else if (!imuOk) snprintf(detail, sizeof(detail), "NOT DETECTED");
+    else snprintf(detail, sizeof(detail), "hdg %.1f raw %.0f", std::fmod(std::fmod(raw * cfg::IMU_SCALE, 360.0) + 360.0, 360.0), raw);
+    checkRow(pm, 0, imuOk ? CHECK_OK : CHECK_BAD, "IMU", detail);
+
     if (cfg::PODS_INSTALLED) {
-        const bool vOk = verticalEnc.is_installed();
-        healthRow(row++, vOk, "Vertical pod", vOk ? "installed" : "NOT DETECTED");
-        allOk &= vOk;
-        const bool hOk = horizontalEnc.is_installed();
-        healthRow(row++, hOk, "Horizontal pod", hOk ? "installed" : "NOT DETECTED");
-        allOk &= hOk;
+        const bool vOk = verticalEnc.is_installed(), hOk = horizontalEnc.is_installed();
+        checkRow(pm, 0, vOk ? CHECK_OK : CHECK_BAD, "Vert pod", vOk ? "ok" : "NOT DETECTED");
+        checkRow(pm, 0, hOk ? CHECK_OK : CHECK_BAD, "Horiz pod", hOk ? "ok" : "NOT DETECTED");
     } else {
-        healthRow(row++, true, "Pods", "removed — motor-encoder odom (config.hpp)");
+        checkRow(pm, 0, CHECK_WARN, "Pods", "off: motor odom");
     }
 
-    // distance sensors
     for (int i = 0; i < cfg::DS_COUNT; i++) {
-        char name[32];
-        snprintf(name, sizeof(name), "Distance %s (port %d)", cfg::DISTANCE_SENSOR_NAMES[i],
-                 cfg::DISTANCE_SENSORS[i].port);
+        snprintf(name, sizeof(name), "Dist %s", cfg::DISTANCE_SENSOR_NAMES[i]);
         if (cfg::DISTANCE_SENSORS[i].port == 0) {
-            healthRow(row++, true, name, "disabled in config");
+            checkRow(pm, 0, CHECK_OK, name, "disabled");
             continue;
         }
         const int32_t mm = robot::distanceSensor(i)->get_distance();
-        const bool dsOk = mm != PROS_ERR;
-        snprintf(detail, sizeof(detail), dsOk ? (mm >= 9999 ? "no object" : "%ld mm") : "NOT DETECTED",
-                 long(mm));
-        healthRow(row++, dsOk, name, detail);
-        allOk &= dsOk;
+        if (mm == PROS_ERR) snprintf(detail, sizeof(detail), "NOT DETECTED");
+        else if (mm >= 9999) snprintf(detail, sizeof(detail), "no object");
+        else snprintf(detail, sizeof(detail), "%.1f in", mm / 25.4);
+        checkRow(pm, 0, mm == PROS_ERR ? CHECK_BAD : CHECK_OK, name, detail);
     }
 
-    // battery
-    const double cap = pros::battery::get_capacity();
-    const bool battOk = cap >= 40;
-    snprintf(detail, sizeof(detail), "%.0f%%", cap);
-    healthRow(row++, battOk, "Battery", detail);
+    // live reading = how you find the LIFT_HEIGHT_DEG values (config.hpp)
+    if (lift::sensorOk()) snprintf(detail, sizeof(detail), "%.0f deg", lift::position());
+    else snprintf(detail, sizeof(detail), "NOT DETECTED");
+    checkRow(pm, 0, lift::sensorOk() ? CHECK_OK : CHECK_BAD, "Lift rot", detail);
 
-    pen(allOk ? COL_GOOD : COL_BAD);
-    pros::screen::fill_rect(8, SCREEN_H - 36, SCREEN_W - 8, SCREEN_H - 6);
-    label(16, SCREEN_H - 30, 0x000000, allOk ? "ALL SYSTEMS GO" : "FIX FAILURES BEFORE QUEUING");
+    // ---- right column: power + motors ----
+    const double batt = pros::battery::get_capacity();
+    snprintf(detail, sizeof(detail), "%.0f%%", batt);
+    checkRow(pm, 1, level(batt, BATT_BAD, BATT_WARN, true), "Battery", detail);
+
+    int driveTotal = 0, driveAlive = 0;
+    double hottest = 0;
+    for (pros::MotorGroup* side : {&leftMotors, &rightMotors})
+        for (double t : side->get_temperature_all()) {
+            driveTotal++;
+            if (!std::isfinite(t)) continue;
+            driveAlive++;
+            hottest = std::max(hottest, t);
+        }
+    snprintf(detail, sizeof(detail), "%d/%d plugged in", driveAlive, driveTotal);
+    checkRow(pm, 1, driveAlive == driveTotal ? CHECK_OK : CHECK_BAD, "Drive", detail);
+    snprintf(detail, sizeof(detail), "hottest %.0f C", hottest);
+    checkRow(pm, 1, level(hottest, TEMP_BAD, TEMP_WARN, false), "Drive temp", detail);
+
+    // cascade: two motors — both must be there, or the lift drags a dead one
+    int cascadeTotal = 0, cascadeAlive = 0;
+    double cascadeHot = 0;
+    for (double t : cascade.get_temperature_all()) {
+        cascadeTotal++;
+        if (!std::isfinite(t)) continue;
+        cascadeAlive++;
+        cascadeHot = std::max(cascadeHot, t);
+    }
+    snprintf(detail, sizeof(detail), "%d/%d  %.0f C", cascadeAlive, cascadeTotal, cascadeHot);
+    checkRow(pm, 1, cascadeAlive < cascadeTotal ? CHECK_BAD : level(cascadeHot, TEMP_BAD, TEMP_WARN, false),
+             "Cascade", detail);
+
+    static const char* mechNames[3] = {"Intake", "Wrist", "Klaw"};
+    pros::Motor* mechs[3] = {&intake, &wrist, &klaw};
+    for (int i = 0; i < 3; i++) {
+        const double t = mechs[i]->get_temperature();
+        const bool plugged = mechs[i]->is_installed() && std::isfinite(t);
+        if (plugged) snprintf(detail, sizeof(detail), "%.0f C", t);
+        else snprintf(detail, sizeof(detail), "NOT DETECTED");
+        checkRow(pm, 1, plugged ? level(t, TEMP_BAD, TEMP_WARN, false) : CHECK_BAD, mechNames[i], detail);
+    }
+
+    // controller: only a warning — field control can still run the auton
+    if (controller.is_connected()) {
+        const int ctrlBatt = controller.get_battery_capacity();
+        snprintf(detail, sizeof(detail), "%d%%", ctrlBatt);
+        checkRow(pm, 1, ctrlBatt < CTRL_BATT_WARN ? CHECK_WARN : CHECK_OK, "Controller", detail);
+    } else {
+        checkRow(pm, 1, CHECK_WARN, "Controller", "not connected");
+    }
+
+    // ---- verdict ----
+    char verdict[56];
+    if (pm.bads > 0) snprintf(verdict, sizeof(verdict), "NO-GO: %s  (%d to fix)", pm.firstBad, pm.bads);
+    else if (pm.warns > 0) snprintf(verdict, sizeof(verdict), "GO  -  %d warning%s", pm.warns, pm.warns > 1 ? "s" : "");
+    else snprintf(verdict, sizeof(verdict), "GO");
+    pen(pm.bads > 0 ? COL_BAD : (pm.warns > 0 ? COL_WARN : COL_GOOD));
+    pros::screen::fill_rect(8, SCREEN_H - 34, SCREEN_W - 8, SCREEN_H - 6);
+    label(16, SCREEN_H - 26, 0x000000, "%s", verdict);
 }
 
 // ---------------------------------------------------------------------------
@@ -347,8 +423,10 @@ void drawMotors() {
 
     static const char* posName[3] = {"front", "mid", "back"};
     int y = TAB_H + 6;
-    label(6, y, COL_TEXT, "LEFT  (ports 10/9/8)");
-    label(246, y, COL_TEXT, "RIGHT (ports 7/6/5)");
+    label(6, y, COL_TEXT, "LEFT  (ports %d/%d/%d)", std::abs(cfg::LEFT_MOTOR_PORTS[0]),
+          std::abs(cfg::LEFT_MOTOR_PORTS[1]), std::abs(cfg::LEFT_MOTOR_PORTS[2]));
+    label(246, y, COL_TEXT, "RIGHT (ports %d/%d/%d)", std::abs(cfg::RIGHT_MOTOR_PORTS[0]),
+          std::abs(cfg::RIGHT_MOTOR_PORTS[1]), std::abs(cfg::RIGHT_MOTOR_PORTS[2]));
     y += 16;
     for (int i = 0; i < 3; i++) {
         char n[12];
@@ -597,7 +675,7 @@ void uiTask() {
         drawTabs();
         switch (activeTab) {
             case TAB_SELECT: drawSelect(); break;
-            case TAB_HEALTH: drawHealth(); break;
+            case TAB_PREMATCH: drawPrematch(); break;
             case TAB_MOTORS: drawMotors(); break;
             case TAB_COMPARE: drawCompare(); break;
         }

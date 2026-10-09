@@ -12,7 +12,9 @@ include/robot/ + src/robot/     the season-specific layer
   field.hpp                     Override field model (walls, Toggles, Goals, Loaders)
   wall_localizer.*              distance reading -> validated absolute X/Y observation
   distance_odom.*               Kalman wall-tracker (odometry WITHOUT pods)
-  screen_ui.*                   SELECT / HEALTH / COMPARE brain-screen tabs
+  screen_ui.*                   SELECT / PREMATCH / MOTORS / COMPARE brain-screen tabs
+  lift.*                        cascade height presets for autons (heights in config.hpp)
+  telemetry.*                   run logger -> laptop (`pros terminal`), every routine
 src/autons.cpp                  auton routines + the selector registry
 src/main.cpp                    devices, PID settings, competition callbacks
 *lemlib/                        the motion library (customized 0.5.2)
@@ -39,7 +41,7 @@ or pass through a **Goal** footprint below goal height.
 
 ### Running the comparison
 
-1. HEALTH tab: everything green.
+1. PREMATCH tab: verdict bar says GO.
 2. Place the robot at a known pose (corner jig is ideal) and run the
    **Compare Drive** auton — or just drive in opcontrol.
 3. COMPARE tab: cyan = pods, orange = distance odom, with trails on the field

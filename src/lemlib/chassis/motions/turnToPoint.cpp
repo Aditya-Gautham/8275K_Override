@@ -6,6 +6,7 @@
 #include "lemlib/util.hpp"
 #include "main.h"
 #include "pros/misc.hpp"
+#include "robot/telemetry.hpp"
 using namespace std;
 
 void lemlib::Chassis::turnToPoint(float x, float y, int timeout, TurnToPointParams params, bool async) {
@@ -13,6 +14,7 @@ void lemlib::Chassis::turnToPoint(float x, float y, int timeout, TurnToPointPara
     this->requestMotionStart();
     // were all motions cancelled?
     if (!this->motionRunning) return;
+    tlm::target(x, y, NAN); // telemetry: what this motion is aiming at
     // if the function is async, run it in a new task
     if (async) {
         pros::Task task([&]() { turnToPoint(x, y, timeout, params, false); });

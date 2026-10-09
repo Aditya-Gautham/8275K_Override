@@ -4,6 +4,7 @@
 #include "lemlib/chassis/odom.hpp"
 #include "lemlib/chassis/chassis.hpp"
 #include "lemlib/chassis/trackingWheel.hpp"
+#include "robot/config.hpp"
 
 // tracking thread
 pros::Task* trackingTask = nullptr;
@@ -79,7 +80,9 @@ void lemlib::update() {
     if (odomSensors.vertical2 != nullptr) vertical2Raw = odomSensors.vertical2->getDistanceTraveled();
     if (odomSensors.horizontal1 != nullptr) horizontal1Raw = odomSensors.horizontal1->getDistanceTraveled();
     if (odomSensors.horizontal2 != nullptr) horizontal2Raw = odomSensors.horizontal2->getDistanceTraveled();
-    if (odomSensors.imu != nullptr) imuRaw = degToRad(odomSensors.imu->get_rotation());
+    // cfg::IMU_SCALE: the IMU's measured over/under-count, corrected here so every
+    // motion that uses getPose() heading is covered
+    if (odomSensors.imu != nullptr) imuRaw = degToRad(odomSensors.imu->get_rotation() * cfg::IMU_SCALE);
 
     // calculate the change in sensor values
     float deltaVertical1 = vertical1Raw - prevVertical1;

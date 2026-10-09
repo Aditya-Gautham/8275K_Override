@@ -12,7 +12,9 @@ BINDIR=$(ROOT)/bin
 SRCDIR=$(ROOT)/src
 INCDIR=$(ROOT)/include
 
-WARNFLAGS+=
+# pros/llemu.hpp deprecates its own namespace when liblvgl is absent (we draw with
+# pros::screen instead), which spams every file that includes main.h.
+WARNFLAGS+=-Wno-deprecated-declarations
 EXTRA_CFLAGS=
 EXTRA_CXXFLAGS=
 

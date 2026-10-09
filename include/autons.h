@@ -16,6 +16,9 @@ struct AutonRoutine {
 extern const AutonRoutine AUTON_LIST[];
 extern const int AUTON_COUNT;
 
+/** Run AUTON_LIST[index] with telemetry logging around it (robot/telemetry.hpp). */
+void runRoutine(int index);
+
 // match autons
 void soloAWP();
 void leftQual();
@@ -27,4 +30,5 @@ void skills();
 // test / diagnostic routines
 void compareDrive();
 void driveDiag();
+void liftTest();
 void autonNone();

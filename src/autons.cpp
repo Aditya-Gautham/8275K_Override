@@ -1,11 +1,14 @@
 #include "autons.h"
 
 #include <cmath>
+#include <cstdio>
 
 #include "main.h"
 #include "pros/rtos.hpp"
 #include "robot/distance_odom.hpp"
+#include "robot/lift.hpp"
 #include "robot/screen_ui.hpp"
+#include "robot/telemetry.hpp"
 #include "robot/wall_localizer.hpp"
 
 /**
@@ -49,7 +52,8 @@ void soloAWP() {
 
 void leftQual() {
     chassis.setPose(0, 0, 0); // TODO(route)
-    distanceOdom.syncToPods();
+    //distanceOdom.syncToPods();
+    chassis.moveToPoint(0, 48, 1500);
 }
 
 void rightQual() {
@@ -113,7 +117,7 @@ void driveDiag() {
     chassis.setDrive(6000, 6000); // 50% voltage, both sides identical
     pros::delay(400); // let it spin up before measuring
 
-    const double h1 = imu.get_rotation();
+    const double h1 = imu.get_rotation() * cfg::IMU_SCALE;
     double vl[3] = {0}, vr[3] = {0}, cl[3] = {0}, cr[3] = {0};
     int nl[3] = {0}, nr[3] = {0};
     const int SAMPLES = 30; // 30 x 50ms = 1.5s measurement window
@@ -136,7 +140,7 @@ void driveDiag() {
         }
         pros::delay(50);
     }
-    const double h2 = imu.get_rotation();
+    const double h2 = imu.get_rotation() * cfg::IMU_SCALE;
     chassis.setDrive(0, 0);
 
     for (int i = 0; i < 3; i++) {
@@ -156,6 +160,47 @@ void driveDiag() {
     ui::setTab(ui::TAB_MOTORS);
 }
 
+/**
+ * Lift preset check: visits every LiftHeight in table order, pausing at each
+ * so you can eyeball it against the real pin/goal, then returns to DOWN.
+ * The laptop log gets one line per stage (time to arrive + final error) and
+ * the `lift` column shows the motion for tuning LIFT_KP / LIFT_MIN_SPEED_UP / _DOWN.
+ * Drivetrain never moves. Start with the lift fully down.
+ */
+void liftTest() {
+    constexpr int STAGE_TIMEOUT_MS = 3000, PAUSE_MS = 1500;
+    char note[64];
+
+    // fail loudly instead of sitting there: long rumble + a line in the log
+    if (!lift::sensorOk()) {
+        tlm::step("ABORT: lift rotation sensor not detected - set cfg::LIFT_ROTATION_PORT");
+        controller.rumble("---");
+        return;
+    }
+    bool cascadePlugged = true;
+    for (double t : cascade.get_temperature_all()) cascadePlugged &= std::isfinite(t);
+    if (!cascadePlugged) {
+        tlm::step("ABORT: a cascade motor is not detected - check cfg::CASCADE_MOTOR_PORTS");
+        controller.rumble("---");
+        return;
+    }
+
+    for (int i = 0; i < int(cfg::LiftHeight::COUNT); i++) {
+        tlm::step(cfg::LIFT_HEIGHT_NAMES[i]);
+        const std::uint32_t t0 = pros::millis();
+        const bool arrived = lift::goToAndWait(cfg::LiftHeight(i), STAGE_TIMEOUT_MS);
+        const std::uint32_t took = pros::millis() - t0;
+        pros::delay(PAUSE_MS); // look at it; also lets any sag/overshoot show up
+
+        snprintf(note, sizeof(note), "  %s in %.2fs, resting error %+.0f deg", arrived ? "arrived" : "TIMED OUT",
+                 took / 1000.0f, cfg::LIFT_HEIGHT_DEG[i] - lift::position());
+        tlm::step(note);
+    }
+
+    tlm::step("DOWN (finish)");
+    lift::goToAndWait(cfg::LiftHeight::DOWN, STAGE_TIMEOUT_MS);
+}
+
 void autonNone() {}
 
 // ---------------------------------------------------------------------------
@@ -169,7 +214,19 @@ const AutonRoutine AUTON_LIST[] = {
     {"Skills", skills},
     {"Compare Drive", compareDrive},
     {"Drive Diag", driveDiag},
+    {"Lift Test", liftTest},
     {"None", autonNone},
 };
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);
+
+void runRoutine(int index) {
+    if (index < 0 || index >= AUTON_COUNT) return;
+    tlm::begin(AUTON_LIST[index].name);
+    AUTON_LIST[index].run();
+    // keep logging until the last (async) motion settles. Not waitUntilDone():
+    // that never returns for routines that ran no motion at all.
+    while (chassis.isInMotion()) pros::delay(10);
+    tlm::end();
+    lift::release(); // RUN-button tests hand the cascade back to the driver
+}
