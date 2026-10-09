@@ -50,14 +50,10 @@ extern pros::Rotation verticalEnc;
 extern pros::Rotation horizontalEnc;
 extern pros::MotorGroup leftMotors;
 extern pros::MotorGroup rightMotors;
-extern pros::Motor intake;
-extern pros::MotorGroup cascade; // both cascade lift motors
-extern pros::Motor wrist;
-extern pros::Motor klaw;
-extern pros::Rotation liftRotation;
 extern DistanceOdom distanceOdom;
 
 namespace robot {
+bool navigationReady();
 /** Distance sensor by cfg::DistanceSensorId index (DS_FRONT/BACK/LEFT/RIGHT). */
 pros::Distance* distanceSensor(int id);
 } // namespace robot

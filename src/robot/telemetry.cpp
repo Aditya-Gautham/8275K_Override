@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "main.h"
-#include "robot/lift.hpp"
+#include "bringup/cascade.hpp"
 
 /**
  * Performance design: serial writes can block (slow wireless link, full
@@ -81,7 +81,8 @@ int formatRow(char* out, int room) {
     n += targetCell(out + n, room - n, targetY);
     n += targetCell(out + n, room - n, targetTheta);
     n += snprintf(out + n, room - n, " |%6.1f%6.1f%6.1f%5.0f%5.0f%7.0f\n", speed, volts(leftMotors),
-                  volts(rightMotors), pros::battery::get_capacity(), temp, lift::position());
+                  volts(rightMotors), pros::battery::get_capacity(), temp,
+                  cascade_bringup::status().encoder.externalDegrees);
     return n;
 }
 
@@ -122,7 +123,7 @@ void begin(const char* routineName) {
     targetX = targetY = targetTheta = NAN;
     queue("\n================ RUN: %s ================\n", routineName);
     queue("       |        robot        |        target       |\n");
-    queue("  t(s) |    x      y   head  |    x      y   head  |  in/s  L(V)  R(V) bat%% temp   lift\n");
+    queue("  t(s) |    x      y   head  |    x      y   head  |  in/s  L(V)  R(V) bat%% temp P10deg\n");
     active = true;
     lock.give();
 }

@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "lemlib/chassis/odom.hpp"
+#include "robot/navigation_gate.hpp"
 #include "pros/error.h"
 #include "pros/rtos.hpp"
 
@@ -168,6 +169,7 @@ void DistanceOdom::syncToPods() {
 }
 
 int DistanceOdom::snapToWalls(uint8_t mask) {
+    if (!robot::wallResetsConfigured()) return 0;
     mutex.take(TIMEOUT_MAX);
     const float sx = x, sy = y, heading = prevHeadingDeg;
     mutex.give();

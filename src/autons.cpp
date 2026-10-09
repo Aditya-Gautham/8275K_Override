@@ -2,14 +2,37 @@
 
 #include <cmath>
 #include <cstdio>
+#include <atomic>
 
 #include "main.h"
 #include "pros/rtos.hpp"
 #include "robot/distance_odom.hpp"
-#include "robot/lift.hpp"
+#include "bringup/cascade.hpp"
 #include "robot/screen_ui.hpp"
 #include "robot/telemetry.hpp"
 #include "robot/wall_localizer.hpp"
+
+namespace {
+std::atomic<bool> routeActive {false}, routeFault {false};
+bool routeReady() {
+    return !routeFault.load() && robot::navigationReady() && !pros::competition::is_disabled();
+}
+// Queued LemLib calls can block the routine thread. A separate guard can stop
+// an intermediate leg without changing the team's motion-control sources.
+void routeSupervisor() {
+    while (true) {
+        if (routeActive.load() && !routeReady()) {
+            routeFault.store(true);
+            chassis.setDrive(0, 0);
+            cascade_bringup::stop();
+            chassis.cancelAllMotions();
+            chassis.setDrive(0, 0);
+            cascade_bringup::stop();
+        }
+        pros::delay(10);
+    }
+}
+}
 
 /**
  * Override quick reference (Game Manual v1.1 — see robot/field.hpp for the
@@ -51,6 +74,7 @@ void soloAWP() {
 }
 
 void leftQual() {
+    if (!routeReady()) return;
     chassis.setPose(0, 0, 0); // TODO(route)
     //distanceOdom.syncToPods();
     chassis.moveToPoint(0, 48, 1500);
@@ -90,13 +114,21 @@ void compareDrive() {
     distanceOdom.resetStats();
 
     for (int lap = 0; lap < 2; lap++) {
+        if (!routeReady()) return;
         chassis.moveToPoint(0, 12, 3000, {.maxSpeed = 80});
+        if (!routeReady()) return;
         chassis.turnToHeading(90, 1500);
+        if (!routeReady()) return;
         chassis.moveToPoint(36, 12, 3000, {.maxSpeed = 80});
+        if (!routeReady()) return;
         chassis.turnToHeading(180, 1500);
+        if (!routeReady()) return;
         chassis.moveToPoint(36, -24, 3000, {.maxSpeed = 80});
+        if (!routeReady()) return;
         chassis.turnToHeading(270, 1500);
+        if (!routeReady()) return;
         chassis.moveToPoint(0, -24, 3000, {.maxSpeed = 80});
+        if (!routeReady()) return;
         chassis.turnToHeading(0, 1500);
         chassis.waitUntilDone();
     }
@@ -111,6 +143,7 @@ void compareDrive() {
  * Run it with ~8 feet of clear space in front of the robot.
  */
 void driveDiag() {
+    if (!routeReady()) return;
     ui::DriveDiagResult r {};
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
 
@@ -160,47 +193,6 @@ void driveDiag() {
     ui::setTab(ui::TAB_MOTORS);
 }
 
-/**
- * Lift preset check: visits every LiftHeight in table order, pausing at each
- * so you can eyeball it against the real pin/goal, then returns to DOWN.
- * The laptop log gets one line per stage (time to arrive + final error) and
- * the `lift` column shows the motion for tuning LIFT_KP / LIFT_MIN_SPEED_UP / _DOWN.
- * Drivetrain never moves. Start with the lift fully down.
- */
-void liftTest() {
-    constexpr int STAGE_TIMEOUT_MS = 3000, PAUSE_MS = 1500;
-    char note[64];
-
-    // fail loudly instead of sitting there: long rumble + a line in the log
-    if (!lift::sensorOk()) {
-        tlm::step("ABORT: lift rotation sensor not detected - set cfg::LIFT_ROTATION_PORT");
-        controller.rumble("---");
-        return;
-    }
-    bool cascadePlugged = true;
-    for (double t : cascade.get_temperature_all()) cascadePlugged &= std::isfinite(t);
-    if (!cascadePlugged) {
-        tlm::step("ABORT: a cascade motor is not detected - check cfg::CASCADE_MOTOR_PORTS");
-        controller.rumble("---");
-        return;
-    }
-
-    for (int i = 0; i < int(cfg::LiftHeight::COUNT); i++) {
-        tlm::step(cfg::LIFT_HEIGHT_NAMES[i]);
-        const std::uint32_t t0 = pros::millis();
-        const bool arrived = lift::goToAndWait(cfg::LiftHeight(i), STAGE_TIMEOUT_MS);
-        const std::uint32_t took = pros::millis() - t0;
-        pros::delay(PAUSE_MS); // look at it; also lets any sag/overshoot show up
-
-        snprintf(note, sizeof(note), "  %s in %.2fs, resting error %+.0f deg", arrived ? "arrived" : "TIMED OUT",
-                 took / 1000.0f, cfg::LIFT_HEIGHT_DEG[i] - lift::position());
-        tlm::step(note);
-    }
-
-    tlm::step("DOWN (finish)");
-    lift::goToAndWait(cfg::LiftHeight::DOWN, STAGE_TIMEOUT_MS);
-}
-
 void autonNone() {}
 
 // ---------------------------------------------------------------------------
@@ -208,25 +200,44 @@ void autonNone() {}
 // ---------------------------------------------------------------------------
 
 const AutonRoutine AUTON_LIST[] = {
+    {"None", autonNone}, // default: no motion on the rebuilt robot
     {"Solo AWP", soloAWP},
     {"Left Qual", leftQual},
     {"Right Qual", rightQual},
     {"Skills", skills},
     {"Compare Drive", compareDrive},
     {"Drive Diag", driveDiag},
-    {"Lift Test", liftTest},
-    {"None", autonNone},
 };
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);
 
 void runRoutine(int index) {
     if (index < 0 || index >= AUTON_COUNT) return;
+    cascade_bringup::stop();
+    if (index != 0 && (!robot::navigationReady() || pros::competition::is_disabled())) {
+        controller.rumble("---");
+        std::printf("AUTON_BLOCKED,calibrate rebuilt odometry before motion\n");
+        chassis.setDrive(0, 0);
+        return;
+    }
+    routeFault.store(false);
+    routeActive.store(index != 0);
+    if (index != 0) {
+        static pros::Task supervisor(routeSupervisor, "route-health");
+    }
     tlm::begin(AUTON_LIST[index].name);
     AUTON_LIST[index].run();
     // keep logging until the last (async) motion settles. Not waitUntilDone():
     // that never returns for routines that ran no motion at all.
-    while (chassis.isInMotion()) pros::delay(10);
+    while (chassis.isInMotion()) {
+        if (!routeReady()) {
+            chassis.cancelAllMotions();
+            break;
+        }
+        pros::delay(10);
+    }
+    chassis.setDrive(0, 0);
+    routeActive.store(false);
     tlm::end();
-    lift::release(); // RUN-button tests hand the cascade back to the driver
+    cascade_bringup::stop();
 }

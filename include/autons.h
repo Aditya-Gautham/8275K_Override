@@ -30,5 +30,4 @@ void skills();
 // test / diagnostic routines
 void compareDrive();
 void driveDiag();
-void liftTest();
 void autonNone();

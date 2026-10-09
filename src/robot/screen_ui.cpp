@@ -15,7 +15,8 @@
 #include "robot/config.hpp"
 #include "robot/distance_odom.hpp"
 #include "robot/field.hpp"
-#include "robot/lift.hpp"
+#include "bringup/cascade.hpp"
+#include "bringup/cascade_config.hpp"
 
 namespace ui {
 
@@ -24,11 +25,11 @@ namespace {
 // ---------------------------------------------------------------------------
 // layout
 // ---------------------------------------------------------------------------
-constexpr int SCREEN_W = 480, SCREEN_H = 272;
+constexpr int SCREEN_W = 480, SCREEN_H = 240;
 constexpr int TAB_H = 30;
 
 // compare-tab field map (right side, square)
-constexpr int MAP_SIZE = 232;
+constexpr int MAP_SIZE = 198;
 constexpr int MAP_X1 = SCREEN_W - MAP_SIZE - 6;
 constexpr int MAP_Y1 = TAB_H + 4;
 constexpr int MAP_X2 = MAP_X1 + MAP_SIZE;
@@ -113,10 +114,10 @@ void button(int x1, int y1, int x2, int y2, uint32_t fill, uint32_t text, const 
 // ---------------------------------------------------------------------------
 // tab bar
 // ---------------------------------------------------------------------------
-constexpr int TAB_COUNT = 4;
+constexpr int TAB_COUNT = 5;
 
 void drawTabs() {
-    static const char* names[TAB_COUNT] = {"SELECT", "PREMATCH", "MOTORS", "COMPARE"};
+    static const char* names[TAB_COUNT] = {"SELECT", "PREMATCH", "MOTORS", "COMPARE", "CASCADE"};
     for (int i = 0; i < TAB_COUNT; i++) {
         const int x1 = i * (SCREEN_W / TAB_COUNT), x2 = x1 + SCREEN_W / TAB_COUNT - 1;
         button(x1, 0, x2, TAB_H - 1, i == activeTab ? COL_PANEL : COL_BG,
@@ -159,6 +160,7 @@ void runSelectedAuton() {
 
 /** start the selected routine from any UI surface (touch or controller) */
 void requestTestRun() {
+    if (!robot::navigationReady() || pros::competition::is_disabled()) return;
     if (!pros::competition::is_connected() && !testRunning)
         new pros::Task(runSelectedAuton, "test-auton");
 }
@@ -176,13 +178,14 @@ void drawSelect() {
     // RUN: only without field control (a comp switch/field runs autons itself)
     if (testRunning) {
         button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_WARN, 0x000000, "RUNNING...");
+    } else if (!robot::navigationReady()) {
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_BG, COL_WARN, "CALIBRATE FIRST");
     } else if (pros::competition::is_connected()) {
         button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_BG, COL_DIM, "RUN: field ctrl");
     } else {
         button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_GOOD, 0x000000, "RUN  (2s)");
     }
-    label(ACT_X1, RUN_Y2 + 8, COL_DIM, "ctrl: <> sel  UP color");
-    label(ACT_X1, RUN_Y2 + 22, COL_DIM, "      hold DOWN = run");
+    label(ACT_X1, RUN_Y2 + 8, COL_DIM, "Touch selection only");
 }
 
 void touchSelect(int x, int y) {
@@ -199,36 +202,10 @@ void touchSelect(int x, int y) {
 }
 
 // ---------------------------------------------------------------------------
-// Controller interface — mirror of the selector plus a rotating status line.
-// LEFT/RIGHT cycle autons, UP toggles alliance, holding DOWN ~0.6s runs the
-// selected routine (same path + guards as the on-screen RUN button).
+// Controller LCD status only; no selector or run shortcut owns driver inputs.
 // ---------------------------------------------------------------------------
 void controllerUiTick() {
-    // selection changes allowed unless we're enabled on field control
-    const bool locked = pros::competition::is_connected() && !pros::competition::is_disabled();
-    if (!locked && !testRunning) {
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_LEFT))
-            autonIndex = (autonIndex + AUTON_COUNT - 1) % AUTON_COUNT;
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_RIGHT))
-            autonIndex = (autonIndex + 1) % AUTON_COUNT;
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_UP))
-            allianceRed = !allianceRed;
-    }
-
-    // hold-DOWN-to-run with a one-shot latch
-    static uint32_t downSince = 0;
-    static bool downFired = false;
-    if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_DOWN)) {
-        if (downSince == 0) downSince = pros::millis();
-        if (!downFired && pros::millis() - downSince > 600) {
-            downFired = true;
-            requestTestRun();
-        }
-    } else {
-        downSince = 0;
-        downFired = false;
-    }
-
+    // No controller selector/run shortcuts: today's A/Y/d-pad stay inactive.
     // one controller LCD line per tick (the LCD drops writes faster than 50ms)
     static int line = 0;
     char buf[24];
@@ -248,7 +225,7 @@ void controllerUiTick() {
             if (diagResult.valid)
                 snprintf(buf, sizeof(buf), "L%3.0f R%3.0f dr%+4.1f ", diagResult.avgVelLeft,
                          diagResult.avgVelRight, diagResult.headingDriftDegPerSec);
-            else snprintf(buf, sizeof(buf), "DOWN hold = run    ");
+            else snprintf(buf, sizeof(buf), "B flip lift / X log");
             break;
     }
     controller.print(line, 0, "%s", buf);
@@ -278,7 +255,7 @@ Check level(double value, double bad, double warn, bool higherIsBetter) {
 }
 
 void checkRow(Prematch& pm, int col, Check check, const char* name, const char* detail) {
-    const int x = 8 + col * 238, y = TAB_H + 40 + pm.rows[col]++ * 21;
+    const int x = 8 + col * 238, y = TAB_H + 35 + pm.rows[col]++ * 16;
     const uint32_t color = check == CHECK_OK ? COL_GOOD : (check == CHECK_WARN ? COL_WARN : COL_BAD);
     pen(color);
     pros::screen::fill_circle(x + 6, y + 6, 6);
@@ -329,10 +306,10 @@ void drawPrematch() {
         checkRow(pm, 0, mm == PROS_ERR ? CHECK_BAD : CHECK_OK, name, detail);
     }
 
-    // live reading = how you find the LIFT_HEIGHT_DEG values (config.hpp)
-    if (lift::sensorOk()) snprintf(detail, sizeof(detail), "%.0f deg", lift::position());
-    else snprintf(detail, sizeof(detail), "NOT DETECTED");
-    checkRow(pm, 0, lift::sensorOk() ? CHECK_OK : CHECK_BAD, "Lift rot", detail);
+    const auto lift = cascade_bringup::status();
+    if (lift.encoder.referenceValid) snprintf(detail, sizeof(detail), "%+.0f deg", lift.encoder.externalDegrees);
+    else snprintf(detail, sizeof(detail), "%s", cascade_bringup::referenceName(lift.encoder.reference));
+    checkRow(pm, 0, lift.encoder.referenceValid ? CHECK_OK : CHECK_WARN, "P10 delta", detail);
 
     // ---- right column: power + motors ----
     const double batt = pros::battery::get_capacity();
@@ -353,28 +330,13 @@ void drawPrematch() {
     snprintf(detail, sizeof(detail), "hottest %.0f C", hottest);
     checkRow(pm, 1, level(hottest, TEMP_BAD, TEMP_WARN, false), "Drive temp", detail);
 
-    // cascade: two motors — both must be there, or the lift drags a dead one
-    int cascadeTotal = 0, cascadeAlive = 0;
-    double cascadeHot = 0;
-    for (double t : cascade.get_temperature_all()) {
-        cascadeTotal++;
-        if (!std::isfinite(t)) continue;
-        cascadeAlive++;
-        cascadeHot = std::max(cascadeHot, t);
-    }
-    snprintf(detail, sizeof(detail), "%d/%d  %.0f C", cascadeAlive, cascadeTotal, cascadeHot);
-    checkRow(pm, 1, cascadeAlive < cascadeTotal ? CHECK_BAD : level(cascadeHot, TEMP_BAD, TEMP_WARN, false),
-             "Cascade", detail);
-
-    static const char* mechNames[3] = {"Intake", "Wrist", "Klaw"};
-    pros::Motor* mechs[3] = {&intake, &wrist, &klaw};
-    for (int i = 0; i < 3; i++) {
-        const double t = mechs[i]->get_temperature();
-        const bool plugged = mechs[i]->is_installed() && std::isfinite(t);
-        if (plugged) snprintf(detail, sizeof(detail), "%.0f C", t);
-        else snprintf(detail, sizeof(detail), "NOT DETECTED");
-        checkRow(pm, 1, plugged ? level(t, TEMP_BAD, TEMP_WARN, false) : CHECK_BAD, mechNames[i], detail);
-    }
+    int cascadeAlive = 0;
+    for (bool connected : lift.motorConnected) if (connected) ++cascadeAlive;
+    snprintf(detail, sizeof(detail), "%d/3 connected", cascadeAlive);
+    checkRow(pm, 1, cascadeAlive == 3 ? CHECK_OK : CHECK_BAD, "Cascade", detail);
+    checkRow(pm, 1, CHECK_WARN, "Lift height", "not calibrated");
+    checkRow(pm, 1, robot::navigationReady() ? CHECK_OK : CHECK_WARN,
+             "Navigation", robot::navigationReady() ? "ready" : "not calibrated");
 
     // controller: only a warning — field control can still run the auton
     if (controller.is_connected()) {
@@ -553,6 +515,13 @@ constexpr int CB_Y1 = SCREEN_H - 38, CB_Y2 = SCREEN_H - 8;
 constexpr int CB_W = 72, CB_GAP = 6, CB_X = 6;
 
 void drawCompare() {
+    if (!robot::navigationReady()) {
+        label(8, 50, COL_WARN, "ODOMETRY NOT CALIBRATED FOR REBUILT ROBOT");
+        label(8, 75, COL_TEXT, "IMU P2 | vertical pod P6 | horizontal pod P5");
+        label(8, 100, COL_DIM, "Enter measured geometry and verify pod signs first.");
+        label(8, 125, COL_DIM, "Wall range ports/mounts also remain unconfigured.");
+        return;
+    }
     const lemlib::Pose pods = chassis.getPose();
     const lemlib::Pose dist = distanceOdom.getPose();
     const DistanceOdom::Divergence div = distanceOdom.getDivergence();
@@ -617,6 +586,7 @@ void drawCompare() {
 }
 
 void touchCompare(int x, int y) {
+    if (!robot::navigationReady()) return;
     if (y < CB_Y1 || y > CB_Y2) return;
     for (int i = 0; i < 3; i++) {
         const int x1 = CB_X + i * (CB_W + CB_GAP);
@@ -635,6 +605,30 @@ void touchCompare(int x, int y) {
         }
         return;
     }
+}
+
+// Read-only calibration panel; the cascade adapter is the only motor owner.
+void drawCascade() {
+    const auto lift = cascade_bringup::status();
+    label(8, 40, COL_TEXT, "8275K: ALL THREE CASCADE MOTORS");
+    for (unsigned i = 0; i < 3; ++i)
+        label(8, 62 + i * 18, lift.motorConnected[i] ? COL_GOOD : COL_BAD,
+              "P%d  %dRPM  %s  %s  %+.1fV", cascade_bringup::motorPorts[i],
+              cascade_bringup::cartridgeRpm[i], lift.control.reversed[i] ? "REV" : "FWD",
+              lift.motorConnected[i] ? "connected" : "missing", lift.control.commandMv[i] / 1000.0);
+    auto angle = [](int y, const char* name, double value) {
+        if (std::isfinite(value)) label(8, y, COL_TEXT, "%s: %+.1f deg", name, value);
+        else label(8, y, COL_WARN, "%s: UNKNOWN", name);
+    };
+    angle(120, "P10 continuous input", lift.rawInputDegrees);
+    angle(137, "Input change from startup", lift.encoder.externalDegrees);
+    angle(154, "Output equivalent (input / 2)", lift.relativeOutputDegrees);
+    label(8, 171, COL_WARN, "Reference: %s | HEIGHT NOT CALIBRATED",
+          cascade_bringup::referenceName(lift.encoder.reference));
+    label(8, 191, COL_TEXT, "L1/L2: +/-12V | release/both: coast");
+    label(8, 207, COL_TEXT, "B: reverse ALL (L1/L2 released) | X: CSV");
+    label(8, 223, COL_DIM, "A/Y/R1/R2/d-pad inactive | drops: %lu",
+          static_cast<unsigned long>(lift.droppedCaptures));
 }
 
 // ---------------------------------------------------------------------------
@@ -678,6 +672,7 @@ void uiTask() {
             case TAB_PREMATCH: drawPrematch(); break;
             case TAB_MOTORS: drawMotors(); break;
             case TAB_COMPARE: drawCompare(); break;
+            case TAB_CASCADE: drawCascade(); break;
         }
         uiMutex.give();
 

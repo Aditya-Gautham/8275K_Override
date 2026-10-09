@@ -3,7 +3,7 @@
 /**
  * @file screen_ui.hpp
  *
- * Brain-screen UI, four tabs:
+ * Brain-screen UI, team tabs plus a read-only CASCADE diagnostics tab:
  *   SELECT  — pick the auton + alliance color by touch (no more editing code
  *             in the queue line). Locks once the match starts.
  *   PREMATCH — one-glance go/no-go before queuing: selected auton + alliance,
@@ -15,17 +15,15 @@
  *             both pose estimates + trails, divergence stats (now/max/RMS),
  *             per-sensor accept/reject status, and SYNC / RST / SNAP buttons.
  *
- * Controller interface (runs alongside the tabs):
- *   LEFT/RIGHT cycle the auton, UP toggles alliance color, holding DOWN for
- *   ~0.6s runs the selected routine (blocked whenever field control is
- *   connected). The controller LCD rotates: selection / live divergence /
- *   last Drive Diag summary. Opcontrol hotkeys: X = snapshot, Y = reset
- *   stats, B = sync distance odom to pods.
+ * Controller LCD rotates selection / divergence / diagnostics. No controller
+ * selector/run shortcuts are active. B reverses the three cascade commands;
+ * X queues cascade CSV. A/Y/d-pad remain inactive. Touch RUN requires validated
+ * navigation; default autonomous is None. Cascade has no touch actuators.
  */
 
 namespace ui {
 
-enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE };
+enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE, TAB_CASCADE };
 
 /** Result of the "Drive Diag" auton — shown on the MOTORS tab. */
 struct DriveDiagResult {

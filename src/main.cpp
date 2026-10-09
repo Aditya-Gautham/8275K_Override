@@ -1,23 +1,25 @@
 #include "main.h"
 
 #include <vector>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <memory>
+#include "bringup/cascade.hpp"
+#include "robot/navigation_gate.hpp"
 
 #include "robot/config.hpp"
 #include "robot/distance_odom.hpp"
-#include "robot/lift.hpp"
 #include "robot/screen_ui.hpp"
+
+static_assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE,
+              "This hardware milestone preserves split arcade only");
 
 // ===========================================================================
 // Devices — every port and dimension comes from robot/config.hpp
 // ===========================================================================
 
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
-
-pros::Motor intake(cfg::INTAKE_MOTOR_PORT);
-pros::MotorGroup cascade(std::vector<std::int8_t>(std::begin(cfg::CASCADE_MOTOR_PORTS),
-                                                  std::end(cfg::CASCADE_MOTOR_PORTS)));
-pros::Motor wrist(cfg::WRIST_MOTOR_PORT);
-pros::Motor klaw(cfg::KLAW_MOTOR_PORT);
 
 pros::MotorGroup leftMotors(
     std::vector<std::int8_t>(std::begin(cfg::LEFT_MOTOR_PORTS), std::end(cfg::LEFT_MOTOR_PORTS)),
@@ -38,8 +40,6 @@ pros::MotorGroup rightTracking(
 
 pros::Imu imu(cfg::IMU_PORT);
 
-pros::Rotation liftRotation(cfg::LIFT_ROTATION_PORT); // cascade height (robot/lift.hpp)
-
 pros::Rotation verticalEnc(cfg::VERTICAL_POD_PORT);
 pros::Rotation horizontalEnc(cfg::HORIZONTAL_POD_PORT);
 
@@ -54,19 +54,37 @@ lemlib::TrackingWheel motorTrackRight(&rightTracking, cfg::DRIVE_WHEEL_DIAMETER,
                                       cfg::TRACK_WIDTH / 2, cfg::DRIVE_WHEEL_RPM);
 
 // distance sensors, indexed by cfg::DistanceSensorId (F, B, L, R)
-pros::Distance distanceFront(cfg::DISTANCE_SENSORS[cfg::DS_FRONT].port);
-pros::Distance distanceBack(cfg::DISTANCE_SENSORS[cfg::DS_BACK].port);
-pros::Distance distanceLeft(cfg::DISTANCE_SENSORS[cfg::DS_LEFT].port);
-pros::Distance distanceRight(cfg::DISTANCE_SENSORS[cfg::DS_RIGHT].port);
-
-static pros::Distance* const kDistanceSensors[cfg::DS_COUNT] = {&distanceFront, &distanceBack,
-                                                                &distanceLeft, &distanceRight};
-
-pros::Distance* robot::distanceSensor(int id) { return kDistanceSensors[id]; }
+// Only configured range ports get devices; port 0 never initializes hardware.
+namespace {
+std::array<std::unique_ptr<pros::Distance>, cfg::DS_COUNT> makeRangeDevices() {
+    std::array<std::unique_ptr<pros::Distance>, cfg::DS_COUNT> devices;
+    for (int i = 0; i < cfg::DS_COUNT; ++i)
+        if (cfg::DISTANCE_SENSORS[i].port > 0)
+            devices[i] = std::make_unique<pros::Distance>(cfg::DISTANCE_SENSORS[i].port);
+    return devices;
+}
+auto rangeDevices = makeRangeDevices();
+pros::Distance* kDistanceSensors[cfg::DS_COUNT] {
+    rangeDevices[0].get(), rangeDevices[1].get(), rangeDevices[2].get(), rangeDevices[3].get()};
+std::atomic<bool> odometryStarted {false};
+void stopDrive() { chassis.setDrive(0, 0); }
+void stopAll() { stopDrive(); cascade_bringup::stop(); }
+bool driverEnabled() {
+    return !pros::competition::is_disabled() && !pros::competition::is_autonomous();
+}
+}
+pros::Distance* robot::distanceSensor(int id) {
+    return id >= 0 && id < cfg::DS_COUNT ? kDistanceSensors[id] : nullptr;
+}
+bool robot::navigationReady() {
+    return odometryStarted.load() && robot::odometryConfigured() &&
+        imu.is_installed() && !imu.is_calibrating() && std::isfinite(imu.get_rotation()) &&
+        (!cfg::PODS_INSTALLED || (verticalEnc.is_installed() && horizontalEnc.is_installed()));
+}
 
 // ===========================================================================
-// Chassis — PID gains. Lateral and angular were measured on the Override
-// drivetrain on 2026-08-08; heading is still a Push Back carry-over.
+// Team PID configuration retained as starting settings. Historical measurement
+// comments below describe the team's earlier drivetrain, not this rebuilt robot.
 // ===========================================================================
 
 lemlib::Drivetrain drivetrain(&leftMotors, &rightMotors, cfg::TRACK_WIDTH,
@@ -137,7 +155,7 @@ lemlib::OdomSensors sensors(cfg::PODS_INSTALLED ? &vertical : &motorTrackLeft,
                             cfg::PODS_INSTALLED ? &horizontal : nullptr,
                             nullptr, // second horizontal: never
                             &imu,
-                            &distanceLeft, &distanceRight, &distanceFront, &distanceBack);
+                            nullptr, nullptr, nullptr, nullptr);
 
 // driver input curves (deadband / min output / expo gain)
 lemlib::ExpoDriveCurve throttleCurve(10, 10, 1.019);
@@ -155,98 +173,57 @@ DistanceOdom distanceOdom(&imu, &leftTracking, &rightTracking, kDistanceSensors)
 // ===========================================================================
 
 void initialize() {
-    chassis.calibrate(); // blocks while the IMU calibrates (rumbles "." when done)
-    distanceOdom.start();
-    distanceOdom.syncToPods();
-    lift::start(); // zeroes the cascade — lift must be fully down at power-on
-    ui::start(); // SELECT / PREMATCH / MOTORS / COMPARE tabs
-}
-
-void disabled() {}
-
-void competitionInitialize() { ui::setTab(ui::TAB_SELECT); }
-
-void autonomous() {
-    chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
-    cascade.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD); // hold lift position during auton
-    ui::setTab(ui::TAB_COMPARE); // watch both estimators + resets live
-
-    // refuse to run a pod-based auton with a dead pod — the pose would be garbage
-    if (cfg::PODS_INSTALLED && (!verticalEnc.is_installed() || !horizontalEnc.is_installed())) {
-        controller.rumble("---");
-        return;
-    }
-
-    runRoutine(ui::selectedAutonIndex());
-}
-
-void opcontrol() {
-    lift::release(); // auton presets off — the driver owns the cascade now
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
-    cascade.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD); // lift holds position even in driver control
+    cascade_bringup::initialize(); // unchanged P10 software reference and manual cascade
+    stopAll();
+    if (robot::odometryConfigured() && imu.is_installed() &&
+        (!cfg::PODS_INSTALLED || (verticalEnc.is_installed() && horizontalEnc.is_installed()))) {
+        chassis.calibrate();
+        odometryStarted.store(!imu.is_calibrating() && std::isfinite(imu.get_rotation()));
+        if (robot::navigationReady()) {
+            distanceOdom.start();
+            distanceOdom.syncToPods();
+        }
+    }
+    ui::start();
+    ui::setTab(ui::TAB_CASCADE);
+}
+void disabled() {
+    stopAll();
+    chassis.cancelAllMotions();
+    stopAll();
+}
+void competition_initialize() { stopAll(); ui::setTab(ui::TAB_SELECT); }
+void autonomous() {
+    stopAll();
     ui::setTab(ui::TAB_COMPARE);
-
-    while (true) {
-        // a SELECT-tab RUN routine owns the drivetrain — don't fight it
+    runRoutine(ui::selectedAutonIndex()); // safe default None; navigation-gated
+    chassis.cancelAllMotions();
+    stopAll();
+}
+void opcontrol() {
+    stopAll();
+    chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
+    std::uint32_t wake = pros::millis();
+    while (driverEnabled()) {
+        // A selected diagnostic owns the drive while running.
         if (ui::testAutonActive()) {
-            pros::delay(50);
+            cascade_bringup::stop();
+            pros::Task::delay_until(&wake, drive_bringup::updateMs);
             continue;
         }
-
-        // drive — joystick layout selected by cfg::DRIVE_SCHEME (config.hpp)
-        if (cfg::DRIVE_SCHEME == cfg::DriveScheme::TANK) {
-            chassis.tank(controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y),
-                         controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_Y));
-        } else {
-            int throttle = 0, steer = 0;
-            switch (cfg::DRIVE_SCHEME) {
-                case cfg::DriveScheme::ARCADE_LEFT: // single stick, left
-                    throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
-                    steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
-                    break;
-                case cfg::DriveScheme::ARCADE_RIGHT: // single stick, right
-                    throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
-                    steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
-                    break;
-                default: // SPLIT_ARCADE
-                    throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
-                    steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
-                    break;
-            }
-            if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
-            chassis.arcade(throttle, steer);
-        }
-
-        // intake — R1 in, R2 out, released = stop
-        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1)) {
-            intake.move(127);
-            klaw.move(127);
-        } else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)) {
-            intake.move(-127);
-            klaw.move(-127);
-        } else {
-            intake.move(0);
-        }
-
-        // cascade lift — L1 up, L2 down, released = stop
-        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1)) {
-            cascade.move(127);
-        } else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2)) {
-            cascade.move(-127);
-        } else {
-            cascade.move(0);
-        }
-
-        // comparison-tool shortcuts
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_X)) ui::takeSnapshot();
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_Y))
-            distanceOdom.resetStats();
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_B)) {
-            distanceOdom.syncToPods();
-            distanceOdom.resetStats();
-        }
-
-        // (controller screen is owned by the UI task — see controllerUiTick)
-        pros::delay(10);
+        int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
+        const int steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
+        if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
+        if (!driverEnabled()) break;
+        chassis.arcade(throttle, steer); // same split sticks, curves and full output
+        cascade_bringup::updateDriverInputs({driverEnabled(),
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) == 1,
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2) == 1,
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1,
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_X) == 1});
+        // No intake/wrist/claw devices, old macros or diagnostic hotkeys.
+        pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }
+    stopAll();
 }
