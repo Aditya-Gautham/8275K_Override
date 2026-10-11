@@ -15,9 +15,10 @@
  *             both pose estimates + trails, divergence stats (now/max/RMS),
  *             per-sensor accept/reject status, and SYNC / RST / SNAP buttons.
  *
- * Controller LCD rotates selection / divergence / diagnostics. No controller
- * selector/run shortcuts are active. B reverses the three cascade commands;
- * X queues cascade CSV. A/Y/d-pad remain inactive. Touch RUN requires validated
+ * Controller LCD shows height, startup-zeroed continuous degrees and reference health.
+ * No controller selector/run shortcuts are active. Only L1/L2 control the cascade;
+ * B toggles H; Y returns the cascade to 6 inches with H open.
+ * A/X/d-pad remain inactive. Touch RUN requires validated
  * navigation; default autonomous is None. Cascade has no touch actuators.
  */
 

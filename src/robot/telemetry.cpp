@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "main.h"
-#include "bringup/cascade.hpp"
+#include "subsystems/cascade.hpp"
 
 /**
  * Performance design: serial writes can block (slow wireless link, full

@@ -1,7 +1,5 @@
-#include "bringup/cascade.hpp"
-#include "bringup/cascade_config.hpp"
-
-#include <cstdio>
+#include "subsystems/cascade.hpp"
+#include "subsystems/cascade_config.hpp"
 
 #include "pros/device.hpp"
 #include "pros/error.h"
@@ -19,12 +17,10 @@ pros::Motor motors[3] {{motorPorts[0], pros::MotorGears::green},
 pros::Rotation rotation(rotationPort);
 pros::Mutex mutex;
 cascade_manual::Controller control(initialReversals);
+cascade_home::Controller returnHome(returnHomeConfig);
 cascade_estimation::Estimator estimator(encoderConfig);
 Diagnostics diagnostics;
-struct Capture { std::uint32_t id = 0, timestampMs = 0; Diagnostics value; };
-std::array<Capture, 8> captures;
-unsigned head = 0, count = 0;
-std::uint32_t nextCapture = 0;
+bool startupPositionZeroed = false; // one successful device reset per program run
 
 void apply(const cascade_manual::State& state) {
     for (unsigned i = 0; i < 3; ++i) motors[i].move_voltage(state.commandMv[i]);
@@ -34,9 +30,15 @@ void sample() {
     cascade_estimation::Inputs input;
     input.externalConnected = rotation.is_installed();
     if (input.externalConnected) {
-        const auto position = rotation.get_position(); // continuous centidegrees, not wrapped angle
-        input.externalValid = position != PROS_ERR;
-        if (input.externalValid) input.externalDegrees = position / 100.0;
+        if (!startupPositionZeroed) {
+            startupPositionZeroed = rotation.reset_position() == 1;
+            // Read on the next sampling tick, not from a pre-reset cached frame.
+            // Until reset succeeds the bottom reference remains pending.
+        } else {
+            const auto position = rotation.get_position(); // continuous centidegrees, not wrapped angle
+            input.externalValid = position != PROS_ERR;
+            if (input.externalValid) input.externalDegrees = position / 100.0;
+        }
     }
     std::array<bool, 3> connected;
     for (unsigned i = 0; i < 3; ++i)
@@ -61,43 +63,6 @@ void sampleTask() {
     }
 }
 
-void captureTask() {
-    bool headerNeeded = true;
-    while (true) {
-        Capture snapshot;
-        mutex.take(TIMEOUT_MAX);
-        const bool available = count != 0;
-        if (available) {
-            snapshot = captures[head];
-            head = (head + 1) % captures.size();
-            --count;
-        }
-        mutex.give();
-        if (available) {
-            if (headerNeeded) {
-                std::printf("CASCADE_TEST_HEADER,id,time_ms,encoder_time_ms,mode,"
-                    "p11_reversed,p12_reversed,p21_reversed,p11_command_mv,p12_command_mv,p21_command_mv,"
-                    "p10_raw_deg,p10_relative_deg,output_relative_deg,p10_connected,p10_raw_valid,"
-                    "reference_status,reference_valid,p11_connected,p12_connected,p21_connected,"
-                    "height_calibrated,dropped_captures\n");
-                headerNeeded = false;
-            }
-            const auto& d = snapshot.value;
-            const auto& c = d.control;
-            std::printf("CASCADE_TEST,%lu,%lu,%lu,ALL_THREE,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%.3f,"
-                        "%d,%d,%s,%d,%d,%d,%d,0,%lu\n",
-                static_cast<unsigned long>(snapshot.id), static_cast<unsigned long>(snapshot.timestampMs),
-                static_cast<unsigned long>(d.encoder.timestampMs),
-                c.reversed[0], c.reversed[1], c.reversed[2], c.commandMv[0], c.commandMv[1], c.commandMv[2],
-                d.rawInputDegrees, d.encoder.externalDegrees, d.relativeOutputDegrees,
-                d.encoder.externalConnected, d.rawInputValid, referenceName(d.encoder.reference),
-                d.encoder.referenceValid, d.motorConnected[0], d.motorConnected[1], d.motorConnected[2],
-                static_cast<unsigned long>(d.droppedCaptures));
-            std::fflush(stdout); // cable I/O never holds the control/estimator mutex
-        }
-        pros::delay(40);
-    }
-}
 } // namespace
 
 void initialize() {
@@ -106,31 +71,29 @@ void initialize() {
     initialized = true;
     for (auto& motor : motors) motor.set_brake_mode(pros::MotorBrake::coast);
     stop();
-    estimator.initializeAtBottom(); // software reference only; no device encoder reset
+    estimator.initializeAtBottom(); // start fully down; sampler resets P10 once before referencing
     sample();
     static pros::Task sampler(sampleTask, "lift-sample");
-    static pros::Task logger(captureTask, "lift-capture");
 }
 
-void updateDriverInputs(const cascade_manual::DriverInputs& inputs) {
+void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnHomeRequest) {
     mutex.take(TIMEOUT_MAX);
     auto gated = inputs;
     gated.enabled = inputs.enabled && !pros::competition::is_disabled() && !pros::competition::is_autonomous();
-    const bool capture = control.update(gated);
+    returnHome.update(pros::millis(), gated.enabled, gated.positive || gated.negative,
+                      returnHomeRequest, diagnostics.encoder);
+    control.update(gated);
+    if (returnHome.state().active()) control.setVoltage(returnHome.state().commandMv);
+    diagnostics.returnHome = returnHome.state();
     diagnostics.control = control.state();
     apply(diagnostics.control);
-    if (capture) {
-        const auto id = ++nextCapture;
-        if (count < captures.size()) {
-            captures[(head + count) % captures.size()] = {id, pros::millis(), diagnostics};
-            ++count;
-        } else ++diagnostics.droppedCaptures;
-    }
     mutex.give();
 }
 
 void stop() {
     mutex.take(TIMEOUT_MAX);
+    returnHome.cancel();
+    diagnostics.returnHome = returnHome.state();
     control.stop();
     diagnostics.control = control.state();
     apply(diagnostics.control);

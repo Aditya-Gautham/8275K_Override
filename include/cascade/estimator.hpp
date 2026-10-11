@@ -16,6 +16,7 @@ struct Config {
     double maxExternalDegreesPerSecond = 36000;
     double slackDegrees = 0; // shaft play between upward/downward engagement
     bool allowNegativeExtension = false; // debug: retain signed below-reference travel
+    double extensionCompensationIn = 0; // string-slack/mechanical-play allowance, not reversal backlash
 };
 
 struct Inputs {

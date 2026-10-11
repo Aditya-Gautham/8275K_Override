@@ -5,7 +5,8 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
-#include "bringup/cascade.hpp"
+#include "subsystems/cascade.hpp"
+#include "subsystems/claw.hpp"
 #include "robot/navigation_gate.hpp"
 
 #include "robot/config.hpp"
@@ -20,6 +21,7 @@ static_assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE,
 // ===========================================================================
 
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
+robot::subsystems::Claw manualClaw;
 
 pros::MotorGroup leftMotors(
     std::vector<std::int8_t>(std::begin(cfg::LEFT_MOTOR_PORTS), std::end(cfg::LEFT_MOTOR_PORTS)),
@@ -174,7 +176,8 @@ DistanceOdom distanceOdom(&imu, &leftTracking, &rightTracking, kDistanceSensors)
 
 void initialize() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
-    cascade_bringup::initialize(); // unchanged P10 software reference and manual cascade
+    cascade_bringup::initialize();
+    manualClaw.initialize(); // H extended/open once at program startup
     stopAll();
     if (robot::odometryConfigured() && imu.is_installed() &&
         (!cfg::PODS_INSTALLED || (verticalEnc.is_installed() && horizontalEnc.is_installed()))) {
@@ -203,9 +206,18 @@ void autonomous() {
 }
 void opcontrol() {
     stopAll();
+    manualClaw.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
+    bool yWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y) == 1;
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     std::uint32_t wake = pros::millis();
     while (driverEnabled()) {
+        const bool yHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y) == 1;
+        const bool yPressed = yHeld && !yWasHeld;
+        yWasHeld = yHeld; // ignored/held presses are never queued
+        const bool homeWasActive = cascade_bringup::status().returnHome.active();
+        // Consume B edges during Y, without allowing the claw to close in transit.
+        manualClaw.updateDriverInput(driverEnabled() && !homeWasActive && !yPressed,
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
         // A selected diagnostic owns the drive while running.
         if (ui::testAutonActive()) {
             cascade_bringup::stop();
@@ -217,12 +229,14 @@ void opcontrol() {
         if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
         if (!driverEnabled()) break;
         chassis.arcade(throttle, steer); // same split sticks, curves and full output
-        cascade_bringup::updateDriverInputs({driverEnabled(),
-            controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) == 1,
-            controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2) == 1,
-            controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1,
-            controller.get_digital(pros::E_CONTROLLER_DIGITAL_X) == 1});
-        // No intake/wrist/claw devices, old macros or diagnostic hotkeys.
+        const bool liftUp = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) == 1;
+        const bool liftDown = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2) == 1;
+        // Open before issuing macro lift voltage; no piston-arrival feedback exists.
+        if (!liftUp && !liftDown && (yPressed || homeWasActive) &&
+            manualClaw.position() != robot::subsystems::ClawPosition::Open)
+            manualClaw.open();
+        cascade_bringup::updateDriverInputs({driverEnabled(), liftUp, liftDown}, yPressed);
+        // No intake/wrist devices, old macros or diagnostic hotkeys.
         pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }
     stopAll();

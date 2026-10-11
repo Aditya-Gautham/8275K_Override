@@ -27,6 +27,7 @@ void Estimator::update(const Inputs& input) {
     state_.geometryValid = std::isfinite(config_.inchesPerExternalRevolution) &&
                            config_.inchesPerExternalRevolution > 0 &&
                            std::isfinite(config_.slackDegrees) && config_.slackDegrees >= 0 &&
+                           std::isfinite(config_.extensionCompensationIn) && config_.extensionCompensationIn >= 0 &&
                            (config_.externalSign == 1 || config_.externalSign == -1);
     state_.extensionValid = state_.heightValid = state_.speedValid = false;
     state_.extensionIn = state_.heightIn = state_.speedIps = unavailable;
@@ -70,6 +71,11 @@ void Estimator::update(const Inputs& input) {
     if (!config_.allowNegativeExtension) effectiveDegrees_ = std::max(0.0, effectiveDegrees_);
     slackPosition_ = nextSlack;
     state_.extensionIn = effectiveDegrees_ / 360 * config_.inchesPerExternalRevolution;
+    // Keep bottom at zero extension; subtract the string-slack/mechanical-play allowance above it.
+    // Do not add a new dead zone at each direction change. Negative debug travel
+    // remains signed and uncompensated.
+    if (state_.extensionIn >= 0)
+        state_.extensionIn = std::max(0.0, state_.extensionIn - config_.extensionCompensationIn);
     state_.extensionValid = true;
     state_.lastValidExtensionIn = state_.extensionIn;
     state_.lastValidExtensionMs = input.timestampMs;

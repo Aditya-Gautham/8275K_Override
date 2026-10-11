@@ -42,8 +42,8 @@ inline constexpr int verticalPodPort = 6;
 inline constexpr int cascadeRotationPort = 10;
 inline constexpr std::array<int, 3> cascadeMotorPorts {11, 12, 21};
 inline constexpr std::array<int, 3> cascadeCartridgeRpm {200, 100, 100};
-// Startup reversals are configured separately in bringup/cascade_config.hpp.
-// Runtime B changes are temporary; height remains uncalibrated.
-// Intake/range ports remain unconfirmed. Wrist/claw are removed.
+// Startup reversals are configured separately in subsystems/cascade_config.hpp.
+// Directions are compile-time only; cascade height uses its own measured scale.
+// Intake/range ports remain unconfirmed. Wrist is removed; manual claw uses ADI H.
 } // namespace pending
 } // namespace drive_bringup

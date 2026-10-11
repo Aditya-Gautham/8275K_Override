@@ -7,7 +7,7 @@
 #include "main.h"
 #include "pros/rtos.hpp"
 #include "robot/distance_odom.hpp"
-#include "bringup/cascade.hpp"
+#include "subsystems/cascade.hpp"
 #include "robot/screen_ui.hpp"
 #include "robot/telemetry.hpp"
 #include "robot/wall_localizer.hpp"

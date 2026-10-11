@@ -15,8 +15,9 @@
 #include "robot/config.hpp"
 #include "robot/distance_odom.hpp"
 #include "robot/field.hpp"
-#include "bringup/cascade.hpp"
-#include "bringup/cascade_config.hpp"
+#include "subsystems/cascade.hpp"
+#include "subsystems/cascade_config.hpp"
+#include "subsystems/claw.hpp"
 
 namespace ui {
 
@@ -74,7 +75,7 @@ struct Snapshot {
 };
 
 Snapshot snapshot;
-DriveDiagResult diagResult; // last "Drive Diag" run, shown on MOTORS + controller
+DriveDiagResult diagResult; // last "Drive Diag" run, shown on MOTORS
 pros::Mutex uiMutex;
 
 // ---------------------------------------------------------------------------
@@ -202,33 +203,32 @@ void touchSelect(int x, int y) {
 }
 
 // ---------------------------------------------------------------------------
-// Controller LCD status only; no selector or run shortcut owns driver inputs.
+// Fixed cascade-only LCD rows; no selector or run shortcut owns driver inputs.
 // ---------------------------------------------------------------------------
 void controllerUiTick() {
-    // No controller selector/run shortcuts: today's A/Y/d-pad stay inactive.
-    // one controller LCD line per tick (the LCD drops writes faster than 50ms)
+    // One row per 100 ms UI tick; every row has a stable purpose.
+    // Rotation is continuous startup-zeroed degrees, never wrapped to 0-360.
     static int line = 0;
+    const auto lift = cascade_bringup::status();
     char buf[24];
     switch (line) {
         case 0:
-            if (testRunning) snprintf(buf, sizeof(buf), "RUNNING %-11s", AUTON_LIST[autonIndex].name);
-            else
-                snprintf(buf, sizeof(buf), "<%-13s> %s", AUTON_LIST[autonIndex].name,
-                         allianceRed ? "RED" : "BLU");
+            if (lift.encoder.heightValid && std::isfinite(lift.encoder.heightIn))
+                snprintf(buf, sizeof(buf), "Height: %.2fin", lift.encoder.heightIn);
+            else snprintf(buf, sizeof(buf), "Height: UNKNOWN");
             break;
-        case 1: {
-            const DistanceOdom::Divergence div = distanceOdom.getDivergence();
-            snprintf(buf, sizeof(buf), "d%4.1f mx%4.1f      ", div.dist, div.maxDist);
+        case 1:
+            if (lift.encoder.referenceValid && std::isfinite(lift.encoder.externalDegrees))
+                snprintf(buf, sizeof(buf), "Angle: %+.1fdeg", lift.encoder.externalDegrees);
+            else snprintf(buf, sizeof(buf), "Angle: UNKNOWN");
             break;
-        }
         default:
-            if (diagResult.valid)
-                snprintf(buf, sizeof(buf), "L%3.0f R%3.0f dr%+4.1f ", diagResult.avgVelLeft,
-                         diagResult.avgVelRight, diagResult.headingDriftDegPerSec);
-            else snprintf(buf, sizeof(buf), "B flip lift / X log");
+            snprintf(buf, sizeof(buf), "Ref: %s",
+                     cascade_bringup::referenceName(lift.encoder.reference));
             break;
     }
-    controller.print(line, 0, "%s", buf);
+    // Pad short readings so previous text/digits cannot remain on the LCD.
+    controller.print(line, 0, "%-20s", buf);
     line = (line + 1) % 3;
 }
 
@@ -610,7 +610,8 @@ void touchCompare(int x, int y) {
 // Read-only calibration panel; the cascade adapter is the only motor owner.
 void drawCascade() {
     const auto lift = cascade_bringup::status();
-    label(8, 40, COL_TEXT, "8275K: ALL THREE CASCADE MOTORS");
+    label(8, 40, COL_TEXT, "CASCADE | Claw H cmd: %s (B)",
+          manualClaw.position() == robot::subsystems::ClawPosition::Open ? "OPEN" : "CLOSED");
     for (unsigned i = 0; i < 3; ++i)
         label(8, 62 + i * 18, lift.motorConnected[i] ? COL_GOOD : COL_BAD,
               "P%d  %dRPM  %s  %s  %+.1fV", cascade_bringup::motorPorts[i],
@@ -623,12 +624,18 @@ void drawCascade() {
     angle(120, "P10 continuous input", lift.rawInputDegrees);
     angle(137, "Input change from startup", lift.encoder.externalDegrees);
     angle(154, "Output equivalent (input / 2)", lift.relativeOutputDegrees);
-    label(8, 171, COL_WARN, "Reference: %s | HEIGHT NOT CALIBRATED",
-          cascade_bringup::referenceName(lift.encoder.reference));
-    label(8, 191, COL_TEXT, "L1/L2: +/-12V | release/both: coast");
-    label(8, 207, COL_TEXT, "B: reverse ALL (L1/L2 released) | X: CSV");
-    label(8, 223, COL_DIM, "A/Y/R1/R2/d-pad inactive | drops: %lu",
-          static_cast<unsigned long>(lift.droppedCaptures));
+    if (lift.encoder.heightValid)
+        label(8, 171, COL_TEXT, "Height: %.2f in | extension: %+.2f in",
+              lift.encoder.heightIn, lift.encoder.extensionIn);
+    else label(8, 171, COL_WARN, "Height: UNKNOWN | extension: UNKNOWN");
+    if (lift.encoder.speedValid)
+        label(8, 191, COL_TEXT, "Reference: %s | speed: %+.2f in/s",
+              cascade_bringup::referenceName(lift.encoder.reference), lift.encoder.speedIps);
+    else label(8, 191, COL_WARN, "Reference: %s | speed: UNKNOWN",
+               cascade_bringup::referenceName(lift.encoder.reference));
+    label(8, 207, COL_TEXT, "Y: %s | target 6.0 +/-0.5 in",
+          cascade_home::phaseName(lift.returnHome.phase));
+    label(8, 223, COL_DIM, "L1/L2: manual/cancel | B: claw | Y: home");
 }
 
 // ---------------------------------------------------------------------------
@@ -657,7 +664,7 @@ void uiTask() {
         }
         wasPressed = pressed;
 
-        // controller mirror: d-pad selection + rotating status line
+        // Controller status only; digital shortcuts are reserved for future macros.
         uiMutex.take(TIMEOUT_MAX);
         controllerUiTick();
         uiMutex.give();

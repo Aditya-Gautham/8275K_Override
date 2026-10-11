@@ -1,8 +1,10 @@
 #pragma once
 
 #include "cascade/estimator.hpp"
+#include "cascade/return_home.hpp"
 #include "robot/drive_bringup_config.hpp"
 
+// Configuration for the active cascade subsystem.
 namespace cascade_bringup {
 inline constexpr auto motorPorts = drive_bringup::pending::cascadeMotorPorts;
 inline constexpr auto cartridgeRpm = drive_bringup::pending::cascadeCartridgeRpm;
@@ -12,9 +14,23 @@ inline constexpr std::array<bool, 3> initialReversals {false, true, false};
 inline constexpr int inputGearTeeth = 24;
 inline constexpr int outputGearTeeth = 48;
 inline constexpr double inputRevolutionsPerOutput = double(outputGearTeeth) / inputGearTeeth;
-// P10 sign is raw sensor sign, NOT a verified upward-travel sign. No old geometry.
-inline constexpr cascade_estimation::Config encoderConfig {1, 0, cascade_estimation::unavailable,
-                                                          36000, 0, true};
+// Operator's two-point measurement: P10 255.8 -> 1598.4 deg, height 6 -> 38 in.
+// Only the difference sets scale; absolute sensor readings are never startup offsets.
+inline constexpr double calibrationInputDeltaDegrees = 1598.4 - 255.8;
+inline constexpr double calibrationHeightDeltaIn = 38.0 - 6.0;
+inline constexpr double inchesPerInputRevolution =
+    calibrationHeightDeltaIn * 360.0 / calibrationInputDeltaDegrees;
+// P10 increased while rising. No modeled reversal backlash.
+// Retained default: 2-inch string-slack/cascade-play allowance. The operator
+// reported estimates about 2 inches high and confirmed this correction worked.
+// Combined empirical allowance; individual sources of lost travel were not measured.
+inline constexpr double extensionCompensationIn = 2.0;
+// Empirical P10-to-height scale already includes the gearing: do NOT divide by 2.
+inline constexpr cascade_estimation::Config encoderConfig {1, inchesPerInputRevolution, 6.0,
+                                                          36000, 0, true, extensionCompensationIn};
+// Provisional macro voltages; physical coast-down accuracy must be tested.
+inline constexpr cascade_home::Config returnHomeConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
+                                                       12000, 3000, 10000, 100};
 constexpr bool validPorts() {
     const std::array<int, 13> ports {
         drive_bringup::physicalPort(drive_bringup::leftPorts[0]),

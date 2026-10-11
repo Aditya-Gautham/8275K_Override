@@ -5,7 +5,9 @@
 
 #include "cascade/estimator.hpp"
 #include "cascade/manual_control.hpp"
+#include "cascade/return_home.hpp"
 
+// Active robot subsystem; namespace/API retained to avoid changing cascade behavior.
 namespace cascade_bringup {
 struct Diagnostics {
     cascade_manual::State control;
@@ -14,10 +16,10 @@ struct Diagnostics {
     double rawInputDegrees = cascade_estimation::unavailable;
     double relativeOutputDegrees = cascade_estimation::unavailable;
     bool rawInputValid = false;
-    std::uint32_t droppedCaptures = 0;
+    cascade_home::State returnHome;
 };
-void initialize(); // Start fully down with taut string; startup flags are unverified.
-void updateDriverInputs(const cascade_manual::DriverInputs& inputs);
+void initialize(); // Assume fully down; reset P10 position once, then reference the estimator.
+void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnHomeRequest = false);
 void stop();
 Diagnostics status();
 const char* referenceName(cascade_estimation::ReferenceStatus reference);

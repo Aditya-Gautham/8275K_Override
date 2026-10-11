@@ -31,23 +31,138 @@ Today's hardware overrides take precedence:
 | Cascade | P11 green/200 RPM FWD; P12 red/100 RPM REV; P21 red/100 RPM FWD |
 | Cascade input-shaft encoder | P10, continuous rotation |
 | Wall distance sensors | Ports and geometry unconfirmed; disabled slots |
-| Intake / wrist / claw | Not initialized or controlled |
+| Manual pneumatic claw | Brain three-wire H; extended/open at program startup |
+| Intake / wrist | Not initialized or controlled |
 
 Driver sticks remain left Y forward/back, right X turn, with the same LemLib
 curves, deadband, full output and coast response. All three cascade motors run
 together at independently signed 12 V with L1/L2. Both held or released means
-zero/coast. B reverses **all three** only with L1/L2 released; ignored powered
-presses are not queued. X queues a CSV snapshot to a separate writer task.
-A/Y/R1/R2/d-pad shortcuts remain inactive. Runtime reversals are not saved.
+zero/coast. Directions are compile-time settings; B no longer reverses motors.
+B toggles the manual claw once per press outside the Y macro. Y returns the
+cascade to its starting height with the claw open. A/X/R1/R2/d-pad shortcuts are
+inactive and available for future macros.
+X no longer captures diagnostics, and the cascade CSV writer task is removed.
+The controller LCD has three fixed rows: height above floor in inches, `Angle`
+(continuous P10 degrees since startup), and `Ref` (reference health).
+The angle is not normalized to 0-360. Rows refresh every approximately
+300 ms; unavailable readings say `UNKNOWN` rather than showing stale numbers.
 The remote B/Y/X odometry hotkeys and controller DOWN-to-run shortcut are not
 restored. Brain touch selection remains available, but motion is gated.
 
-The read-only CASCADE tab opens at startup. P10's first valid reading is a
-software bottom reference; the hardware encoder is not reset. It reports raw
+### Manual claw and shared subsystem layout
+
+The active hardware adapters live together in `include/subsystems/` and
+`src/subsystems/`: cascade adapter/configuration and the new `robot::subsystems::Claw`
+class. The cascade namespace/API and pure estimator/manual controller are
+unchanged. Legacy wrist/claw automation remains excluded from the build.
+
+`Claw` exclusively owns Brain three-wire H. Its configurable initial polarity
+is false = piston extended/open and true = retracted/closed. Construction sets
+the open value; `initialize()` ensures startup-open idempotently, and repeated
+calls do not reopen the claw. `open()`, `close()`, `toggle()` and `position()` expose
+the mechanism interface. Position is a command, not sensed jaw confirmation.
+There is no distance sensor, automatic capture, cooldown, background task or
+autonomous claw command. The Y return-to-bottom macro can request opening.
+
+B rising edges are processed in the 10 ms driver loop independently of driving
+and drive diagnostics. Holding B never repeats. Driver entry consumes an
+already-held B, so it must be released and pressed again; inactive presses do
+not queue. Disable, autonomous entry/exit and driver exit retain the last valve
+command. Restarting the program opens the claw again. The CASCADE Brain tab
+shows the commanded claw state; the controller's height/angle/reference feed
+is unchanged. During Y, B edges are consumed without toggling, so the claw cannot
+close during travel or execute a queued toggle afterward. After Y finishes or
+is cancelled, a fresh B press resumes toggling.
+
+Physically verify valve polarity before acceptance: B must alternate extended/
+open and retracted/closed. Retaining the command during disable does not remove
+stored pneumatic energy. Keep hands clear; no software jaw-arrival or air-pressure
+confirmation exists. Manual claw tests use a host-only valve fake, not hardware.
+
+### Y: return cascade to starting height
+
+A new Y press opens claw H before sending macro lift voltage and returns the
+cascade to 6 inches using the live compensated estimator. Driving stays usable.
+The claw remains open during travel and is left open at the end; no piston travel
+delay or arrival confirmation is assumed. Down remains unassigned. Y held when
+driver control begins, or pressed during an active macro/drive diagnostic, is
+consumed without queuing or restarting the timeout.
+
+The nonblocking controller uses 12 V toward the target, reducing to a provisional
+3 V within 3 inches. It stops at the first estimate in the 5.5–6.5-inch band,
+without settling or reverse corrections. A starting estimate below 5.5 inches
+requests upward motion; one already within the band completes without motion.
+The adapter applies the same individual motor reversals as manual control. L1
+or L2 cancels Y immediately and resumes existing manual control, taking priority
+over simultaneous Y. Both lift buttons cancel and command zero. Manual control
+remains independent of encoder health and has no new height limits.
+
+A 10-second timeout, invalid/lost encoder reference or feedback older than 100 ms
+stops automatic motor commands. Disable, autonomous entry, driver exit and drive
+diagnostics cancel the macro; it never resumes automatically. Existing motor
+coast behavior is preserved: zero voltage does not promise mechanical holding.
+The Brain reports return status. Skipping the tolerance band by crossing the
+target stops with `OVERSHOT`, not `COMPLETE`. Normal completion is an estimator
+threshold event; coast-down can still change the final physical height.
+
+Test from several safe starting heights, measure the final height after stopping,
+and require actual error within ±0.5 inch before accepting this macro. Verify
+L1/L2 takeover, Y/B held-button behavior, disable, sensor loss and timeout. Confirm
+positive voltage raises and negative lowers before a sustained trial. Stop
+immediately if direction is wrong or the mechanism binds. Voltages and approach
+distance are configurable in the cascade subsystem configuration; physical
+accuracy, stopping distance and piston operation are not established by host tests.
+
+### Cascade calibration
+
+The read-only CASCADE tab opens at startup. Assuming fully down with taut string,
+the adapter explicitly resets P10's continuous position to zero once per program
+run. A failed reset is retried while the reference remains pending; the first
+valid sample after a successful reset establishes the estimator's software
+bottom reference. Sampling resumes on the next tick rather than reading the
+reset tick's cached frame. After zeroing, disconnect/reconnect does not reset
+the encoder or restore a lost reference. The Brain reports raw
 continuous input rotation, relative input rotation and output-equivalent
-rotation = relative input / 2. Height conversion is unconfigured with zero
-slack compensation. Encoder faults invalidate diagnostics, not manual control;
-lost references require restarting fully down. No height limits or presets run.
+rotation = relative input / 2. Height uses the initial two-point measurement
+below, with a retained 2-inch string-slack/mechanical-play allowance and no reversal-backlash
+model. Encoder faults invalidate diagnostics, not manual control;
+lost references require restarting fully down. No manual height limits run;
+Y's automatic target is the configured starting height.
+
+The operator reported P10 readings of 255.8 and 1598.4 degrees at heights of
+6 and 38 inches. This gives 1342.6 input degrees for 32 inches, or
+`height_in = 6 + relative_input_deg * 32 / 1342.6`. The empirical scale already
+includes the gearing; the output-equivalent `/2` is only a separate diagnostic.
+The physical reference point was not named in this report: use the same point
+for all checks and confirm its identity before defining future height macros.
+This is a two-point linear fit, not a validated accuracy claim. Check intermediate
+heights, return-to-bottom and repeated raising/lowering before accepting it.
+
+After the operator reported estimates about 2 inches high while raised, a
+2-inch compensation was tested. The operator reported that it worked and asked
+to retain it permanently, attributing the lost travel to string slack and
+cascade mechanical play (slop). It is now the default configuration, not a
+temporary experiment. This is a combined empirical allowance; the separate
+contributions of slack, play or string stretch have not been measured.
+For nonnegative travel the displayed model is now
+`height_in = 6 + max(0, relative_input_deg * 32 / 1342.6 - 2)`.
+This keeps startup at 6 inches and deducts 2 inches once travel exceeds the
+allowance (approximately 83.9 input degrees). It applies equally on ascent and
+descent; reversing does not introduce another allowance. Negative debug travel
+below the startup reference remains signed and uncompensated. Encoder degrees
+and manual motor commands are unchanged. The successful operator check supports
+retaining the correction, but no numerical accuracy or repeatability results
+were supplied. Verify macro target heights physically and recalibrate after
+string, tension, rigging or cascade changes. `extensionCompensationIn` remains
+configurable for future recalibration; its current default is 2 inches.
+
+The reported starting value was labeled "Input change from startup", although
+that relative value should start at zero. Subtracting the two readings gives
+the scale without resolving which row was observed. Previously the adapter only
+used a software zero, and the controller also exposed the stored raw position.
+It now resets the device position at startup and removes that controller row.
+Do not hard-code 255.8 degrees as a permanent zero. On the next run, check that
+**Angle** is zero and height is 6 inches while fully down.
 
 The team navigation **structure is retained, but not yet enabled**:
 
@@ -71,17 +186,19 @@ The team navigation **structure is retained, but not yet enabled**:
   firmware. Future EKF integration should be separate, reviewable commits.
 
 Startup, disable, autonomous entry/exit and driver exit zero the drive and
-cascade. Mechanism control has one owner: `src/bringup/cascade.cpp`; no old
-wrist/claw owner is linked. `make print-drive-sources` lists the exact source
+cascade, without changing the claw command. Each mechanism has a single owner
+in `src/subsystems/`; no old wrist/claw owner is linked. `make print-drive-sources` lists the exact source
 allowlist. Build with normal PROS Build / `make`, then verify with
 `python3 tests/test_drive_bringup.py`. Host checks cover hardware, navigation
-gates, all-three reversals, encoder references, firmware isolation and exact
+gates, fixed all-three commands, B claw toggling, Y return-home and claw-open priority,
+valve polarity/mode retention,
+encoder references, firmware isolation and exact
 preservation of the team LemLib sources.
 
 Build success is not direction, geometry or clearance validation. Check the
 three motors cooperate with brief commands, and stop immediately on binding.
 The operator must stop before mechanical limits. Physical navigation and height
-calibration remain pending. Existing team/LemLib MIT credits are retained;
+accuracy/repeatability validation remain pending. Existing team/LemLib MIT credits are retained;
 hardware integration is AI-assisted and must be reviewed/tested by students.
 
 ### Team baseline reference (navigation/calibration still pending above)
@@ -129,12 +246,10 @@ or pass through a **Goal** footprint below goal height.
    last reset. Per-sensor rows show the last reading or why it was rejected
    (`TOG` toggle, `GOAL` goal shadow, `ANG` too oblique, `OUT` outlier gate,
    `RNG`/`CONF`/`N/A` sensor-level) plus its acceptance percentage.
-4. Buttons / controller: `SYNC` (B) restart both from the same pose,
-   `RST` (Y) clear stats, `SNAP` (X) freeze numbers to write down.
-   The controller LCD rotates selection / live `d`/`mx` divergence / last
-   Drive Diag summary, and mirrors the selector: LEFT/RIGHT cycle the auton,
-   UP toggles alliance, holding DOWN ~0.6s fires the selected routine
-   (disabled whenever field control is plugged in).
+4. Brain touch buttons: `SYNC` restarts both from the same pose, `RST` clears
+   stats, and `SNAP` freezes numbers to write down. The baseline's B/Y/X and
+   d-pad controller shortcuts are disabled in the current integration. The
+   controller LCD is dedicated to cascade height and encoder readings.
 
 Judge with: divergence after a repeatable route, snapshot error vs a measured
 physical pose, and per-sensor acceptance rates (a starved filter can't win).

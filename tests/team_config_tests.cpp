@@ -1,7 +1,7 @@
 #include <cassert>
 #include <cmath>
 #include "robot/navigation_gate.hpp"
-#include "bringup/cascade_config.hpp"
+#include "subsystems/cascade_config.hpp"
 
 int main() {
     assert((cfg::LEFT_MOTOR_PORTS == std::array<std::int8_t, 3>{-1, -4, -3}));
@@ -15,5 +15,6 @@ int main() {
     for (const auto& sensor : cfg::DISTANCE_SENSORS) assert(sensor.port == 0);
     assert(cascade_bringup::validPorts());
     assert((cascade_bringup::initialReversals == std::array<bool, 3>{false, true, false}));
-    assert(cascade_bringup::encoderConfig.inchesPerExternalRevolution == 0);
+    assert(cascade_bringup::encoderConfig.inchesPerExternalRevolution > 0);
+    assert(cascade_bringup::encoderConfig.bottomHeightIn == 6);
 }

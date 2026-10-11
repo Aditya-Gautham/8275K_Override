@@ -41,6 +41,7 @@ void opcontrol(void);
 #include "robot/config.hpp"
 
 class DistanceOdom;
+namespace robot::subsystems { class Claw; }
 
 // global devices (defined in main.cpp)
 extern pros::Controller controller;
@@ -51,6 +52,7 @@ extern pros::Rotation horizontalEnc;
 extern pros::MotorGroup leftMotors;
 extern pros::MotorGroup rightMotors;
 extern DistanceOdom distanceOdom;
+extern robot::subsystems::Claw manualClaw;
 
 namespace robot {
 bool navigationReady();

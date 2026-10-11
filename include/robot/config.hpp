@@ -40,8 +40,8 @@ namespace cfg {
 inline constexpr auto LEFT_MOTOR_PORTS = drive_bringup::leftPorts; // front, middle(5.5W), back
 inline constexpr auto RIGHT_MOTOR_PORTS = drive_bringup::rightPorts; // front, middle(5.5W), back
 
-// No wrist, claw or intake is initialized on the rebuilt robot.
-// Cascade P11/P12/P21 is exclusively owned by bringup/cascade.cpp.
+// No wrist or intake is initialized on the rebuilt robot. Manual claw owns ADI H.
+// Cascade P11/P12/P21 is exclusively owned by subsystems/cascade.cpp.
 
 // 11W motors only (front + back of each side) — used for odometry math when the
 // pods are off, and by distanceOdom. Never for driving. Must match the
@@ -165,7 +165,7 @@ inline constexpr int UPDATE_PERIOD_MS = 10;
 } // namespace kalman
 
 // Legacy lift.hpp/lift.cpp and their presets are excluded from the build.
-// New lift height conversion remains unconfigured in bringup/cascade_config.hpp.
+// Active cascade height conversion is configured in subsystems/cascade_config.hpp.
 
 // ---------------------------------------------------------------------------
 // Driver control

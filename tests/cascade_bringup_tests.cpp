@@ -2,7 +2,7 @@
 #include <cmath>
 #include <cstdio>
 
-#include "bringup/cascade_config.hpp"
+#include "subsystems/cascade_config.hpp"
 #include "cascade/manual_control.hpp"
 
 namespace {
@@ -11,15 +11,6 @@ using cascade_manual::DriverInputs;
 void expect(const Controller& controller, std::array<int, 3> voltages) {
     assert(controller.state().commandMv == voltages);
 }
-void press(Controller& controller, char button) {
-    DriverInputs i;
-    i.enabled = true;
-    controller.update(i);
-    i.reverse = button == 'B';
-    i.capture = button == 'X';
-    controller.update(i);
-}
-
 void testControl() {
     Controller c(cascade_bringup::initialReversals);
     assert((c.state().reversed == std::array<bool, 3> {false, true, false}));
@@ -33,63 +24,32 @@ void testControl() {
     i.positive = true;
     c.update(i);
     expect(c, {0, 0, 0});
-    press(c, 'B');
-    assert((c.state().reversed == std::array<bool, 3> {true, false, true}));
+    c.update({true});
+    expect(c, {0, 0, 0});
     c.update({true, true});
-    expect(c, {-12000, 12000, -12000});
-    c.update({true, false, true});
     expect(c, {12000, -12000, 12000});
+    c.update({true, false, true});
+    expect(c, {-12000, 12000, -12000});
     c.stop();
     expect(c, {0, 0, 0});
-    assert(!c.state().enabled && c.state().reversed[0]);
+    assert(!c.state().enabled);
     c.update({false, true});
     expect(c, {0, 0, 0});
-    press(c, 'B');
     c.update({true, true});
     expect(c, {12000, -12000, 12000});
 }
 
-void testEdges() {
+void testFixedDirections() {
     Controller c(cascade_bringup::initialReversals);
-    DriverInputs i;
-    i.enabled = i.positive = i.reverse = true;
-    c.update(i); // commands run, modifiers ignored
-    assert(c.state().reversed == cascade_bringup::initialReversals);
-    i.positive = false;
-    c.update(i); // holding ignored buttons after release does not queue them
-    assert(c.state().reversed == cascade_bringup::initialReversals);
-    i.reverse = false;
-    c.update(i);
-    i.reverse = true;
-    c.update(i);
-    c.update(i);
-    assert(c.state().reversed[0]); // held B is one flip only
-    i.positive = i.capture = true;
-    assert(c.update(i)); // capture allowed while moving
-    assert(!c.update(i));
-    i.enabled = false; i.reverse = false; i.capture = false;
-    assert(!c.update(i));
-    expect(c, {0, 0, 0});
-    i.reverse = true;
-    c.update(i);
-    i.enabled = true; i.positive = false;
-    c.update(i);
-    assert(c.state().reversed[0]); // disabled edge not queued
-    i.reverse = false;
-    c.update(i);
-    i.reverse = true;
-    c.update(i);
-    assert(c.state().reversed == cascade_bringup::initialReversals);
-    i.positive = i.negative = true;
-    i.reverse = false;
-    c.update(i);
-    i.reverse = true;
-    c.update(i);
-    expect(c, {0, 0, 0});
-    assert(c.state().reversed == cascade_bringup::initialReversals);
-    i.positive = i.negative = false;
-    c.update(i);
-    assert(c.state().reversed == cascade_bringup::initialReversals);
+    for (int trial = 0; trial < 100; ++trial) {
+        c.update({true, true});
+        expect(c, {12000, -12000, 12000});
+        c.update({true, false, true});
+        expect(c, {-12000, 12000, -12000});
+        c.stop();
+        expect(c, {0, 0, 0});
+        assert(c.state().reversed == cascade_bringup::initialReversals);
+    }
 }
 
 void testEncoder() {
@@ -98,7 +58,7 @@ void testEncoder() {
     assert((cb::motorPorts == std::array<int, 3> {11, 12, 21}));
     assert((cb::cartridgeRpm == std::array<int, 3> {200, 100, 100}));
     assert(cb::rotationPort == 10 && cb::inputRevolutionsPerOutput == 2);
-    assert(cb::encoderConfig.slackDegrees == 0 && cb::encoderConfig.inchesPerExternalRevolution == 0);
+    assert(cb::encoderConfig.slackDegrees == 0 && cb::encoderConfig.inchesPerExternalRevolution > 0);
     cascade_estimation::Estimator e(cb::encoderConfig);
     e.initializeAtBottom();
     e.update({10, 900, false, false, false});
@@ -108,7 +68,7 @@ void testEncoder() {
     e.update({120, 1620, true, true, false});
     assert(e.state().externalDegrees == 720);
     assert(e.state().externalDegrees / cb::inputRevolutionsPerOutput == 360);
-    assert(!e.state().geometryValid && !e.state().heightValid && !e.state().extensionValid);
+    assert(e.state().geometryValid && e.state().heightValid && e.state().extensionValid);
     e.update({220, 540, true, true, false});
     assert(e.state().externalDegrees == -360);
     e.update({230, 0, false, false, false});
@@ -125,9 +85,66 @@ void testEncoder() {
     c.update({true, true});
     expect(c, {12000, -12000, 12000});
 }
+
+void testMeasuredHeight() {
+    namespace cb = cascade_bringup;
+    cascade_estimation::Estimator e(cb::encoderConfig);
+    e.initializeAtBottom();
+    e.update({10, 255.8, true, true, false});
+    assert(e.state().externalDegrees == 0);
+    assert(e.state().extensionIn == 0 && e.state().heightIn == 6);
+    e.update({110, 1598.4, true, true, false});
+    assert(std::fabs(e.state().externalDegrees - 1342.6) < 1e-9);
+    assert(std::fabs(e.state().extensionIn - 30) < 1e-9);
+    assert(std::fabs(e.state().heightIn - 36) < 1e-9);
+    assert(e.state().speedValid);
+    e.update({210, 255.8 + 1342.6 / 2, true, true, false});
+    assert(std::fabs(e.state().heightIn - 20) < 1e-9); // compensated prediction, not measured
+    e.update({310, 255.8, true, true, false});
+    assert(std::fabs(e.state().heightIn - 6) < 1e-9);
+    e.initializeAtBottom();
+    e.update({320, 7000, true, true, false});
+    assert(e.state().heightIn == 6); // a different raw startup reading still zeros extension
+    e.update({420, 7000 - 100, true, true, false});
+    assert(e.state().extensionIn < 0 && e.state().heightIn < 6);
+    e.update({430, 0, false, false, false});
+    assert(!e.state().heightValid && !std::isfinite(e.state().heightIn));
+    e.update({440, 7000, true, true, false});
+    assert(!e.state().referenceValid && !e.state().heightValid);
+    cascade_estimation::Estimator unconfigured;
+    unconfigured.initializeAtBottom();
+    unconfigured.update({10, 255.8, true, true, false});
+    assert(!unconfigured.state().geometryValid && !unconfigured.state().heightValid);
+}
+
+void testSlackCompensation() {
+    namespace cb = cascade_bringup;
+    assert(cb::encoderConfig.extensionCompensationIn == 2.0);
+    cascade_estimation::Estimator e(cb::encoderConfig);
+    e.initializeAtBottom();
+    e.update({10, 0, true, true, false});
+    const double degreesPerIn = 360 / cb::inchesPerInputRevolution;
+    e.update({110, degreesPerIn, true, true, false});
+    assert(e.state().heightIn == 6); // first inch still inside allowance
+    e.update({210, 2 * degreesPerIn, true, true, false});
+    assert(std::fabs(e.state().heightIn - 6) < 1e-9);
+    e.update({310, 3 * degreesPerIn, true, true, false});
+    assert(std::fabs(e.state().heightIn - 7) < 1e-9);
+    e.update({410, 2.5 * degreesPerIn, true, true, false});
+    assert(std::fabs(e.state().heightIn - 6.5) < 1e-9); // no fresh reverse dead zone
+    e.update({510, 0, true, true, false});
+    assert(std::fabs(e.state().heightIn - 6) < 1e-9);
+    auto noComp = cb::encoderConfig;
+    noComp.extensionCompensationIn = 0;
+    cascade_estimation::Estimator original(noComp);
+    original.initializeAtBottom();
+    original.update({10, 0, true, true, false});
+    original.update({110, cb::calibrationInputDeltaDegrees, true, true, false});
+    assert(std::fabs(original.state().heightIn - 38) < 1e-9);
+}
 } // namespace
 
 int main() {
-    testControl(); testEdges(); testEncoder();
-    std::puts("Cascade control, edges and uncalibrated encoder: PASS");
+    testControl(); testFixedDirections(); testEncoder(); testMeasuredHeight(); testSlackCompensation();
+    std::puts("Cascade manual control, startup reference and measured height mapping: PASS");
 }
