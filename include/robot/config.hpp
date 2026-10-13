@@ -63,7 +63,7 @@ inline constexpr float HORIZONTAL_DRIFT = 2; // lemlib: 2 = all omnis, 8 = tract
 // ---------------------------------------------------------------------------
 // Odometry pods + IMU
 // ---------------------------------------------------------------------------
-inline constexpr int IMU_PORT = 8;
+inline constexpr int IMU_PORT = 2;
 
 // IMU scale calibration. Spin the robot exactly 10 full turns by hand and
 // type in what the IMU reported (PREMATCH tab shows "raw"). Every heading read

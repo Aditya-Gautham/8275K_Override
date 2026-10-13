@@ -35,8 +35,12 @@
 
 void soloAWP() {
     // TODO(route): measure the real starting pose against the field perimeter
-    chassis.setPose(0, 0, 0);
+    chassis.setPose(6, -12, 180);
     distanceOdom.syncToPods();
+    chassis.moveToPoint(6, -14, 1500, {.minSpeed = 30, .earlyExitRange = 2});
+    chassis.turnToPoint(20, -20, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3});
+    chassis.moveToPoint(20, -20, 1500, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
+
 
     // Example of the new one-call wall reset (replaces resetPositionLeft/
     // Right/Front x Always x Skills). Use whenever near-stationary with walls
@@ -208,6 +212,7 @@ void autonNone() {}
 // ---------------------------------------------------------------------------
 
 const AutonRoutine AUTON_LIST[] = {
+    {"Solo AWP", soloAWP}, // default: no motion on the rebuilt robot
     {"Solo AWP", soloAWP},
     {"Left Qual", leftQual},
     {"Right Qual", rightQual},
