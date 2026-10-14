@@ -3,21 +3,26 @@
 #include "main.h"
 #include "math.h"
 #include "robot/telemetry.hpp"
+#include "robot/motion_runner.hpp"
 using namespace std;
 
 void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointParams params, bool async) {
     params.earlyExitRange = fabs(params.earlyExitRange);
-    this->requestMotionStart();
-    // were all motions cancelled?
-    if (!this->motionRunning) return;
-    tlm::target(x, y, NAN); // telemetry: what this motion is aiming at
-    // if the function is async, run it in a new task
-    if (async) {
-        pros::Task task([&]() { moveToPoint(x, y, timeout, params, false); });
-        this->endMotion();
-        pros::delay(10); // delay to give the task time to start
-        return;
+    if (motiontest::directScriptCall()) {
+        motiontest::MotionRequest request;
+        request.kind = motiontest::Kind::Point; request.target = {x,y,0}; request.timeoutMs = timeout;
+        request.forwards = params.forwards; request.maxSpeed = params.maxSpeed; request.minSpeed = params.minSpeed;
+        request.earlyExitRange = params.earlyExitRange; request.pidSelector = params.pidSelector;
+        request.clampDistance = params.clampDistance; request.chasePoint = params.chasePoint;
+        motiontest::runScriptMotion(request);
+        return; // synchronous inside the persistent script, even with the default async argument
     }
+    // The persistent test worker owns argument copies and the lock lifetime.
+    // Direct/unmanaged async calls are deliberately unavailable in this milestone.
+    if (async || !motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
+    if (!this->requestMotionStartBounded()) { motiontest::finish(motiontest::Exit::ExecutionFault); return; }
+    auto release = motiontest::onExit([this] { this->endMotion(); });
+    if (!motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
 
     // select PID settings based on pidSelector
     ControllerSettings selectedLateralSettings = (params.pidSelector == 0) ? lateralSettings : lateralSettingsCurve;
@@ -53,6 +58,7 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
     // main loop
     while (!timer.isDone() && ((!localLateralSmallExit.getExit() && !localLateralLargeExit.getExit()) || !close) &&
            this->motionRunning) {
+        if (!motiontest::allowed()) break;
         // update position
         const Pose pose = getPose(true, true);
         
@@ -66,7 +72,6 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
         // check if the robot is close enough to the target to start settling
         if (distTarget < 7.5 && close == false) {
             close = true;
-            params.maxSpeed = fmax(fabs(prevLateralOut), 60);
         }
 
         // motion chaining
@@ -75,7 +80,7 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
         if (prevSide == std::nullopt) prevSide = side;
         const bool sameSide = side == prevSide;
         // exit if close
-        if (!sameSide && params.minSpeed != 0) break;
+        if (!sameSide && params.minSpeed != 0) { motiontest::finish(motiontest::Exit::EarlyExit); break; }
         prevSide = side;
 
         // calculate error
@@ -153,17 +158,19 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
         }
 
         // move the drivetrain
-        drivetrain.leftMotors->move(leftPower);
-        drivetrain.rightMotors->move(rightPower);
+        if (!motiontest::writeOutput(leftPower, rightPower, lateralError, radToDeg(headingError))) break;
 
         // delay to save resources
         pros::delay(10);
     }
 
     // stop the drivetrain
-    drivetrain.leftMotors->move(0);
-    drivetrain.rightMotors->move(0);
+    if (!motiontest::allowed() || !this->motionRunning) {
+        motiontest::finish(robot::navigationReady() ? motiontest::Exit::Cancelled : motiontest::Exit::SensorFault);
+    } else if (timer.isDone()) motiontest::finish(motiontest::Exit::TimedOut);
+    else if (localLateralSmallExit.getExit()) motiontest::finish(motiontest::Exit::SmallSettle);
+    else if (localLateralLargeExit.getExit()) motiontest::finish(motiontest::Exit::LargeSettle);
+    motiontest::stopOutput();
     // set distTraveled to -1 to indicate that the function has finished
     distTraveled = -1;
-    this->endMotion();
 }

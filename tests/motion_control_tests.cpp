@@ -1,0 +1,231 @@
+// Executes the REAL instrumented Point/Turn/Pose, PID, timer and exit
+// sources against a fake clock/pose/output adapter. Not a physical robot model.
+#include <cassert>
+#include <cstdio>
+#include <limits>
+#include <thread>
+#include <mutex>
+#include <functional>
+#include <string>
+#include "main.h"
+#include "robot/motion_runner.hpp"
+#include "robot/motion_protocol.hpp"
+#include "robot/auton_geometry.hpp"
+namespace fixture {
+unsigned now=0, cancelAt=0, faultAt=0, writes=0;
+bool enabled=true,healthy=true,acquisitionFailure=false,cancelAfterAcquire=false,stopAckFailure=false;
+bool directCall=false;
+unsigned intercepted=0;
+motiontest::MotionRequest captured;
+lemlib::Pose position{0,0,0}; float left=0,right=0;
+float firstLeft=0,firstRight=0,peakCommand=0,peakLinear=0;
+std::function<void(unsigned)> poseAt;
+motiontest::Exit outcome=motiontest::Exit::Running;
+void tick(unsigned ms) { now+=ms; if(cancelAt && now>=cancelAt) enabled=false; if(faultAt && now>=faultAt) healthy=false; if(poseAt) poseAt(now); }
+void reset() { now=cancelAt=faultAt=writes=0;enabled=healthy=true; acquisitionFailure=cancelAfterAcquire=false;
+    directCall=false;intercepted=0;captured={};
+    stopAckFailure=false;left=right=firstLeft=firstRight=peakCommand=peakLinear=0;poseAt={};position={0,0,0};outcome=motiontest::Exit::Running; }
+}
+namespace motiontest {
+bool directScriptCall() { return fixture::directCall; }
+void runScriptMotion(MotionRequest request) { fixture::captured=request; ++fixture::intercepted; }
+bool allowed() { return fixture::enabled && fixture::healthy; }
+void finish(Exit exit) { fixture::outcome=prioritizeExit(fixture::outcome,exit); }
+bool writeOutput(float left,float right,float error,float heading) {
+    if(!std::isfinite(left)||!std::isfinite(right)||!std::isfinite(error)||!std::isfinite(heading)) {finish(Exit::ExecutionFault);return false;}
+    assert(allowed()); fixture::left=left; fixture::right=right;
+    if(!fixture::writes) {fixture::firstLeft=left;fixture::firstRight=right;}
+    fixture::peakCommand=std::max(fixture::peakCommand,std::max(std::fabs(left),std::fabs(right)));
+    fixture::peakLinear=std::max(fixture::peakLinear,std::fabs((left+right)/2));
+    ++fixture::writes; return true;
+}
+void stopOutput() { fixture::left=fixture::right=0; if(fixture::stopAckFailure) finish(Exit::ExecutionFault); }
+}
+void testSwingMotion(lemlib::Chassis& c) {
+    using motiontest::Exit;
+    using lemlib::DriveSide;
+    fixture::reset(); fixture::directCall=true;
+    c.swingToHeading(180,DriveSide::LEFT,1000,{.maxSpeed=127},false);
+    assert(fixture::intercepted==1 && fixture::writes==0 && !c.locked);
+    assert(fixture::captured.kind==motiontest::Kind::Swing && fixture::captured.lockedSide==0);
+    assert(fixture::captured.target.heading==180 && fixture::captured.timeoutMs==1000);
+    for(auto side : {DriveSide::LEFT,DriveSide::RIGHT}) {
+        fixture::reset(); fixture::position.theta=300;
+        c.swingToHeading(180,side,20,{},false);
+        assert(fixture::outcome==Exit::TimedOut && !c.locked && fixture::left==0 && fixture::right==0);
+        if(side==DriveSide::LEFT) assert(fixture::firstLeft==0 && fixture::firstRight>0);
+        else assert(fixture::firstRight==0 && fixture::firstLeft<0);
+        fixture::reset();fixture::cancelAt=30;c.swingToHeading(90,side,1000,{},false);
+        assert(fixture::outcome==Exit::Cancelled && !c.locked && fixture::writes==3);
+        fixture::reset();fixture::faultAt=30;c.swingToHeading(90,side,1000,{},false);
+        assert(fixture::outcome==Exit::SensorFault && !c.locked && fixture::left==0 && fixture::right==0);
+    }
+    fixture::reset();c.swingToHeading(0,DriveSide::LEFT,1000,{},false);
+    assert(fixture::outcome==Exit::SmallSettle && !c.locked);
+    fixture::reset();fixture::position.theta=1.5f;c.swingToHeading(0,DriveSide::LEFT,1000,{},false);
+    assert(fixture::outcome==Exit::LargeSettle && !c.locked);
+    fixture::reset();fixture::position.theta=300;
+    fixture::poseAt=[](unsigned t) { if(t>=20) fixture::position.theta=179; };
+    c.swingToHeading(180,DriveSide::LEFT,1000,{.minSpeed=30},false);
+    assert(fixture::outcome==Exit::EarlyExit && !c.locked);
+    fixture::reset();fixture::acquisitionFailure=true;c.swingToHeading(90,DriveSide::LEFT,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && fixture::writes==0);
+    fixture::reset();fixture::cancelAfterAcquire=true;c.swingToHeading(90,DriveSide::LEFT,1000,{},false);
+    assert(fixture::outcome==Exit::Cancelled && fixture::writes==0 && !c.locked);
+    fixture::reset();fixture::position.theta=NAN;c.swingToHeading(90,DriveSide::LEFT,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && fixture::writes==0 && !c.locked);
+    fixture::reset();c.swingToHeading(90,DriveSide::LEFT,1000,{},true);
+    assert(fixture::outcome==Exit::Cancelled && fixture::writes==0);
+    motiontest::MotionRequest r; r.kind=motiontest::Kind::Swing;
+    assert(motiontest::validRequest(r));r.lockedSide=2;assert(!motiontest::validRequest(r));
+}
+void testPoseMotion(lemlib::Chassis& c) {
+    testSwingMotion(c);
+    using motiontest::Exit;
+    fixture::reset();c.moveToPose(0,0,0,1000,{},false);
+    assert(fixture::outcome==Exit::SmallSettle && !c.locked && fixture::left==0 && fixture::now==100);
+    fixture::reset();c.moveToPose(0,0.6f,1.5f,1000,{},false);
+    assert(fixture::outcome==Exit::LargeSettle && fixture::now==500);
+    // Cross-track error cannot disappear merely because its forward projection is zero.
+    fixture::reset();fixture::position.x=1;c.moveToPose(0,0,0,600,{},false);
+    assert(fixture::outcome==Exit::TimedOut);
+    fixture::reset();c.moveToPose(0,0,90,20,{},false);
+    assert(fixture::outcome==Exit::TimedOut && fixture::firstLeft>0 && fixture::firstRight<0);
+    lemlib::MoveToPoseParams reverse;reverse.forwards=false;
+    fixture::reset();fixture::position.theta=90;c.moveToPose(0,0,90,1000,reverse,false);
+    assert(fixture::outcome==Exit::SmallSettle); // Public heading is NOSE, not reverse travel.
+    fixture::reset();fixture::position.theta=90;c.moveToPose(-24,0,90,10,reverse,false);
+    assert(fixture::firstLeft<0 && fixture::firstRight<0 && std::fabs(fixture::firstLeft-fixture::firstRight)<0.01f);
+    lemlib::MoveToPoseParams limited;limited.maxSpeed=20;
+    fixture::reset();c.moveToPose(0,1,90,100,limited,false);
+    assert(fixture::peakCommand<=20.001f && fixture::outcome==Exit::TimedOut);
+    // Actual controller: route-only drift 2 -> 8 doubles the curvature-limited
+    // forward command ceiling, not the PID gains or physical robot speed.
+    lemlib::MoveToPoseParams corner;corner.horizontalDrift=2;
+    fixture::reset();c.moveToPose(10,10,0,200,corner,false);
+    const float slowerCorner=fixture::peakLinear;
+    corner.horizontalDrift=8;
+    fixture::reset();c.moveToPose(10,10,0,200,corner,false);
+    assert(fixture::peakLinear>slowerCorner*1.99f && fixture::peakLinear<slowerCorner*2.01f);
+    assert(fixture::peakCommand<=127.001f);
+    fixture::reset();c.moveToPose(0,24,0,100,{},false);
+    assert(fixture::firstLeft>0 && fixture::firstRight>0 && fixture::outcome==Exit::TimedOut);
+    // Leave a previously satisfied position window before heading arrives.
+    fixture::reset();fixture::position.theta=10;
+    fixture::poseAt=[](unsigned t) { if(t>=150) fixture::position={2,0,0}; if(t>=350) fixture::position={0,0,0}; };
+    c.moveToPose(0,0,0,1000,{},false);
+    assert(fixture::outcome==Exit::SmallSettle && fixture::now==450);
+    // Likewise, a previously satisfied heading window must be reacquired.
+    fixture::reset();fixture::position.x=2;
+    fixture::poseAt=[](unsigned t) { if(t>=150) fixture::position={0,0,10}; if(t>=350) fixture::position={0,0,0}; };
+    c.moveToPose(0,0,0,1000,{},false);
+    assert(fixture::outcome==Exit::SmallSettle && fixture::now==450);
+    fixture::reset();fixture::cancelAt=30;c.moveToPose(0,24,0,1000,{},false);
+    assert(fixture::outcome==Exit::Cancelled && !c.locked && fixture::left==0 && fixture::writes==3);
+    fixture::reset();fixture::faultAt=30;c.moveToPose(0,24,0,1000,{},false);
+    assert(fixture::outcome==Exit::SensorFault && !c.locked && fixture::right==0);
+    fixture::reset();fixture::cancelAfterAcquire=true;c.moveToPose(0,24,0,1000,{},false);
+    assert(fixture::outcome==Exit::Cancelled && !c.locked && fixture::writes==0);
+    fixture::reset();fixture::acquisitionFailure=true;c.moveToPose(0,24,0,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked);
+    fixture::reset();fixture::stopAckFailure=true;c.moveToPose(0,0,0,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked);
+    fixture::reset();fixture::position.x=NAN;c.moveToPose(0,0,0,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked && fixture::writes==0);
+    fixture::reset();c.moveToPose(0,24,0,1000,{},true);
+    assert(fixture::outcome==Exit::Cancelled && fixture::writes==0 && !c.locked);
+    fixture::reset();fixture::enabled=false;c.moveToPose(0,24,0,1000,{},false);
+    assert(fixture::outcome==Exit::Cancelled && fixture::writes==0);
+    fixture::reset();c.moveToPose(0,0,0,1000,{},false);
+    assert(fixture::outcome==Exit::SmallSettle && !c.locked); // Reuse after cancellation/fault.
+    fixture::reset();limited.lead=NAN;c.moveToPose(0,0,0,1000,limited,false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked);
+}
+void testClawGeometry() {
+    for(float h : {0.f,90.f,180.f,270.f,-90.f,450.f,1080.f,35.f}) {
+        motiontest::Pose claw{-24,-48,h};
+        const auto center=auton_geometry::robotPoseForClaw(claw);
+        const auto restored=auton_geometry::clawPoseForRobot(center);
+        assert(std::hypot(restored.x-claw.x,restored.y-claw.y)<0.0001f);
+        assert(restored.heading==h);
+    }
+    const auto startClaw=auton_geometry::clawPoseForRobot({-6.75f,-63.75f,180});
+    assert(std::fabs(startClaw.x+6.75f)<0.0001f && std::fabs(startClaw.y+54.75f)<0.0001f);
+    const auto center=auton_geometry::robotPoseForClaw({-24,-48,90});
+    assert(std::fabs(center.x+15)<0.0001f && std::fabs(center.y+48)<0.0001f);
+    motiontest::MotionResult result;result.request.kind=motiontest::Kind::Pose;
+    result.request.target=center;result.end=center;
+    auton_geometry::reportClaw(result);assert(result.clawError<0.0001f);
+    result.end.heading+=2;auton_geometry::reportClaw(result);
+    assert(result.clawError>0.31f && result.clawError<0.32f); // Heading lever-arm error is real.
+}
+int main() {
+    using motiontest::Exit;
+    for(auto nominal : {Exit::SmallSettle,Exit::LargeSettle,Exit::EarlyExit,Exit::TimedOut,Exit::Cancelled}) {
+        assert(motiontest::prioritizeExit(nominal,Exit::ExecutionFault)==Exit::ExecutionFault);
+        assert(motiontest::prioritizeExit(Exit::SensorFault,nominal)==Exit::SensorFault);
+    }
+    lemlib::Chassis c;
+    fixture::reset();fixture::directCall=true;
+    c.moveToPoint(-6.75f,-60,1500,{.forwards=false,.maxSpeed=127});
+    assert(fixture::intercepted==1 && fixture::writes==0 && !c.locked);
+    assert(fixture::captured.kind==motiontest::Kind::Point && !fixture::captured.forwards);
+    assert(fixture::captured.target.x==-6.75f && fixture::captured.target.y==-60 && fixture::captured.timeoutMs==1500);
+    c.turnToHeading(145.4915f,1500,{.maxSpeed=127,.pidSelector=0});
+    assert(fixture::intercepted==2 && fixture::writes==0 && !c.locked);
+    assert(fixture::captured.kind==motiontest::Kind::Turn && fixture::captured.target.heading==145.4915f);
+    assert(fixture::captured.pidSelector==0 && fixture::captured.maxSpeed==127);
+    testClawGeometry(); testPoseMotion(c);
+    fixture::reset(); fixture::stopAckFailure=true;c.turnToHeading(0,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked);
+    fixture::reset(); fixture::stopAckFailure=true;c.moveToPoint(0,24,100,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked);
+    fixture::reset(); c.turnToHeading(0,1000,{},false); assert(fixture::outcome==Exit::SmallSettle && !c.locked);
+    fixture::reset(); c.turnToHeading(2,1000,{},false); assert(fixture::outcome==Exit::LargeSettle);
+    fixture::reset(); c.turnToHeading(90,100,{},false); assert(fixture::outcome==Exit::TimedOut);
+    fixture::reset(); lemlib::TurnToHeadingParams p;p.minSpeed=5;p.earlyExitRange=10;
+    c.turnToHeading(5,1000,p,false);assert(fixture::outcome==Exit::EarlyExit);
+    fixture::reset(); c.moveToPoint(0,0,1000,{},false);assert(fixture::outcome==Exit::SmallSettle);
+    fixture::reset(); c.moveToPoint(0,0.6f,1000,{},false);assert(fixture::outcome==Exit::LargeSettle);
+    fixture::reset(); c.moveToPoint(0,0.9f,1000,{},false);assert(fixture::outcome==Exit::TimedOut);
+    fixture::reset(); c.moveToPoint(0,24,100,{},false);assert(fixture::outcome==Exit::TimedOut);
+    fixture::reset(); fixture::cancelAt=30;c.turnToHeading(90,1000,{},false);
+    assert(fixture::outcome==Exit::Cancelled && !c.locked && fixture::left==0 && fixture::writes==3);
+    fixture::reset();c.turnToHeading(0,1000,{},false);assert(fixture::outcome==Exit::SmallSettle); // restart not required
+    fixture::reset();fixture::faultAt=30;c.moveToPoint(0,24,1000,{},false);
+    assert(fixture::outcome==Exit::SensorFault && !c.locked);
+    fixture::reset();fixture::position.theta=std::numeric_limits<float>::quiet_NaN();c.turnToHeading(90,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked);
+    fixture::reset();fixture::acquisitionFailure=true;c.turnToHeading(90,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked);
+    fixture::reset();fixture::cancelAfterAcquire=true;c.moveToPoint(0,24,1000,{},false);
+    assert(fixture::outcome==Exit::Cancelled && !c.locked && fixture::writes==0);
+    fixture::reset(); c.turnToHeading(90,1000,{},true);assert(fixture::outcome==Exit::Cancelled && fixture::writes==0);
+    for(int selector=0;selector<4;++selector) {
+        fixture::reset();lemlib::TurnToHeadingParams settings;settings.pidSelector=selector;
+        c.turnToHeading(10,10,settings,false);assert(!c.locked && fixture::outcome==Exit::TimedOut);
+    }
+    motiontest::Generation generation; auto token=generation.current(); assert(generation.matches(token));
+    generation.invalidate();assert(!generation.matches(token));
+    motiontest::Activity activity;assert(!activity.load());assert(activity.publish());assert(!activity.publish());
+    assert(activity.take());assert(!activity.take());activity.release();assert(activity.publish());activity.take();activity.release();
+    for(int i=0;i<11;++i) {
+        auto e=static_cast<Exit>(i);assert(motiontest::continueAfter(e,motiontest::TimeoutPolicy::Abort)==motiontest::validExit(e));
+        assert(motiontest::continueAfter(e,motiontest::TimeoutPolicy::Continue)==
+               (motiontest::validExit(e)||e==Exit::TimedOut||motiontest::faultExit(e)));
+    }
+    motiontest::MotionRequest request;assert(motiontest::validRequest(request));
+    request.timeoutMs=0;assert(!motiontest::validRequest(request));request.timeoutMs=5000;
+    request.maxSpeed=NAN;assert(!motiontest::validRequest(request));
+    request={}; request.kind=motiontest::Kind::Pose;assert(motiontest::validRequest(request));
+    request.lead=1.1f;assert(!motiontest::validRequest(request));request.lead=.6f;
+    request.horizontalDrift=-1;assert(!motiontest::validRequest(request));request.horizontalDrift=2;
+    request.pidSelector=2;assert(!motiontest::validRequest(request));
+    assert(motiontest::kindName(motiontest::Kind::Pose)==std::string("POSE"));
+    motionlog::ReplayRequest replay;
+    assert(motionlog::parseRequest("MTLIST",replay)&&replay.list);
+    assert(motionlog::parseRequest("MTGET 2 0 8",replay)&&replay.run==2);
+    for(const char* line:{"MOVE 1","MTGET 2 0 9","MTGET 0 0 1","MTGET 2 0 1 trailing","RESET","MTLIST extra"}) assert(!motionlog::parseRequest(line,replay));
+    assert(motionlog::crc32("123456789")==0xcbf43926u);
+    std::puts("Actual Point/Turn/Pose sources: geometry, reverse heading, current settle windows, exits, cancellation/reuse, sensor/numeric faults and bounded acquisition PASS");
+}

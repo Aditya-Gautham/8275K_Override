@@ -85,5 +85,32 @@ int main() {
     assert((motors.state().commandMv == std::array<int, 3>{12000, -12000, 12000}));
     motors.stop();
     assert((motors.state().commandMv == std::array<int, 3>{0, 0, 0}));
+
+    // The autonomous height request reuses this controller, not a new scale/PID.
+    auto liftConfig = config; liftConfig.targetHeightIn = 10;
+    Controller lift(liftConfig);
+    step(lift, 0, 6, true);
+    assert(lift.state().commandMv == 12000);
+    step(lift, 100, 7);
+    assert(lift.state().commandMv == 3000);
+    step(lift, 200, 9.5);
+    assert(lift.state().phase == Phase::Completed && lift.state().commandMv == 0);
+    step(lift, 300, 15, true);
+    assert(lift.state().commandMv == -12000);
+    step(lift, 400, 10.5);
+    assert(lift.state().phase == Phase::Completed);
+    step(lift, 500, 6, true);
+    step(lift, 600, 10.6);
+    assert(lift.state().phase == Phase::Overshot && lift.state().commandMv == 0);
+    step(lift, 700, 6, true);
+    auto bad = reading(710, 6); bad.referenceValid = false;
+    lift.update(710, true, false, false, bad);
+    assert(lift.state().phase == Phase::SensorFault && lift.state().commandMv == 0);
+    step(lift, 800, 6, true);
+    step(lift, 810, 6, false, false);
+    assert(lift.state().phase == Phase::Cancelled && lift.state().commandMv == 0);
+    step(lift, 900, 6, true);
+    step(lift, 10900, 6);
+    assert(lift.state().phase == Phase::TimedOut && lift.state().commandMv == 0);
     std::puts("Cascade Y home: target, approach, manual/disable, timeout and feedback faults: PASS");
 }

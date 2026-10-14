@@ -12,11 +12,13 @@ The active branch is `codex/team-aligned-hardware`, based on team commit
 `e205ee5` from `claude/loving-babbage-qbr5b6`. The complete pre-integration
 working state (including experimental EKF, simulators, old mechanism code,
 tests and documentation) is saved locally at `89ee2da` on
-`codex/pre-team-integration`. Nothing has been pushed or flashed.
+`codex/pre-team-integration`. The hardware checkpoint has been pushed; the new
+shadow-EKF work is local and has not been flashed.
 
 The normal PROS Build now uses the team's `src/main.cpp`, `src/autons.cpp`,
 LemLib implementation, UI, telemetry, distance tracker and wall-reset framework.
-The LemLib PID and motion sources are unchanged from the team commit. Default
+The PID math and gains are retained; the two active motion paths now have
+reviewed execution/exit instrumentation and explicit ownership. Default
 straight gains are P=4.1/D=4, and default turn gains are P=1.09/D=4; they are
 starting settings, not newly validated performance on the rebuilt robot.
 
@@ -31,7 +33,7 @@ Today's hardware overrides take precedence:
 | Cascade | P11 green/200 RPM FWD; P12 red/100 RPM REV; P21 red/100 RPM FWD |
 | Cascade input-shaft encoder | P10, continuous rotation |
 | Wall distance sensors | Ports and geometry unconfirmed; disabled slots |
-| Manual pneumatic claw | Brain three-wire H; extended/open at program startup |
+| Manual pneumatic claw | Brain three-wire H; closed at program startup (H=false) |
 | Intake / wrist | Not initialized or controlled |
 
 Driver sticks remain left Y forward/back, right X turn, with the same LemLib
@@ -42,8 +44,11 @@ B toggles the manual claw once per press outside the Y macro. Y returns the
 cascade to its starting height with the claw open. A/X/R1/R2/d-pad shortcuts are
 inactive and available for future macros.
 X no longer captures diagnostics, and the cascade CSV writer task is removed.
-The controller LCD has three fixed rows: height above floor in inches, `Angle`
-(continuous P10 degrees since startup), and `Ref` (reference health).
+The controller LCD keeps height above floor in inches and `Angle` (continuous
+P10 degrees since startup). Its third row alternates raw LemLib odometry X/Y
+(inches) and continuous heading (degrees), or `ODOM UNAVAILABLE` when inputs are
+not healthy. It does not show EKF or extrapolated future position. Cascade
+reference health remains on the Brain.
 The angle is not normalized to 0-360. Rows refresh every approximately
 300 ms; unavailable readings say `UNKNOWN` rather than showing stale numbers.
 The remote B/Y/X odometry hotkeys and controller DOWN-to-run shortcut are not
@@ -57,25 +62,27 @@ class. The cascade namespace/API and pure estimator/manual controller are
 unchanged. Legacy wrist/claw automation remains excluded from the build.
 
 `Claw` exclusively owns Brain three-wire H. Its configurable initial polarity
-is false = piston extended/open and true = retracted/closed. Construction sets
-the open value; `initialize()` ensures startup-open idempotently, and repeated
-calls do not reopen the claw. `open()`, `close()`, `toggle()` and `position()` expose
+is false = closed and true = open, corrected after the operator observed opening
+while the program ran and closing with the program off. Construction sets
+the closed value; `initialize()` ensures startup-closed idempotently, and repeated
+calls do not change its retained state. `open()`, `close()`, `toggle()` and `position()` expose
 the mechanism interface. Position is a command, not sensed jaw confirmation.
-There is no distance sensor, automatic capture, cooldown, background task or
-autonomous claw command. The Y return-to-bottom macro can request opening.
+There is no distance sensor, automatic capture, cooldown or claw background task.
+Elims releases after an acknowledged-stopped drive attempt, including timeout/fault; the Y
+return-to-bottom macro can also request opening. First B after startup opens H.
 
 B rising edges are processed in the 10 ms driver loop independently of driving
 and drive diagnostics. Holding B never repeats. Driver entry consumes an
 already-held B, so it must be released and pressed again; inactive presses do
 not queue. Disable, autonomous entry/exit and driver exit retain the last valve
-command. Restarting the program opens the claw again. The CASCADE Brain tab
-shows the commanded claw state; the controller's height/angle/reference feed
-is unchanged. During Y, B edges are consumed without toggling, so the claw cannot
+command. Restarting the program commands the claw closed. The CASCADE Brain tab
+shows the commanded claw state; the controller's height/angle feed is retained.
+During Y, B edges are consumed without toggling, so the claw cannot
 close during travel or execute a queued toggle afterward. After Y finishes or
 is cancelled, a fresh B press resumes toggling.
 
-Physically verify valve polarity before acceptance: B must alternate extended/
-open and retracted/closed. Retaining the command during disable does not remove
+Physically verify the corrected valve polarity before acceptance: B must alternate
+open and closed. Retaining the command during disable does not remove
 stored pneumatic energy. Keep hands clear; no software jaw-arrival or air-pressure
 confirmation exists. Manual claw tests use a host-only valve fake, not hardware.
 
@@ -164,32 +171,121 @@ It now resets the device position at startup and removes that controller row.
 Do not hard-code 255.8 degrees as a permanent zero. On the next run, check that
 **Angle** is zero and height is 6 inches while fully down.
 
-The team navigation **structure is retained, but not yet enabled**:
+## Motion ownership and raw odometry
 
-- `ODOMETRY_GEOMETRY_VALIDATED` is false, pod offsets are explicitly unknown,
-  and the nominal wheel diameter/retained drive dimensions need measurement.
-  IMU/pod objects use the new ports, but no odometry/calibration task starts
-  until geometry is validated and those devices are healthy.
-- `WALL_GEOMETRY_VALIDATED` is false and all four range slots have port 0.
-  No port-0 device is constructed. Wall resets return zero corrected axes
-  until geometry and odometry are ready. Confirm new range ports, mounts,
-  inside wall dimensions and sensor calibration before enabling them.
-- Autonomous defaults to **None**. Other routines and touch RUN cannot move
-  until navigation is ready. The legacy two-motor lift preset module is
-  preserved but excluded; there is no lift-test macro on the selector.
-  A separate route-health guard cancels motion on disable or required-sensor
-  loss, including while a routine waits for an intermediate motion. Validate
-  route fault/disable behavior physically before accepting navigation.
-- The team's motor-encoder/IMU `DistanceOdom` comparison tracker is retained;
-  LemLib pod odometry remains the motion-control pose. Wall resets can write
-  LemLib's pose. No experimental Skills EKF or simulator is in this branch's
-  firmware. Future EKF integration should be separate, reviewable commits.
+**No autonomous routine runs during initialization or driver control.**
+The startup spin experiment, its registry entry, buffered spin recorder and
+Brain touch RUN launcher have been removed. There is no controller diagnostic
+route shortcut. Driver drive commands come from split-stick arcade only.
+The existing L1/L2 cascade controls, B manual claw and Y cascade return remain.
+
+Only `autonomous()` dispatches a selected route; `runRoutine()` also rejects
+disabled or non-autonomous mode. Selection alone never starts motion. Default
+autonomous is **Elims Opener** in `elims()`: H defaults closed around the preload;
+start positioning the cascade at 10 inches while reversing toward the first
+Jerry (73) endpoint. `elims()` now uses visible direct `chassis.moveToPoint`
+and `chassis.turnToHeading` calls, not a pose move or request array:
+seed `(-6.75,-63.75,180°)`, reverse to `(-6.75,-60)`, turn to `145.4915°`,
+reverse to `(-15,-48)`, then turn to `90°` and release. The rear claw is
+9 inches behind the center, so its desired endpoint is `(-24,-48)`.
+All four motions have maximum output 127; timeouts are 1500/1500/2500/1500 ms.
+Existing normal selector 0 is used; no angle-based gain switching or new PID
+values. Controllers still slow to stop accurately; 127 is not constant voltage.
+There are no artificial inter-step observation pauses in this direct-call route.
+The 180-degree preset uses P=1.59/I=0/D=11, with exits 2 degrees/200 ms or
+4 degrees/250 ms. Turn 90 CW remains on selector 0, P=1.09/I=0/D=4, with its
+original exits of 1 degree/100 ms or 3 degrees/200 ms. No PID values were changed.
+**Forward 48**, **Turn 90 CW**, **Turn 135 CW** and **Turn 180 CW** remain separately
+available benchmarks. Turn 135 CW uses selector 2 (P=1.69/I=0/D=11); the operator
+reported that trial was good without specifying a numerical error.
+The 45/135 presets retain exits 2 degrees/200 ms or 4 degrees/250 ms; no gain values changed.
+Normal maximum output is 127; translation gains remain P=4.1/I=0/D=4. Default translation
+exit bands are 0.5 inch for 100 ms or 0.75 inch for 300 ms. Completion is based
+on odometry, not a guarantee of physical accuracy. Near-target PID corrections can reverse.
+The opener opens H after the accepted approach has stopped, even on timeout or
+motion fault. Lift outcomes are report-only and cannot gate drive/release.
+Disable/cancel or unsafe stop ownership still prevents further actuation.
+Startup defaults closed; B still toggles normally.
+It stages at the endpoints and turns rather than following a continuous curve.
+The deferred 45-degree short-turn test remains in
+source but is no longer registered. A persistent worker owns
+the synchronous motion; a separate persistent output owner checks mode, health
+and run generation before issuing any nonzero drivetrain command. Select
+**None** for no autonomous movement. The Brain automatically opens RESULTS.
+
+Current lab build uses manual observation: `motion_config::csvCaptureEnabled`
+is false. No CSV buffer allocation, sampling task, serial reader, or replay
+writer starts; the Brain RESULTS page remains available. Logging tools and
+earlier captures are preserved for later use. The opener is reverse-oriented;
+the retained Forward 48 benchmark still has no reverse leg.
+[Saved motion benchmarks](docs/motion-benchmarks.md) distinguish operator
+measurements from odometry outcomes. Translation is accepted for now; the
+90-degree turn had no visible endpoint error in the operator's reported trial.
+The 180-degree selector-3 trial had approximately 1 degree of visually estimated
+overshoot, improved from approximately 5 degrees with selector 0. No further
+gains or tolerances were changed after that observation.
+Other legacy/example registry entries remain blocked for this milestone.
+Changing to enabled autonomous mode now starts the selected routine; startup
+and driver control still cannot launch it.
+
+The supported Point, Turn and Pose paths do not acquire a long-lived lock in a
+deletable competition callback. Acquisition and driver handoff are bounded to
+250 ms; cancellation leaves the persistent worker to release its own lock.
+Handoff waits for a generation-specific motor-zero acknowledgement. A failed
+handoff latches driver inhibition until restart, rather than allowing competing
+owners. RTOS/motor stop timing and repeated disable/re-enable remain physical
+acceptance tests; host checks alone are not proof of safety.
+
+[Jerry (73) route and physical acceptance checklist](docs/elims-path73.md).
+The prior [Jerry (72) pose approach](docs/elims-opener.md) is a historical record,
+not the current routine. Point's near-target maximum rewrite is removed, so
+Forward 48's previous physical acceptance does not establish this new output
+profile even though gains/exit bands are unchanged. Retest stopping/clearance.
+The simultaneous lift step reuses the 6-inch bottom, measured scale and 2-inch
+compensation. It stops within the existing 0.5-inch tolerance; faults, overshoot
+or timeout stop only the lift and appear on RESULTS without stopping healthy drive.
+Motor coast is unchanged, so physical lift
+droop/clearance during the drive still needs verification. No new selector case
+or reverse-motion helper is added.
+
+Deferred CSV workflow (only after setting `motion_config::csvCaptureEnabled=true`
+and rebuilding firmware): start automatic evidence capture once per session:
+
+```sh
+python3 tools/collect_motion_tests.py
+```
+
+Controller USB is discovered automatically. Full CSVs and editable SVG graphs
+appear under `logs/motion-tests/latest/`; `run.json` states whether the archive
+is complete. No terminal copying or per-run save input is required. See
+[motion-testing guide](docs/motion-testing.md) for schemas, backfill limits,
+pause/resume for downloads, test authoring and physical validation.
+
+Raw two-pod + IMU tracking starts when healthy, using offsets of 0 in vertical
+and -2.125 in horizontal, nominal 2-inch pod wheels, and reversed horizontal P5.
+The operator accepted this odometry configuration for autonomous PID testing;
+translation/turn performance still requires validation. Tracking and screen
+updates cannot command motors. Wall-sensor ports remain zero and wall geometry
+unvalidated; this test does not use distance resets or EKF.
+
+All `src/skills/` code is excluded from firmware. The experimental EKF source
+is retained offline for reference only: no shadow task, EKF pose or simulator is
+active. No PID gains, odometry equations, pod configuration or mechanism behavior
+are retuned by this evidence workflow.
+
+The user reported an injury caused by the prior standalone/driver-start spin.
+That driver-mode launch was incorrect and is removed, not merely disabled by
+a configurable flag. Build/source/symbol checks verify the removed paths are
+absent; they do not establish physical safety. Keep the old Brain program stopped.
+Do not approach an enabled robot or treat rebuilding as updating its firmware.
+Download manually only after identifying the correct project and stopping the
+old program. No automatic flash, commit or push was performed.
 
 Startup, disable, autonomous entry/exit and driver exit zero the drive and
 cascade, without changing the claw command. Each mechanism has a single owner
 in `src/subsystems/`; no old wrist/claw owner is linked. `make print-drive-sources` lists the exact source
 allowlist. Build with normal PROS Build / `make`, then verify with
-`python3 tests/test_drive_bringup.py`. Host checks cover hardware, navigation
+`python3 -m unittest discover -s tests -p 'test_*.py'`. Host checks cover hardware, navigation
 gates, fixed all-three commands, B claw toggling, Y return-home and claw-open priority,
 valve polarity/mode retention,
 encoder references, firmware isolation and exact
@@ -217,11 +313,11 @@ src/main.cpp                    devices, PID settings, competition callbacks
 *lemlib/                        the motion library (customized 0.5.2)
 ```
 
-Conventions everywhere: inches + degrees, field origin at center (+X east,
+Conventions at existing APIs: inches + degrees (the pure Skills EKF uses radians), field origin at center (+X east,
 +Y north), heading 0 = north, clockwise positive. One coordinate system for
 match autons AND skills — the old skills-vs-match reset split is gone.
 
-## The two odometries
+## Localization estimates (hardware calibration still pending)
 
 1. **Pods (LemLib)** — vertical + horizontal tracking wheels + IMU. Drives all
    motion control, exactly like last season.
@@ -229,6 +325,10 @@ match autons AND skills — the old skills-vs-match reset split is gone.
    corrected continuously by the 4 wall-facing distance sensors through a
    per-axis Kalman filter. Never controls the robot; it runs in parallel so it
    can be judged against the pods.
+3. **Skills shadow EKF** — tracking pods + IMU increments, with nonlinear wall
+   range corrections when configured. Reports only to the controller screen;
+   does not feed either existing estimator or the motion controllers. See
+   [algorithm and validation notes](docs/skills-shadow-ekf.md).
 
 Readings are validated against the Override field model before they touch the
 filter: range/confidence gates, beam-incidence limit, and rejection of beams

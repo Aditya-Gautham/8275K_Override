@@ -1,0 +1,432 @@
+#include "robot/motion_runner.hpp"
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstring>
+#include "main.h"
+#include "robot/motion_log.hpp"
+#include "robot/screen_ui.hpp"
+#include "robot/auton_geometry.hpp"
+
+namespace motiontest {
+namespace {
+pros::Mutex stateLock; // acquired only by persistent tasks, never competition callbacks
+Generation generation;
+Activity busy;
+std::atomic<bool> driverOwner{false}, handoffFault{false};
+std::atomic<bool> runStopped{false}; // Accepted/zero-output acknowledgement, independent of accuracy.
+std::atomic<std::uint32_t> workerToken{0};
+std::atomic<unsigned> runStart{0};
+std::atomic<int> driverThrottle{0}, driverTurn{0};
+std::atomic<unsigned> driverUpdated{0};
+std::atomic<bool> outputZero{true};
+std::atomic<std::uint32_t> zeroGeneration{0};
+std::atomic<unsigned> commandVersion{0}, zeroCommandAck{0};
+pros::task_t workerHandle = nullptr;
+Results table;
+struct Job {
+    char name[48]{};
+    Pose seed{};
+    MotionRequest steps[motion_config::maxSteps]{};
+    int count = 0;
+    TimeoutPolicy policy = TimeoutPolicy::Continue;
+    std::uint32_t token = 0;
+    void (*routine)() = nullptr;
+} job;
+bool executingRequest = false, scriptAborted = false; // worker-only, never callback-owned
+struct Control {
+    MotionRequest request{};
+    float positionError = NAN, headingError = NAN, left = 0, right = 0;
+    Exit exit = Exit::Running;
+    int step = -1;
+} control;
+bool autonomousEnabled() {
+    return pros::competition::is_autonomous() && !pros::competition::is_disabled();
+}
+Pose pose() { const auto p = chassis.getPose(); return {p.x, p.y, p.theta}; }
+bool workerThread() { return pros::c::task_get_current() == workerHandle; }
+void zeroLocked() { leftMotors.move(0); rightMotors.move(0); }
+void saveRow(int i, MotionResult row) {
+    stateLock.take();
+    table.rows[i] = row;
+    stateLock.give();
+    motionlog::result(table.run, i, row);
+}
+bool pause(unsigned ms) {
+    const auto start = pros::millis();
+    while (pros::millis() - start < ms) {
+        if (!allowed()) return false;
+        pros::delay(10);
+    }
+    return true;
+}
+bool publishAndWait(std::uint32_t token) {
+    if (!autonomousEnabled() || !generation.matches(token)) return false;
+    driverOwner.store(false);
+    if (!busy.publish()) return false;
+    while (busy.load() && autonomousEnabled()) pros::delay(10);
+    if (!autonomousEnabled()) cancel();
+    return runStopped.load() && autonomousEnabled() && generation.matches(token);
+}
+void worker() {
+    workerHandle = pros::c::task_get_current();
+    while (true) {
+        if (!busy.take()) { pros::delay(5); continue; }
+        runStopped.store(false);
+        executingRequest = scriptAborted = false;
+        // busy was set by the submitting thread before publishing pending.
+        workerToken.store(job.token);
+        stateLock.take();
+        table = {}; control = {}; runStart.store(0);
+        std::snprintf(table.name,sizeof(table.name),"%s",job.name);
+        table.count = job.count; table.running = true;
+        for(int i=0;i<job.count;++i) {
+            auto& row=table.rows[i]; row.request=job.steps[i];
+            row.gains=gainsFor(row.request.kind, row.request.pidSelector);
+            row.steering=motion_config::steering(row.request.pidSelector);
+        }
+        stateLock.give();
+        if (allowed() && !job.routine) chassis.setPose(job.seed.x, job.seed.y, job.seed.heading);
+        const auto run = motionlog::begin(job.name, job.seed, job.steps, job.count);
+        stateLock.take(); table.run = run; stateLock.give();
+        ui::setTab(ui::TAB_RESULTS); // worker survives competition callback removal
+        runStart.store(pros::millis());
+        if (allowed() && job.routine) job.routine();
+        else if (allowed()) {
+            for (int i = 0; i < job.count; ++i) {
+                if (!allowed()) break;
+                stateLock.take();
+                table.active = i;
+                control.step = i;
+                stateLock.give();
+                auto row = runMotion(job.steps[i]);
+                saveRow(i, row);
+                if (!continueAfter(row.exit, job.policy)) break;
+                // Capture coast-down without requesting another motor command.
+                if (!pause(row.exit == Exit::TimedOut ? motion_config::timeoutPauseMs : 300)) break;
+            }
+        }
+        stopOutput();
+        const bool confirmedStopped = !handoffFault.load() && outputZero.load();
+        stateLock.take();
+        for (int i = 0; i < table.count; ++i) {
+            if (table.rows[i].exit == Exit::Pending) {
+                table.rows[i].exit = Exit::Skipped;
+                motionlog::result(table.run, i, table.rows[i]);
+            }
+        }
+        runStopped.store(confirmedStopped);
+        table.active = -1;
+        table.running = false;
+        control.step = -1;
+        stateLock.give();
+        motionlog::end(table.run);
+        busy.release(); // no motor output or buffer mutation after this acknowledgement
+    }
+}
+void outputs() {
+    // Sole nonzero drivetrain writer. Callbacks publish requests, never hold a
+    // motor-output mutex that the competition runtime could orphan.
+    int heldSide = -1;
+    std::array<pros::MotorBrake,3> originalBrake{};
+    auto setHeldSide = [&](int wanted) {
+        if (wanted == heldSide) return;
+        if (heldSide >= 0) {
+            auto& motors = heldSide == 0 ? leftMotors : rightMotors;
+            for (unsigned i=0;i<originalBrake.size();++i) motors.set_brake_mode(originalBrake[i],i);
+        }
+        heldSide = wanted;
+        if (wanted < 0) return;
+        auto& motors = wanted == 0 ? leftMotors : rightMotors;
+        for (unsigned i=0;i<originalBrake.size();++i) originalBrake[i] = motors.get_brake_mode(i);
+        motors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
+    };
+    while(true) {
+        const bool autoMode = autonomousEnabled();
+        bool driving = false;
+        if (driverOwner.load() && !busy.load() && !handoffFault.load() && !autoMode &&
+            !pros::competition::is_disabled() && pros::millis()-driverUpdated.load() <= 50) {
+            setHeldSide(-1);
+            chassis.arcade(driverThrottle.load(),driverTurn.load());
+            driving = true;
+        } else if (busy.load() && autoMode && generation.matches(workerToken.load()) &&
+                   !handoffFault.load() && robot::navigationReady()) {
+            float left=0,right=0;
+            int lockedSide = -1;
+            stateLock.take(); left=control.left; right=control.right;
+            if (control.request.kind == Kind::Swing && control.exit == Exit::Running)
+                lockedSide = control.request.lockedSide;
+            stateLock.give();
+            // Recheck after reading: a cancellation cannot publish another command.
+            if (generation.matches(workerToken.load()) && autonomousEnabled()) {
+                setHeldSide(lockedSide);
+                if (lockedSide == 0) { leftMotors.brake(); rightMotors.move(right); }
+                else if (lockedSide == 1) { leftMotors.move(left); rightMotors.brake(); }
+                else { leftMotors.move(left); rightMotors.move(right); }
+                driving = left!=0 || right!=0;
+            } else { setHeldSide(-1); zeroLocked(); }
+        } else { setHeldSide(-1); zeroLocked(); }
+        outputZero.store(!driving);
+        if (!driving && heldSide == -1) { // Stop acknowledgement includes brake-mode restoration.
+            zeroGeneration.store(generation.current());
+            zeroCommandAck.store(commandVersion.load());
+        }
+        pros::delay(5);
+    }
+}
+void sampler() {
+    std::uint32_t wake = pros::millis(), previous = wake, motorAt = wake;
+    unsigned previousRun = 0, sequence = 0;
+    while (true) {
+        const auto now = pros::millis();
+        stateLock.take(); const auto currentRun = table.run; stateLock.give();
+        if (busy.load() && currentRun != 0) {
+            motionlog::Sample s;
+            s.ms = now; s.dtMs = now - previous;
+            s.competition = pros::competition::get_status();
+            stateLock.take();
+            s.step = control.step < 0 ? 0 : static_cast<unsigned>(control.step + 1);
+            s.target = control.request.target;
+            s.selector = control.request.pidSelector; s.timeoutMs = control.request.timeoutMs;
+            s.positionError = control.positionError; s.headingError = control.headingError;
+            s.left = control.left; s.right = control.right;
+            const auto run = table.run;
+            stateLock.give();
+            if (run != previousRun) { sequence = 0; previousRun = run; }
+            s.seq = ++sequence;
+            s.pose = pose();
+            s.imu = imu.get_rotation();
+            const auto v = verticalEnc.get_position(), h = horizontalEnc.get_position();
+            s.vertical = v == PROS_ERR ? NAN : v / 100.0f;
+            s.horizontal = h == PROS_ERR ? NAN : h / 100.0f;
+            if (finitePose(s.pose) && robot::odometryReady()) s.valid |= 1;
+            if (std::isfinite(s.imu) && s.imu != PROS_ERR_F) s.valid |= 2;
+            else s.imu = NAN;
+            if (v != PROS_ERR && verticalEnc.is_installed()) s.valid |= 4;
+            if (h != PROS_ERR && horizontalEnc.is_installed()) s.valid |= 8;
+            motionlog::sample(run, s);
+            if (s.dtMs > 15) motionlog::overrun(run);
+            if (now - motorAt >= motion_config::motorMs) {
+                motorAt = now;
+                motionlog::Motors m; m.ms = now; m.battery = pros::battery::get_capacity();
+                for (int index = 0; index < 6; ++index) {
+                    const int port = index < 3 ? cfg::LEFT_MOTOR_PORTS[index] : cfg::RIGHT_MOTOR_PORTS[index - 3];
+                    const auto velocity = pros::c::motor_get_actual_velocity(port);
+                    const auto voltage = pros::c::motor_get_voltage(port);
+                    const auto current = pros::c::motor_get_current_draw(port);
+                    const auto temperature = pros::c::motor_get_temperature(port);
+                    auto valid = [](double x) { return std::isfinite(x) && x != PROS_ERR && x != PROS_ERR_F; };
+                    const bool ok = valid(velocity) && valid(voltage) && valid(current) && valid(temperature);
+                    m.velocity[index] = valid(velocity) ? velocity : NAN;
+                    m.voltage[index] = valid(voltage) ? voltage / 1000.0f : NAN;
+                    m.current[index] = valid(current) ? current / 1000.0f : NAN;
+                    m.temperature[index] = valid(temperature) ? temperature : NAN;
+                    if (ok) m.valid |= 1u << index;
+                }
+                motionlog::motors(run, m);
+            }
+        }
+        previous = now;
+        pros::Task::delay_until(&wake, motion_config::sampleMs);
+    }
+}
+}
+void initialize() {
+    motionlog::initialize();
+    static pros::Task work(worker, TASK_PRIORITY_DEFAULT, 32768, "motion-owner");
+    if constexpr (motion_config::csvCaptureEnabled) {
+        static pros::Task samples(sampler, "motion-samples");
+    }
+    static pros::Task output(outputs, TASK_PRIORITY_DEFAULT+1, TASK_STACK_DEPTH_DEFAULT, "drive-output-owner");
+}
+bool allowed() {
+    if (workerThread() && busy.load() && runStart.load() && pros::millis()-runStart.load() >= motion_config::maxRunMs) {
+        finish(Exit::ExecutionFault); return false;
+    }
+    const bool ok = workerThread() && busy.load() && generation.matches(workerToken.load()) &&
+        !driverOwner.load() && !handoffFault.load() && !scriptAborted && autonomousEnabled() && robot::navigationReady();
+    return ok;
+}
+void finish(Exit reason) {
+    stateLock.take();
+    // Stop acknowledgement faults outrank an earlier nominal settle/timeout.
+    control.exit = prioritizeExit(control.exit, reason);
+    stateLock.give();
+}
+bool writeOutput(float left, float right, float error, float heading) {
+    if (!std::isfinite(left) || !std::isfinite(right) || !std::isfinite(error) || !std::isfinite(heading)) {
+        finish(Exit::ExecutionFault); return false;
+    }
+    bool ok = allowed();
+    if (!ok) {
+        finish(autonomousEnabled() && generation.matches(workerToken.load()) ? Exit::SensorFault : Exit::Cancelled);
+        return false;
+    }
+    stateLock.take();
+    control.left = left; control.right = right;
+    control.positionError = error; control.headingError = heading;
+    ++commandVersion;
+    stateLock.give();
+    return true;
+}
+void stopOutput() {
+    // Persistent output owner consumes the zero; no callback-held lock.
+    stateLock.take(); control.left = control.right = 0; stateLock.give();
+    const auto version = ++commandVersion;
+    const auto start = pros::millis();
+    while (zeroCommandAck.load() < version && pros::millis()-start < motion_config::handoffMs) pros::delay(5);
+    if (zeroCommandAck.load() < version) { handoffFault.store(true); finish(Exit::ExecutionFault); }
+}
+MotionResult runMotion(const MotionRequest& request) {
+    MotionResult row; row.request = request; row.start = row.end = pose();
+    row.startMs = pros::millis();
+    row.gains = gainsFor(request.kind, request.pidSelector);
+    row.steering = motion_config::steering(request.pidSelector);
+    if (!allowed()) { row.exit = Exit::Cancelled; return row; }
+    if (!validRequest(request)) { row.exit = Exit::ExecutionFault; return row; }
+    const bool previousExecution = executingRequest;
+    executingRequest = true;
+    auto restore = onExit([previousExecution] { executingRequest = previousExecution; });
+    stateLock.take();
+    control.request = request; control.exit = Exit::Running;
+    control.positionError = control.headingError = NAN;
+    table.rows[table.active] = row; table.rows[table.active].exit = Exit::Running;
+    const auto run = table.run; const auto index = table.active;
+    stateLock.give();
+    auto running = row; running.exit = Exit::Running;
+    motionlog::result(run, index, running);
+    if (request.kind == Kind::Point) {
+        lemlib::MoveToPointParams p;
+        p.forwards = request.forwards; p.maxSpeed = request.maxSpeed; p.minSpeed = request.minSpeed;
+        p.earlyExitRange = request.earlyExitRange; p.pidSelector = request.pidSelector;
+        p.chasePoint = request.chasePoint; p.clampDistance = request.clampDistance;
+        chassis.moveToPoint(request.target.x, request.target.y, request.timeoutMs, p, false);
+    } else if (request.kind == Kind::Pose) {
+        lemlib::MoveToPoseParams p;
+        p.forwards = request.forwards; p.maxSpeed = request.maxSpeed; p.minSpeed = request.minSpeed;
+        p.earlyExitRange = request.earlyExitRange; p.pidSelector = request.pidSelector;
+        p.lead = request.lead; p.horizontalDrift = request.horizontalDrift;
+        chassis.moveToPose(request.target.x, request.target.y, request.target.heading, request.timeoutMs, p, false);
+    } else if (request.kind == Kind::Swing) {
+        lemlib::SwingToHeadingParams p;
+        p.maxSpeed = request.maxSpeed; p.minSpeed = request.minSpeed;
+        p.earlyExitRange = request.earlyExitRange;
+        p.direction = request.direction == 1 ? lemlib::AngularDirection::CW_CLOCKWISE :
+            request.direction == 2 ? lemlib::AngularDirection::CCW_COUNTERCLOCKWISE : lemlib::AngularDirection::AUTO;
+        chassis.swingToHeading(request.target.heading, request.lockedSide == 0 ? lemlib::DriveSide::LEFT :
+                               lemlib::DriveSide::RIGHT, request.timeoutMs, p, false);
+    } else {
+        lemlib::TurnToHeadingParams p;
+        p.maxSpeed = request.maxSpeed; p.minSpeed = request.minSpeed;
+        p.earlyExitRange = request.earlyExitRange; p.pidSelector = request.pidSelector;
+        p.direction = request.direction == 1 ? lemlib::AngularDirection::CW_CLOCKWISE :
+            request.direction == 2 ? lemlib::AngularDirection::CCW_COUNTERCLOCKWISE : lemlib::AngularDirection::AUTO;
+        chassis.turnToHeading(request.target.heading, request.timeoutMs, p, false);
+    }
+    stopOutput();
+    row.end = pose(); row.elapsedMs = pros::millis() - row.startMs;
+    stateLock.take(); row.exit = control.exit; stateLock.give();
+    if (row.exit == Exit::Running) row.exit = Exit::ExecutionFault;
+    row.positionError = !angularOnly(request.kind) ? std::hypot(request.target.x - row.end.x, request.target.y - row.end.y) : NAN;
+    row.headingError = wrappedError(request.kind != Kind::Point ? request.target.heading : row.start.heading, row.end.heading);
+    if (request.kind == Kind::Pose) {
+        auton_geometry::reportClaw(row);
+    }
+    return row;
+}
+bool directScriptCall() { return workerThread() && job.routine && !executingRequest; }
+bool stopped() {
+    return workerThread() && busy.load() && autonomousEnabled() && generation.matches(workerToken.load()) &&
+           !driverOwner.load() && !handoffFault.load() && !scriptAborted && outputZero.load();
+}
+void runScriptMotion(MotionRequest request) {
+    if (!directScriptCall()) return;
+    const bool canRun = allowed();
+    stateLock.take();
+    const int index = table.count;
+    if (index >= motion_config::maxSteps) {
+        auto overflow = table.rows[motion_config::maxSteps - 1]; overflow.exit = Exit::ExecutionFault;
+        stateLock.give();
+        saveRow(motion_config::maxSteps - 1,overflow);
+        scriptAborted = true; finish(Exit::ExecutionFault); stopOutput(); return;
+    }
+    request.id = index + 1;
+    if (!request.label[0]) {
+        if (request.kind == Kind::Swing) std::snprintf(request.label,sizeof(request.label),"Swing %c %.2f deg",request.lockedSide == 0 ? 'L' : 'R',request.target.heading);
+        else if (request.kind == Kind::Turn) std::snprintf(request.label,sizeof(request.label),"Turn %.2f deg",request.target.heading);
+        else std::snprintf(request.label,sizeof(request.label),"Move %.2f,%.2f",request.target.x,request.target.y);
+    }
+    table.rows[index] = {}; table.rows[index].request = request;
+    table.count = index + 1; table.active = index; control.step = index;
+    stateLock.give();
+    if (!canRun) {
+        MotionResult row; row.request = request; row.start = row.end = pose();
+        row.startMs = pros::millis(); row.exit = Exit::Skipped;
+        row.gains = gainsFor(request.kind,request.pidSelector); row.steering = motion_config::steering(request.pidSelector);
+        saveRow(index,row); return;
+    }
+    saveRow(index, runMotion(request)); // zero is acknowledged before the next direct call
+    // No automatic inter-step pauses in a direct-call route.
+}
+bool runSequence(const char* name, Pose seed, const MotionRequest* steps, int count, TimeoutPolicy policy) {
+    if (!autonomousEnabled() || !robot::navigationReady() || !finitePose(seed) ||
+        !name || !steps || count < 1 || count > motion_config::maxSteps || handoffFault.load()) return false;
+    for (int i = 0; i < count; ++i) if (!validRequest(steps[i])) return false;
+    if (busy.load()) return false;
+    // Single producer: the registered autonomous callback. Publication happens
+    // only after the full owned copy. If that callback is killed while copying,
+    // no request is published and no lock/busy reservation is stranded.
+    const auto token = generation.current();
+    // Only the published count is consumed; overwrite its complete live range.
+    // Avoid a large zero-initialized temporary on the competition callback stack.
+    std::snprintf(job.name, sizeof(job.name), "%s", name);
+    job.seed = seed; job.count = count; job.policy = policy;
+    job.routine = nullptr;
+    job.token = token;
+    for (int i = 0; i < count; ++i) {
+        job.steps[i] = steps[i]; job.steps[i].id = i + 1;
+        job.steps[i].label[sizeof(job.steps[i].label)-1] = 0;
+    }
+    return publishAndWait(token);
+}
+bool runAuton(const char* name, Pose seed, void (*routine)()) {
+    if (!autonomousEnabled() || !robot::navigationReady() || !finitePose(seed) || !name || !routine ||
+        busy.load() || handoffFault.load()) return false;
+    const auto token = generation.current();
+    std::snprintf(job.name,sizeof(job.name),"%s",name);
+    job.seed = seed; job.count = 0; job.policy = TimeoutPolicy::Continue;
+    job.token = token; job.routine = routine;
+    return publishAndWait(token);
+}
+void cancel() {
+    generation.invalidate();
+    // Output owner checks generation/mode every 5 ms. Callback never owns a lock.
+    driverOwner.store(false);
+}
+bool prepareDriver() {
+    const auto start = pros::millis();
+    cancel();
+    const auto cancelledGeneration = generation.current();
+    while ((busy.load() || zeroGeneration.load() < cancelledGeneration) && pros::millis() - start < motion_config::handoffMs) pros::delay(5);
+    bool ok = !busy.load() && zeroGeneration.load() >= cancelledGeneration && !handoffFault.load();
+    if (!ok) handoffFault.store(true);
+    driverThrottle.store(0); driverTurn.store(0); driverUpdated.store(pros::millis());
+    driverOwner.store(ok);
+    return ok;
+}
+void driverArcade(int throttle, int turn) {
+    driverThrottle.store(throttle); driverTurn.store(turn); driverUpdated.store(pros::millis());
+}
+Results results() {
+    stateLock.take(); auto value = table; stateLock.give();
+    if (value.running && value.active >= 0 && value.rows[value.active].exit == Exit::Running &&
+        value.rows[value.active].request.kind == Kind::Pose) {
+        auto& row = value.rows[value.active];
+        row.end = pose(); row.elapsedMs = pros::millis() - row.startMs;
+        row.positionError = std::hypot(row.request.target.x - row.end.x, row.request.target.y - row.end.y);
+        row.headingError = wrappedError(row.request.target.heading, row.end.heading);
+        auton_geometry::reportClaw(row);
+    }
+    value.handoffFault = handoffFault.load(); return value;
+}
+}

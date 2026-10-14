@@ -1,5 +1,7 @@
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
+#include <atomic>
+#include <cmath>
 
 #include "pros/device.hpp"
 #include "pros/error.h"
@@ -18,9 +20,30 @@ pros::Rotation rotation(rotationPort);
 pros::Mutex mutex;
 cascade_manual::Controller control(initialReversals);
 cascade_home::Controller returnHome(returnHomeConfig);
+cascade_home::Controller autonomousHeight(returnHomeConfig);
+// One autonomous-callback producer, one persistent sampler consumer. Callbacks
+// publish values, never hold a mutex while waiting for lift travel.
+std::atomic<unsigned> heightEpoch{1}, requestedHeightEpoch{0};
+std::atomic<bool> heightPending{false};
+std::atomic<bool> heightStartRejected{false};
+std::atomic<float> requestedHeight{10};
+std::atomic<uint32_t> requestedTimeout{10000};
+std::atomic<uint32_t> requestedStarted{0};
+std::atomic<bool> heightFeedbackHealthy{false};
+std::atomic<uint32_t> heightFeedbackAt{0};
+std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Idle};
+unsigned activeHeightEpoch = 0; // sampler-owned
+unsigned observedEpoch = 0; // cancel old controllers even if fresh inputs arrive before this tick
+std::atomic<bool> manualEnabled{false}, manualUp{false}, manualDown{false}, homeRequested{false}, homeActive{false};
+std::atomic<uint32_t> manualUpdated{0};
+std::atomic<unsigned> manualEpoch{0};
 cascade_estimation::Estimator estimator(encoderConfig);
 Diagnostics diagnostics;
 bool startupPositionZeroed = false; // one successful device reset per program run
+
+bool autonomousEnabled() {
+    return pros::competition::is_autonomous() && !pros::competition::is_disabled();
+}
 
 void apply(const cascade_manual::State& state) {
     for (unsigned i = 0; i < 3; ++i) motors[i].move_voltage(state.commandMv[i]);
@@ -47,11 +70,62 @@ void sample() {
     mutex.take(TIMEOUT_MAX);
     estimator.update(input);
     diagnostics.encoder = estimator.state();
+    heightFeedbackHealthy.store(diagnostics.encoder.referenceValid && diagnostics.encoder.heightValid &&
+                                diagnostics.encoder.externalConnected && std::isfinite(diagnostics.encoder.heightIn));
+    heightFeedbackAt.store(input.timestampMs);
     diagnostics.rawInputDegrees = input.externalDegrees;
     diagnostics.rawInputValid = input.externalValid;
     diagnostics.motorConnected = connected;
     diagnostics.relativeOutputDegrees = diagnostics.encoder.referenceValid ?
         diagnostics.encoder.externalDegrees / inputRevolutionsPerOutput : cascade_estimation::unavailable;
+    const unsigned epoch = heightEpoch.load();
+    if (observedEpoch != epoch) {
+        observedEpoch = epoch;
+        autonomousHeight.cancel(); returnHome.cancel(); control.stop();
+        diagnostics.autonomousHeight = autonomousHeight.state();
+        diagnostics.returnHome = returnHome.state();
+    }
+    const bool request = heightPending.exchange(false);
+    const bool wasActive = autonomousHeight.state().active();
+    if (request) {
+        activeHeightEpoch = requestedHeightEpoch.load();
+        auto config = returnHomeConfig; // Preserve the tested tolerance/approach policy.
+        config.targetHeightIn = requestedHeight.load(); config.timeoutMs = requestedTimeout.load();
+        diagnostics.autonomousTargetIn = config.targetHeightIn;
+        autonomousHeight = cascade_home::Controller(config);
+        returnHome.cancel();
+        diagnostics.returnHome = returnHome.state();
+    }
+    if (request || wasActive) {
+        const bool enabled = autonomousEnabled() && activeHeightEpoch == heightEpoch.load();
+        autonomousHeight.update(input.timestampMs, enabled, false, request, diagnostics.encoder);
+        control.stop();
+        if (autonomousHeight.state().active()) control.setVoltage(autonomousHeight.state().commandMv);
+        diagnostics.autonomousHeight = autonomousHeight.state();
+        diagnostics.control = control.state();
+        // A mode/generation change between sampling and output must command zero.
+        if (!autonomousEnabled() || activeHeightEpoch != heightEpoch.load()) {
+            autonomousHeight.cancel(); control.stop();
+            diagnostics.autonomousHeight = autonomousHeight.state(); diagnostics.control = control.state();
+        }
+        apply(diagnostics.control);
+        heightPhase.store(diagnostics.autonomousHeight.phase); // publish after zero on completion/fault
+    } else {
+        const unsigned token = manualEpoch.load();
+        cascade_manual::DriverInputs gated{manualEnabled.load() && token == heightEpoch.load() &&
+            !pros::competition::is_disabled() && !pros::competition::is_autonomous() &&
+            uint32_t(input.timestampMs - manualUpdated.load()) <= 50, manualUp.load(), manualDown.load()};
+        returnHome.update(input.timestampMs, gated.enabled, gated.positive || gated.negative,
+                          homeRequested.exchange(false), diagnostics.encoder);
+        control.update(gated);
+        if (returnHome.state().active()) control.setVoltage(returnHome.state().commandMv);
+        if (token != heightEpoch.load() || pros::competition::is_disabled() || pros::competition::is_autonomous()) {
+            returnHome.cancel(); control.stop();
+        }
+        diagnostics.returnHome = returnHome.state(); diagnostics.control = control.state();
+        apply(diagnostics.control);
+    }
+    homeActive.store(returnHome.state().active());
     mutex.give();
 }
 
@@ -77,32 +151,70 @@ void initialize() {
 }
 
 void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnHomeRequest) {
-    mutex.take(TIMEOUT_MAX);
-    auto gated = inputs;
-    gated.enabled = inputs.enabled && !pros::competition::is_disabled() && !pros::competition::is_autonomous();
-    returnHome.update(pros::millis(), gated.enabled, gated.positive || gated.negative,
-                      returnHomeRequest, diagnostics.encoder);
-    control.update(gated);
-    if (returnHome.state().active()) control.setVoltage(returnHome.state().commandMv);
-    diagnostics.returnHome = returnHome.state();
-    diagnostics.control = control.state();
-    apply(diagnostics.control);
-    mutex.give();
+    const unsigned token = heightEpoch.load();
+    const bool enabled = inputs.enabled && !pros::competition::is_disabled() && !pros::competition::is_autonomous();
+    manualEnabled.store(enabled); manualUp.store(inputs.positive); manualDown.store(inputs.negative);
+    manualEpoch.store(token); manualUpdated.store(pros::millis());
+    if (returnHomeRequest && enabled) homeRequested.store(true);
+}
+bool returnHomeActive() { return homeActive.load(); }
+
+bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs) {
+    if (!autonomousEnabled() || !std::isfinite(floorHeightIn) || !std::isfinite(static_cast<float>(floorHeightIn)) ||
+        timeoutMs == 0 || timeoutMs > 10000 ||
+        heightPending.load() || heightPhase.load() == cascade_home::Phase::Running) {
+        heightStartRejected.store(true);
+        return false;
+    }
+    heightStartRejected.store(false);
+    const unsigned token = heightEpoch.load();
+    requestedHeight.store(static_cast<float>(floorHeightIn)); requestedTimeout.store(timeoutMs);
+    requestedStarted.store(pros::millis());
+    requestedHeightEpoch.store(token);
+    heightPhase.store(cascade_home::Phase::Running);
+    heightPending.store(true);
+    return autonomousEnabled() && heightEpoch.load() == token;
+}
+
+bool heightMotionHealthy() {
+    const auto phase = heightPhase.load();
+    return autonomousEnabled() && requestedHeightEpoch.load() == heightEpoch.load() &&
+           heightFeedbackHealthy.load() && uint32_t(pros::millis() - heightFeedbackAt.load()) <= returnHomeConfig.maxFeedbackAgeMs &&
+           (heightPending.load() || phase == cascade_home::Phase::Running || phase == cascade_home::Phase::Completed) &&
+           // Do not let a stalled sampler's pending/running job appear healthy indefinitely.
+           (phase == cascade_home::Phase::Completed ||
+            uint32_t(pros::millis() - requestedStarted.load()) <= requestedTimeout.load() + 100);
+}
+
+bool waitForHeight() {
+    const unsigned token = requestedHeightEpoch.load();
+    while (heightMotionHealthy() &&
+           (heightPending.load() || heightPhase.load() == cascade_home::Phase::Running)) pros::delay(10);
+    const bool completed = heightMotionHealthy() && heightEpoch.load() == token &&
+                           heightPhase.load() == cascade_home::Phase::Completed;
+    if (!completed) {
+        auto expected = token;
+        heightEpoch.compare_exchange_strong(expected, token + 1); // invalidate, never resume after mode change
+    }
+    return completed;
+}
+
+bool moveToHeight(double floorHeightIn, uint32_t timeoutMs) {
+    return startMoveToHeight(floorHeightIn, timeoutMs) && waitForHeight();
 }
 
 void stop() {
-    mutex.take(TIMEOUT_MAX);
-    returnHome.cancel();
-    diagnostics.returnHome = returnHome.state();
-    control.stop();
-    diagnostics.control = control.state();
-    apply(diagnostics.control);
-    mutex.give();
+    ++heightEpoch; heightPending.store(false);
+    manualEnabled.store(false); homeRequested.store(false); homeActive.store(false);
+    heightPhase.store(cascade_home::Phase::Cancelled);
+    // The persistent sampler is the sole lift-output owner and consumes this
+    // invalidation within its next 10ms tick, even if the callback is deleted.
 }
 
 Diagnostics status() {
     mutex.take(TIMEOUT_MAX);
-    const auto value = diagnostics;
+    auto value = diagnostics;
+    value.autonomousStartRejected = heightStartRejected.load();
     mutex.give();
     return value;
 }

@@ -12,6 +12,8 @@
 #include "robot/config.hpp"
 #include "robot/distance_odom.hpp"
 #include "robot/screen_ui.hpp"
+#include "robot/motion_runner.hpp"
+#include "robot/motion_config.hpp"
 
 static_assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE,
               "This hardware milestone preserves split arcade only");
@@ -78,10 +80,15 @@ bool driverEnabled() {
 pros::Distance* robot::distanceSensor(int id) {
     return id >= 0 && id < cfg::DS_COUNT ? kDistanceSensors[id] : nullptr;
 }
-bool robot::navigationReady() {
-    return odometryStarted.load() && robot::odometryConfigured() &&
+bool robot::odometryReady() {
+    return odometryStarted.load() && robot::odometryInputsConfigured() &&
         imu.is_installed() && !imu.is_calibrating() && std::isfinite(imu.get_rotation()) &&
-        (!cfg::PODS_INSTALLED || (verticalEnc.is_installed() && horizontalEnc.is_installed()));
+        imu.get_rotation() != PROS_ERR_F &&
+        (!cfg::PODS_INSTALLED || (verticalEnc.is_installed() && horizontalEnc.is_installed() &&
+            verticalEnc.get_position() != PROS_ERR && horizontalEnc.get_position() != PROS_ERR));
+}
+bool robot::navigationReady() {
+    return robot::odometryReady() && robot::odometryConfigured();
 }
 
 // ===========================================================================
@@ -93,62 +100,17 @@ lemlib::Drivetrain drivetrain(&leftMotors, &rightMotors, cfg::TRACK_WIDTH,
                               cfg::DRIVE_WHEEL_DIAMETER, cfg::DRIVE_WHEEL_RPM,
                               cfg::HORIZONTAL_DRIFT);
 
-// lateral motion controller
-// Measured 2026-08-08 (24 in moves): zero overshoot up to kP 6.38, and every
-// step up to it still improved — the sweep stopped here, so the optimum may
-// be somewhat higher. Retune by hand if 24 in moves fall short.
-lemlib::ControllerSettings linearController(4.1, // kP
-                                            0, // kI
-                                            4, // kD
-                                            0, // anti windup
-                                            1, // small error range, in
-                                            100, // small error timeout, ms
-                                            3, // large error range, in
-                                            300, // large error timeout, ms
-                                            15 // max acceleration (slew)
-);
-
-// angular motion controller
-// Measured 2026-08-08 (90 deg turns: ~0.4s settle, <1.4 deg overshoot,
-// ~0.25 deg residual). This bot stalls short of the target when overdamped —
-// don't raise kD without re-measuring.
-lemlib::ControllerSettings angularController(1.09, // kP
-                                             0, // kI
-                                             4, // kD
-                                             5, // anti windup
-                                             1, // small error range, deg
-                                             100, // small error timeout, ms
-                                             3, // large error range, deg
-                                             200, // large error timeout, ms
-                                             20 // max acceleration (slew)
-);
-
-// heading hold while driving straight
-lemlib::ControllerSettings headingController(1, // kP
-                                             0, // kI
-                                             30, // kD
-                                             0, // anti windup
-                                             1, // small error range, deg
-                                             100, // small error timeout, ms
-                                             2, // large error range, deg
-                                             500, // large error timeout, ms
-                                             0 // max acceleration (slew)
-);
-
-// alternate lateral values (pidSelector = 1 in motion params)
-lemlib::ControllerSettings linearControllerCurve(4, 0, 4, 0, 1, 100, 3, 300, 15);
-
-// short turns (pidSelector = 1)
-lemlib::ControllerSettings angularControllerShort(2.07, 0, 11, 0, 2, 200, 4, 250, 20);
-
-// ~135 degree turns (pidSelector = 2)
-lemlib::ControllerSettings angularController135(1.69, 0, 11, 0, 2, 200, 4, 250, 20);
-
-// ~180 degree turns (pidSelector = 3)
-lemlib::ControllerSettings angularController180(1.59, 0, 11, 0, 2, 200, 4, 250, 20);
-
-// heading hold for the alternate lateral controller
-lemlib::ControllerSettings headingControllerCurve(3, 0, 30, 0, 1, 100, 2, 500, 0);
+lemlib::ControllerSettings settings(motion_config::Gains g) {
+    return {g.p, g.i, g.d, g.windup, g.smallError, float(g.smallMs), g.largeError, float(g.largeMs), g.slew};
+}
+const auto linearController = settings(motion_config::linear);
+const auto angularController = settings(motion_config::angular);
+const auto headingController = settings(motion_config::heading);
+const auto linearControllerCurve = settings(motion_config::linearCurve);
+const auto angularControllerShort = settings(motion_config::angularShort);
+const auto angularController135 = settings(motion_config::angular135);
+const auto angularController180 = settings(motion_config::angular180);
+const auto headingControllerCurve = settings(motion_config::headingCurve);
 
 // with pods: vertical + horizontal tracking wheels
 // without:   left/right 11W motor-encoder wheels, no horizontal tracking
@@ -177,9 +139,9 @@ DistanceOdom distanceOdom(&imu, &leftTracking, &rightTracking, kDistanceSensors)
 void initialize() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     cascade_bringup::initialize();
-    manualClaw.initialize(); // H extended/open once at program startup
+    manualClaw.initialize(); // H retracted/closed for preload once at program startup
     stopAll();
-    if (robot::odometryConfigured() && imu.is_installed() &&
+    if ((robot::odometryConfigured() || robot::odometryCalibrationConfigured()) && imu.is_installed() &&
         (!cfg::PODS_INSTALLED || (verticalEnc.is_installed() && horizontalEnc.is_installed()))) {
         chassis.calibrate();
         odometryStarted.store(!imu.is_calibrating() && std::isfinite(imu.get_rotation()));
@@ -189,46 +151,49 @@ void initialize() {
         }
     }
     ui::start();
+    motiontest::initialize();
     ui::setTab(ui::TAB_CASCADE);
+    // Initialization only configures devices and starts read-only odometry/UI.
 }
 void disabled() {
+    motiontest::cancel();
+    cancelRoutine();
     stopAll();
     chassis.cancelAllMotions();
     stopAll();
 }
 void competition_initialize() { stopAll(); ui::setTab(ui::TAB_SELECT); }
 void autonomous() {
+    cancelRoutine();
     stopAll();
-    ui::setTab(ui::TAB_COMPARE);
-    runRoutine(ui::selectedAutonIndex()); // safe default None; navigation-gated
-    chassis.cancelAllMotions();
-    stopAll();
+    runRoutine(ui::selectedAutonIndex()); // only this autonomous callback dispatches a route
+    if (pros::competition::is_autonomous() && !pros::competition::is_disabled()) {
+        chassis.cancelAllMotions();
+        stopAll();
+    }
 }
 void opcontrol() {
+    cancelRoutine();
     stopAll();
+    chassis.cancelAllMotions(); // no previous autonomous motion may own driver outputs
+    const bool motionIdle = motiontest::prepareDriver();
     manualClaw.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
     bool yWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y) == 1;
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     std::uint32_t wake = pros::millis();
-    while (driverEnabled()) {
+    while (driverEnabled() && motionIdle) {
         const bool yHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y) == 1;
         const bool yPressed = yHeld && !yWasHeld;
         yWasHeld = yHeld; // ignored/held presses are never queued
-        const bool homeWasActive = cascade_bringup::status().returnHome.active();
+        const bool homeWasActive = cascade_bringup::returnHomeActive();
         // Consume B edges during Y, without allowing the claw to close in transit.
         manualClaw.updateDriverInput(driverEnabled() && !homeWasActive && !yPressed,
             controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
-        // A selected diagnostic owns the drive while running.
-        if (ui::testAutonActive()) {
-            cascade_bringup::stop();
-            pros::Task::delay_until(&wake, drive_bringup::updateMs);
-            continue;
-        }
         int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
         const int steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
         if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
         if (!driverEnabled()) break;
-        chassis.arcade(throttle, steer); // same split sticks, curves and full output
+        motiontest::driverArcade(throttle, steer); // same LemLib response; serialized ownership
         const bool liftUp = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) == 1;
         const bool liftDown = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2) == 1;
         // Open before issuing macro lift voltage; no piston-arrival feedback exists.

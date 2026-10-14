@@ -21,9 +21,8 @@
 #include "autons.h"
 
 /**
- * Prototypes for the competition control tasks are redefined here to ensure
- * that they can be called from user code (i.e. calling autonomous from a
- * button press in opcontrol() for testing purposes).
+ * PROS competition callback declarations. Never call autonomous() from driver
+ * control, a UI callback, or a logging connection.
  */
 #ifdef __cplusplus
 extern "C" {
@@ -55,6 +54,7 @@ extern DistanceOdom distanceOdom;
 extern robot::subsystems::Claw manualClaw;
 
 namespace robot {
+bool odometryReady(); // live tracking, possibly provisional/calibration-only
 bool navigationReady();
 /** Distance sensor by cfg::DistanceSensorId index (DS_FRONT/BACK/LEFT/RIGHT). */
 pros::Distance* distanceSensor(int id);

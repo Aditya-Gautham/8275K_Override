@@ -78,15 +78,18 @@ inline constexpr bool PODS_INSTALLED = true;
 // pods Y must increase; rotate/push so the horizontal wheel rolls right ->
 // X term must behave. If an axis moves backward, negate that port.
 inline constexpr int VERTICAL_POD_PORT = drive_bringup::pending::verticalPodPort;
-inline constexpr int HORIZONTAL_POD_PORT = drive_bringup::pending::horizontalPodPort;
+inline constexpr int HORIZONTAL_POD_PORT = -drive_bringup::pending::horizontalPodPort; // P5 reversed: rightward travel is positive
 
 inline constexpr float POD_WHEEL_DIAMETER = 2.0; // in, nominal only; not measured on the rebuilt robot
-inline constexpr float VERTICAL_POD_OFFSET = std::numeric_limits<float>::quiet_NaN(); // in; unconfigured on rebuilt robot
-inline constexpr float HORIZONTAL_POD_OFFSET = std::numeric_limits<float>::quiet_NaN(); // in; unconfigured on rebuilt robot
+inline constexpr float VERTICAL_POD_OFFSET = 0.0; // provisional: centered laterally
+inline constexpr float HORIZONTAL_POD_OFFSET = -2.125; // provisional: 2.125 in BEHIND center
 
-// New robot: dimensions, offsets and pod signs require physical validation.
-// Enable only after configuration and hardware rollout/rotation tests pass.
-inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = false;
+// Operator accepted the pod configuration for initial autonomous PID testing.
+// This does not establish tuned motion-control accuracy or wall-sensor geometry.
+inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = true;
+// Start read-only raw tracking/display, NOT acceptance of geometry or
+// permission to run match/Skills navigation routines. Never launches motion.
+inline constexpr bool ODOMETRY_CALIBRATION_ENABLED = true;
 inline constexpr bool WALL_GEOMETRY_VALIDATED = false;
 
 // ---------------------------------------------------------------------------

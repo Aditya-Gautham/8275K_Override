@@ -14,17 +14,18 @@
  *   COMPARE — the pods-vs-distance-sensor odometry tool. Live field map with
  *             both pose estimates + trails, divergence stats (now/max/RMS),
  *             per-sensor accept/reject status, and SYNC / RST / SNAP buttons.
+ *   RESULTS — read-only labeled motion outcomes; opens automatically for tests.
  *
- * Controller LCD shows height, startup-zeroed continuous degrees and reference health.
+ * Controller LCD shows cascade height, continuous degrees and raw odometry X/Y/heading.
  * No controller selector/run shortcuts are active. Only L1/L2 control the cascade;
  * B toggles H; Y returns the cascade to 6 inches with H open.
- * A/X/d-pad remain inactive. Touch RUN requires validated
- * navigation; default autonomous is None. Cascade has no touch actuators.
+ * A/X/d-pad remain inactive. There is no touch RUN or driver-mode route launcher.
+ * Routes dispatch only from autonomous(); default is Elims Opener. No touch actuators.
  */
 
 namespace ui {
 
-enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE, TAB_CASCADE };
+enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE, TAB_CASCADE, TAB_RESULTS };
 
 /** Result of the "Drive Diag" auton — shown on the MOTORS tab. */
 struct DriveDiagResult {
@@ -45,6 +46,11 @@ void start();
 /** Force a tab (e.g. COMPARE when autonomous starts). */
 void setTab(Tab tab);
 
+// Retain a final odometry snapshot on all three controller rows until driver
+// control starts or the next Elims run clears it. Heading degrees, X/Y inches.
+void reportAutonPose(float x, float y, float heading);
+void clearAutonPoseReport();
+
 /** Index into AUTON_LIST chosen on the SELECT tab. */
 int selectedAutonIndex();
 
@@ -54,8 +60,5 @@ bool isRedAlliance();
 /** Freeze the current compare numbers into the snapshot row (also on touch). */
 void takeSnapshot();
 
-/** True while a routine started from the SELECT tab's RUN button is running.
- * opcontrol must not command the drivetrain while this is set. */
-bool testAutonActive();
 
 } // namespace ui

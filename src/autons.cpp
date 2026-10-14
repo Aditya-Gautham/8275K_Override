@@ -8,29 +8,20 @@
 #include "pros/rtos.hpp"
 #include "robot/distance_odom.hpp"
 #include "subsystems/cascade.hpp"
+#include "subsystems/claw.hpp"
 #include "robot/screen_ui.hpp"
 #include "robot/telemetry.hpp"
+#include "robot/motion_runner.hpp"
+#include "robot/auton_geometry.hpp"
 #include "robot/wall_localizer.hpp"
+#include "lemlib/chassis/odom.hpp"
 
 namespace {
 std::atomic<bool> routeActive {false}, routeFault {false};
 bool routeReady() {
-    return !routeFault.load() && robot::navigationReady() && !pros::competition::is_disabled();
-}
-// Queued LemLib calls can block the routine thread. A separate guard can stop
-// an intermediate leg without changing the team's motion-control sources.
-void routeSupervisor() {
-    while (true) {
-        if (routeActive.load() && !routeReady()) {
-            routeFault.store(true);
-            chassis.setDrive(0, 0);
-            cascade_bringup::stop();
-            chassis.cancelAllMotions();
-            chassis.setDrive(0, 0);
-            cascade_bringup::stop();
-        }
-        pros::delay(10);
-    }
+    return !routeFault.load() &&
+        robot::navigationReady() &&
+        pros::competition::is_autonomous() && !pros::competition::is_disabled();
 }
 }
 
@@ -55,6 +46,48 @@ void routeSupervisor() {
 // ---------------------------------------------------------------------------
 // match autons
 // ---------------------------------------------------------------------------
+
+void elims() {
+    if (!motiontest::allowed()) return; // Only the registered autonomous worker may enter.
+    ui::clearAutonPoseReport();
+    chassis.setPose(-6.75, -63.75, 180);
+    cascade_bringup::startMoveToHeight(11.0); // Lift and reverse together; lift faults are report-only.
+
+    // Jerry (73): first endpoint is the robot center. Drive backwards to it.
+    chassis.moveToPoint(-6.75, -60, 1000, {.forwards = false, .minSpeed = 30});
+
+    // Face opposite the next travel direction for the reverse diagonal leg.
+    chassis.turnToHeading(145, 400, {.minSpeed = 60, .pidSelector = 0});
+    // Hand-tuned reverse endpoint; keep this robot-center target as tested.
+    chassis.moveToPoint(-24, -48, 1000, {.forwards = false, .minSpeed = 45});
+
+    if (!pros::competition::is_autonomous() || pros::competition::is_disabled() || routeFault.load()) return;
+    if (!motiontest::stopped()) return; // Do not release on an unacknowledged motor stop.
+    pros::delay(250); // Wait 500 ms
+    manualClaw.open(); // No tolerance/lift-success gate; each preceding motion has stopped.
+    pros::delay(500); // Wait 500 ms
+    // Retreat forwards while returning the open claw/lift home, like driver Y.
+    cascade_bringup::stop(); // Replace any still-running raise request.
+    cascade_bringup::startMoveToHeight(4.0); // Same home target/tolerance/approach as Y.
+    // move away from alliance goal
+    chassis.moveToPoint(-8, -48, 1000, {.forwards = true, .minSpeed = 45});
+    // turn towards pin cone combo
+    chassis.turnToHeading(300, 2000, {.minSpeed = 30, .pidSelector = 3});
+    // drive to the pin cone combo
+    chassis.moveToPoint(13, -59.5, 2000, {.forwards = false, .maxSpeed = 127});
+    chassis.swingToHeading(180, lemlib::DriveSide::LEFT, 1000, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 127}, false);
+    const auto finalPose = chassis.getPose();
+    ui::reportAutonPose(finalPose.x, finalPose.y, finalPose.theta);
+}
+
+void swingBenchmark() {
+    if (!motiontest::allowed()) return;
+    ui::clearAutonPoseReport();
+    chassis.setPose(0, 0, 300); // Repeatable 120-degree swing to 180.
+    chassis.swingToHeading(225, lemlib::DriveSide::LEFT, 1000, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 127}, false);
+    const auto finalPose = chassis.getPose();
+    ui::reportAutonPose(finalPose.x, finalPose.y, finalPose.theta);
+}
 
 void soloAWP() {
     // TODO(route): measure the real starting pose against the field perimeter
@@ -91,13 +124,59 @@ void rightQual() {
 
 void skills() {
     chassis.setPose(0, 0, 0); // TODO(route): legal start in the red-station quadrant (RSC2a)
-    distanceOdom.syncToPods();
+    distanceOdom.syncToPods(); 
     // TODO(route): match loads come only through red Loaders (RSC2d)
 }
 
 // ---------------------------------------------------------------------------
 // test / tuning routines
 // ---------------------------------------------------------------------------
+
+void turn135() {
+    if (!routeReady()) return;
+    motiontest::MotionRequest step{1, "Turn 135 CW", motiontest::Kind::Turn, {0, 0, 135}, 5000};
+    step.pidSelector = 2; // Existing angular135 preset.
+    step.direction = 1;
+    motiontest::runSequence("Turn 135 CW", {0, 0, 0}, &step, 1,
+                            motiontest::TimeoutPolicy::Abort);
+}
+
+void turn45() {
+    if (!routeReady()) return;
+    motiontest::MotionRequest step{1, "Turn 45 CW", motiontest::Kind::Turn, {0, 0, 45}, 5000};
+    step.pidSelector = 1; // Validate the short-turn preset at 45; no assumed range.
+    step.direction = 1;
+    motiontest::runSequence("Turn 45 CW", {0, 0, 0}, &step, 1,
+                            motiontest::TimeoutPolicy::Abort);
+}
+
+void turn180() {
+    if (!routeReady()) return;
+    motiontest::MotionRequest step{1, "Turn 180 CW", motiontest::Kind::Turn, {0, 0, 180}, 5000};
+    step.pidSelector = 3; // Existing angular180 preset; Turn 90 CW stays on selector 0.
+    step.direction = 1; // Clockwise; explicitly disambiguates the 180-degree target.
+    motiontest::runSequence("Turn 180 CW", {0, 0, 0}, &step, 1,
+                            motiontest::TimeoutPolicy::Abort);
+}
+
+void turn90() {
+    if (!routeReady()) return;
+    motiontest::MotionRequest step{1, "Turn 90 CW", motiontest::Kind::Turn, {0, 0, 90}, 5000};
+    step.pidSelector = 0; // Existing default angular PID, never selected by angle.
+    step.direction = 1; // Clockwise; one quarter turn only.
+    motiontest::runSequence("Turn 90 CW", {0, 0, 0}, &step, 1,
+                            motiontest::TimeoutPolicy::Abort);
+}
+
+void forward48() {
+    if (!routeReady()) return;
+    // The sequence owns its seed pose. No controller/USB commands can change it.
+    const motiontest::MotionRequest steps[]{
+        {1, "Forward 48", motiontest::Kind::Point, {0, 48, 0}, 5000}
+    };
+    motiontest::runSequence("Forward 48", {0, 0, 0}, steps, 1,
+                            motiontest::TimeoutPolicy::Continue);
+}
 
 /**
  * The pods-vs-distance-sensors experiment. Place the robot anywhere with a
@@ -200,21 +279,43 @@ void autonNone() {}
 // ---------------------------------------------------------------------------
 
 const AutonRoutine AUTON_LIST[] = {
-    {"None", autonNone}, // default: no motion on the rebuilt robot
+    {"None", autonNone},
+    {"Turn 135 CW", turn135}, // retained angular benchmark
+    {"Forward 48", forward48}, // retained translation benchmark
+    {"Turn 90 CW", turn90}, // retained angular benchmark
+    {"Turn 180 CW", turn180}, // retained angular benchmark
+    {"Elims Opener", elims}, // reuse existing slot; enabled autonomous only
     {"Solo AWP", soloAWP},
     {"Left Qual", leftQual},
     {"Right Qual", rightQual},
     {"Skills", skills},
     {"Compare Drive", compareDrive},
     {"Drive Diag", driveDiag},
+    {"Swing Benchmark", swingBenchmark},
 };
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);
 
+bool routineReady(int index) {
+    if (index < 0 || index >= AUTON_COUNT) return false;
+    // Elims opener and retained benchmarks only; legacy routes stay blocked.
+    return index == 0 || ((index == DEFAULT_AUTON_INDEX || index == FORWARD_TEST_INDEX || index == TURN_90_TEST_INDEX ||
+                          index == TURN_180_TEST_INDEX || index == ELIMS_OPENER_INDEX ||
+                          index == TURN_135_TEST_INDEX || index == SWING_TEST_INDEX) && robot::navigationReady());
+}
+
+void cancelRoutine() {
+    motiontest::cancel();
+    routeActive.store(false);
+    routeFault.store(true);
+}
+
 void runRoutine(int index) {
+    // No screen task, driver callback or startup code may execute a route.
+    if (!pros::competition::is_autonomous() || pros::competition::is_disabled()) return;
     if (index < 0 || index >= AUTON_COUNT) return;
     cascade_bringup::stop();
-    if (index != 0 && (!robot::navigationReady() || pros::competition::is_disabled())) {
+    if (index != 0 && (!routineReady(index) || pros::competition::is_disabled())) {
         controller.rumble("---");
         std::printf("AUTON_BLOCKED,calibrate rebuilt odometry before motion\n");
         chassis.setDrive(0, 0);
@@ -222,22 +323,10 @@ void runRoutine(int index) {
     }
     routeFault.store(false);
     routeActive.store(index != 0);
-    if (index != 0) {
-        static pros::Task supervisor(routeSupervisor, "route-health");
-    }
-    tlm::begin(AUTON_LIST[index].name);
-    AUTON_LIST[index].run();
-    // keep logging until the last (async) motion settles. Not waitUntilDone():
-    // that never returns for routines that ran no motion at all.
-    while (chassis.isInMotion()) {
-        if (!routeReady()) {
-            chassis.cancelAllMotions();
-            break;
-        }
-        pros::delay(10);
-    }
-    chassis.setDrive(0, 0);
+    if (index == ELIMS_OPENER_INDEX)
+        motiontest::runAuton("Elims Opener", {-6.75f,-63.75f,180}, AUTON_LIST[index].run);
+    else if (index == SWING_TEST_INDEX)
+        motiontest::runAuton("Swing Benchmark", {0,0,300}, AUTON_LIST[index].run);
+    else AUTON_LIST[index].run();
     routeActive.store(false);
-    tlm::end();
-    cascade_bringup::stop();
 }

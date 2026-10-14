@@ -1,0 +1,28 @@
+#pragma once
+#include "robot/motion_types.hpp"
+
+namespace motiontest {
+// Passive tasks only; initialization cannot launch a motion.
+void initialize();
+// True means an accepted run is idle with zero-output acknowledgement, NOT
+// that every motion reached tolerance. Outcomes remain in RESULTS/telemetry.
+// False: rejected request, cancellation/mode change or unsafe stop/ownership.
+bool runSequence(const char* name, Pose seed, const MotionRequest* steps, int count,
+                 TimeoutPolicy timeoutPolicy = TimeoutPolicy::Continue);
+// Run a readable, direct-call autonomous function on the same persistent owner.
+// The function seeds its pose explicitly; seed is retained as evidence metadata.
+bool runAuton(const char* name, Pose seed, void (*routine)());
+bool directScriptCall(); // Hooks intercept Point/Turn only in that worker context.
+void runScriptMotion(MotionRequest request);
+bool stopped(); // Worker-owned zero-output acknowledgement, independent of tolerance success.
+MotionResult runMotion(const MotionRequest& request); // worker-owned execution
+void cancel();
+bool prepareDriver();
+void driverArcade(int throttle, int turn);
+Results results();
+// Hooks used by instrumented Point, Turn and Pose implementations. No serial IO.
+bool allowed();
+bool writeOutput(float left, float right, float positionError, float headingError);
+void finish(Exit reason);
+void stopOutput();
+}

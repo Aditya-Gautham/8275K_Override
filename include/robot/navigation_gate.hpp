@@ -5,10 +5,15 @@
 
 namespace robot {
 // Configuration checks are separate from device-health checks in main.cpp.
-inline bool odometryConfigured() {
-    return cfg::ODOMETRY_GEOMETRY_VALIDATED &&
-        std::isfinite(cfg::VERTICAL_POD_OFFSET) && std::isfinite(cfg::HORIZONTAL_POD_OFFSET) &&
+inline bool odometryInputsConfigured() {
+    return std::isfinite(cfg::VERTICAL_POD_OFFSET) && std::isfinite(cfg::HORIZONTAL_POD_OFFSET) &&
         cfg::POD_WHEEL_DIAMETER > 0;
+}
+inline bool odometryConfigured() {
+    return cfg::ODOMETRY_GEOMETRY_VALIDATED && odometryInputsConfigured();
+}
+inline bool odometryCalibrationConfigured() {
+    return cfg::ODOMETRY_CALIBRATION_ENABLED && cfg::PODS_INSTALLED && odometryInputsConfigured();
 }
 inline bool wallResetsConfigured() {
     if (!cfg::WALL_GEOMETRY_VALIDATED) return false;

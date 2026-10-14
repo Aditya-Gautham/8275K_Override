@@ -1,6 +1,7 @@
 #include "robot/screen_ui.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
 #include "subsystems/claw.hpp"
+#include "robot/motion_runner.hpp"
 
 namespace ui {
 
@@ -57,8 +59,10 @@ constexpr uint32_t COL_BLUE = 0x2c6fd0;
 // state
 // ---------------------------------------------------------------------------
 Tab activeTab = TAB_SELECT;
-int autonIndex = 0;
+int autonIndex = DEFAULT_AUTON_INDEX;
 bool allianceRed = true;
+bool autonPoseReport = false;
+float finalX = 0, finalY = 0, finalHeading = 0;
 
 struct TrailPoint {
         int16_t x, y;
@@ -115,10 +119,10 @@ void button(int x1, int y1, int x2, int y2, uint32_t fill, uint32_t text, const 
 // ---------------------------------------------------------------------------
 // tab bar
 // ---------------------------------------------------------------------------
-constexpr int TAB_COUNT = 5;
+constexpr int TAB_COUNT = 6;
 
 void drawTabs() {
-    static const char* names[TAB_COUNT] = {"SELECT", "PREMATCH", "MOTORS", "COMPARE", "CASCADE"};
+    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "COMPARE", "LIFT", "RESULTS"};
     for (int i = 0; i < TAB_COUNT; i++) {
         const int x1 = i * (SCREEN_W / TAB_COUNT), x2 = x1 + SCREEN_W / TAB_COUNT - 1;
         button(x1, 0, x2, TAB_H - 1, i == activeTab ? COL_PANEL : COL_BG,
@@ -138,7 +142,6 @@ constexpr int ACT_X1 = 320, ACT_X2 = SCREEN_W - 8;
 constexpr int ALLY_Y1 = TAB_H + 10, ALLY_Y2 = ALLY_Y1 + 56;
 constexpr int RUN_Y1 = ALLY_Y2 + 12, RUN_Y2 = RUN_Y1 + 130;
 
-bool testRunning = false; // a RUN-button routine is executing
 
 void autonButtonRect(int i, int& x1, int& y1, int& x2, int& y2) {
     const int col = i % 2, row = i / 2;
@@ -146,24 +149,6 @@ void autonButtonRect(int i, int& x1, int& y1, int& x2, int& y2) {
     y1 = TAB_H + 8 + row * (BTN_H + BTN_GAP);
     x2 = x1 + BTN_W;
     y2 = y1 + BTN_H;
-}
-
-void runSelectedAuton() {
-    if (testRunning) return;
-    testRunning = true;
-    // countdown so hands are clear before the robot moves
-    controller.rumble("- -");
-    pros::delay(2000);
-    runRoutine(autonIndex);
-    chassis.setDrive(0, 0);
-    testRunning = false;
-}
-
-/** start the selected routine from any UI surface (touch or controller) */
-void requestTestRun() {
-    if (!robot::navigationReady() || pros::competition::is_disabled()) return;
-    if (!pros::competition::is_connected() && !testRunning)
-        new pros::Task(runSelectedAuton, "test-auton");
 }
 
 void drawSelect() {
@@ -176,17 +161,8 @@ void drawSelect() {
     }
     button(ACT_X1, ALLY_Y1, ACT_X2, ALLY_Y2, allianceRed ? COL_RED : COL_BLUE, COL_TEXT,
            allianceRed ? "RED" : "BLUE");
-    // RUN: only without field control (a comp switch/field runs autons itself)
-    if (testRunning) {
-        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_WARN, 0x000000, "RUNNING...");
-    } else if (!robot::navigationReady()) {
-        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_BG, COL_WARN, "CALIBRATE FIRST");
-    } else if (pros::competition::is_connected()) {
-        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_BG, COL_DIM, "RUN: field ctrl");
-    } else {
-        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_GOOD, 0x000000, "RUN  (2s)");
-    }
-    label(ACT_X1, RUN_Y2 + 8, COL_DIM, "Touch selection only");
+    button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_PANEL, COL_DIM, "AUTON ONLY");
+    label(ACT_X1, RUN_Y2 + 8, COL_DIM, "Selection does not run");
 }
 
 void touchSelect(int x, int y) {
@@ -199,18 +175,28 @@ void touchSelect(int x, int y) {
         }
     }
     if (inRect(x, y, ACT_X1, ALLY_Y1, ACT_X2, ALLY_Y2)) allianceRed = !allianceRed;
-    else if (inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) requestTestRun();
 }
 
 // ---------------------------------------------------------------------------
-// Fixed cascade-only LCD rows; no selector or run shortcut owns driver inputs.
+// Cascade + raw odometry LCD rows; display only, no motion or prediction.
 // ---------------------------------------------------------------------------
 void controllerUiTick() {
     // One row per 100 ms UI tick; every row has a stable purpose.
     // Rotation is continuous startup-zeroed degrees, never wrapped to 0-360.
     static int line = 0;
+    if (!pros::competition::is_disabled() && !pros::competition::is_autonomous())
+        autonPoseReport = false; // Restore normal driver diagnostics.
+    if (autonPoseReport) {
+        char report[21];
+        if (line == 0) snprintf(report, sizeof(report), "End H: %.2f deg", finalHeading);
+        else if (line == 1) snprintf(report, sizeof(report), "End X: %.2f in", finalX);
+        else snprintf(report, sizeof(report), "End Y: %.2f in", finalY);
+        controller.print(line, 0, "%-20s", report);
+        line = (line + 1) % 3;
+        return;
+    }
     const auto lift = cascade_bringup::status();
-    char buf[24];
+    char buf[21];
     switch (line) {
         case 0:
             if (lift.encoder.heightValid && std::isfinite(lift.encoder.heightIn))
@@ -223,8 +209,16 @@ void controllerUiTick() {
             else snprintf(buf, sizeof(buf), "Angle: UNKNOWN");
             break;
         default:
-            snprintf(buf, sizeof(buf), "Ref: %s",
-                     cascade_bringup::referenceName(lift.encoder.reference));
+            {
+                const auto pose = chassis.getPose();
+                if (!robot::odometryReady() || !std::isfinite(pose.x) ||
+                    !std::isfinite(pose.y) || !std::isfinite(pose.theta))
+                    snprintf(buf, sizeof(buf), "ODOM UNAVAILABLE");
+                else if ((pros::millis() / 3000) % 2 == 0)
+                    snprintf(buf, sizeof(buf), "O X%.1f Y%.1f", pose.x, pose.y);
+                else
+                    snprintf(buf, sizeof(buf), "O H%+.1fdeg", pose.theta);
+            }
             break;
     }
     // Pad short readings so previous text/digits cannot remain on the LCD.
@@ -516,6 +510,16 @@ constexpr int CB_W = 72, CB_GAP = 6, CB_X = 6;
 
 void drawCompare() {
     if (!robot::navigationReady()) {
+        if (robot::odometryReady()) {
+            const auto p = chassis.getPose();
+            label(8, 50, COL_WARN, "RAW ODOMETRY - DISPLAY ONLY");
+            label(8, 80, COL_TEXT, "Raw X: %+.3f in    Y: %+.3f in", p.x, p.y);
+            label(8, 110, COL_TEXT, "Heading: %+.1f deg (continuous)", p.theta);
+            label(8, 140, COL_DIM, "Offsets: vertical %.2f | horizontal %.2f in",
+                  cfg::VERTICAL_POD_OFFSET, cfg::HORIZONTAL_POD_OFFSET);
+            label(8, 170, COL_DIM, "No spin test. No startup/driver autonomous launch.");
+            return;
+        }
         label(8, 50, COL_WARN, "ODOMETRY NOT CALIBRATED FOR REBUILT ROBOT");
         label(8, 75, COL_TEXT, "IMU P2 | vertical pod P6 | horizontal pod P5");
         label(8, 100, COL_DIM, "Enter measured geometry and verify pod signs first.");
@@ -635,7 +639,66 @@ void drawCascade() {
                cascade_bringup::referenceName(lift.encoder.reference));
     label(8, 207, COL_TEXT, "Y: %s | target 6.0 +/-0.5 in",
           cascade_home::phaseName(lift.returnHome.phase));
-    label(8, 223, COL_DIM, "L1/L2: manual/cancel | B: claw | Y: home");
+    if (pros::competition::is_autonomous() && lift.autonomousStartRejected)
+        label(8, 223, COL_BAD, "Auton lift: START REJECTED (drive independent)");
+    else if (pros::competition::is_autonomous() && lift.autonomousHeight.phase != cascade_home::Phase::Idle)
+        label(8, 223, COL_TEXT, "Auton lift %.1f in: %s", lift.autonomousTargetIn,
+              lift.autonomousHeight.active() ? "POSITIONING" : cascade_home::phaseName(lift.autonomousHeight.phase));
+    else label(8, 223, COL_DIM, "L1/L2: manual/cancel | B: claw | Y: home");
+}
+
+void drawResults() {
+    // Copy once; formatting/rendering never holds the motion state lock.
+    const auto report = motiontest::results();
+    label(6, 36, COL_TEXT, "%.32s | run %lu", report.name[0] ? report.name : "No test yet",
+          static_cast<unsigned long>(report.run));
+    constexpr int perPage = 5;
+    int pages = std::max(1, (report.count + perPage - 1) / perPage);
+    int page = report.running && report.active >= 0 ? report.active / perPage : (pros::millis() / 5000) % pages;
+    label(6,54,COL_DIM,"#"); label(30,54,COL_DIM,"Motion"); label(134,54,COL_DIM,"Exit");
+    label(254,54,COL_DIM,"ms"); label(360,54,COL_DIM,"Pos in"); label(416,54,COL_DIM,"Head deg");
+    for (int i = page * perPage; i < std::min(report.count, (page + 1) * perPage); ++i) {
+        const auto& r = report.rows[i];
+        auto color = COL_DIM;
+        if (r.exit == motiontest::Exit::Running) color = COL_BLUE;
+        else if (motiontest::validExit(r.exit)) color = COL_GOOD;
+        else if (r.exit == motiontest::Exit::TimedOut) color = COL_WARN;
+        else if (r.exit == motiontest::Exit::SensorFault || r.exit == motiontest::Exit::ExecutionFault) color = COL_BAD;
+        int y = 73 + (i % perPage) * 27;
+        pen(COL_PANEL); pros::screen::fill_rect(3, y - 2, 477, y + 22);
+        label(6, y, color, "%02d %-12.12s %-14.14s %4lu", i + 1, r.request.label,
+              motiontest::exitName(r.exit), static_cast<unsigned long>(r.elapsedMs));
+        char position[16] = "--", heading[16] = "--";
+        if (std::isfinite(r.positionError)) snprintf(position,sizeof(position),"%.2f",r.positionError);
+        if (std::isfinite(r.headingError)) snprintf(heading,sizeof(heading),"%+.1f",r.headingError);
+        label(360, y, color, "%6s %7s", position, heading);
+    }
+    if (report.count == 1 && report.rows[0].request.kind == motiontest::Kind::Pose) {
+        const auto& row = report.rows[0];
+        label(6, 117, COL_TEXT, "Center goal: (%+.2f, %+.2f) nose %.1f deg",
+              row.request.target.x, row.request.target.y, row.request.target.heading);
+        if (std::isfinite(row.clawError)) {
+            label(6, 140, COL_TEXT, "Claw goal: (%+.2f, %+.2f)", row.clawTarget.x, row.clawTarget.y);
+            label(6, 163, COL_TEXT, "Claw est: (%+.2f, %+.2f) err %.2f in", row.clawEnd.x, row.clawEnd.y, row.clawError);
+            if (std::strcmp(report.name, "Elims Opener") != 0)
+                label(6, 186, COL_DIM, "Claw error is odometry-derived");
+        } else label(6, 140, COL_DIM, "Claw estimate: awaiting motion data");
+    }
+    if (std::strcmp(report.name, "Elims Opener") == 0 && !report.handoffFault) {
+        const auto lift = cascade_bringup::status();
+        const auto phase = lift.autonomousHeight.phase;
+        const char* state = lift.autonomousStartRejected ? "START REJECTED" :
+            lift.autonomousHeight.active() ? "POSITIONING" : cascade_home::phaseName(phase);
+        auto color = COL_DIM;
+        if (lift.autonomousStartRejected || phase == cascade_home::Phase::SensorFault || phase == cascade_home::Phase::Overshot) color = COL_BAD;
+        else if (phase == cascade_home::Phase::TimedOut) color = COL_WARN;
+        else if (phase == cascade_home::Phase::Completed) color = COL_GOOD;
+        else if (lift.autonomousHeight.active()) color = COL_BLUE;
+        label(6, 213, color, "Lift: %s (does not gate drive) | %d/%d",state,page+1,pages);
+        return;
+    }
+    label(6, 213, report.handoffFault ? COL_BAD : COL_DIM, "%s | page %d/%d",
+          report.handoffFault ? "HANDOFF FAULT: driver blocked" : "Green = exit condition, not physical accuracy", page + 1, pages);
 }
 
 // ---------------------------------------------------------------------------
@@ -680,6 +743,7 @@ void uiTask() {
             case TAB_MOTORS: drawMotors(); break;
             case TAB_COMPARE: drawCompare(); break;
             case TAB_CASCADE: drawCascade(); break;
+            case TAB_RESULTS: drawResults(); break;
         }
         uiMutex.give();
 
@@ -691,7 +755,7 @@ void uiTask() {
 
 void start() {
     static pros::Task* task = nullptr;
-    if (task == nullptr) task = new pros::Task(uiTask, "screen-ui");
+    if (task == nullptr) task = new pros::Task(uiTask, TASK_PRIORITY_DEFAULT, 32768, "screen-ui");
 }
 
 void setTab(Tab tab) {
@@ -700,11 +764,23 @@ void setTab(Tab tab) {
     uiMutex.give();
 }
 
+void reportAutonPose(float x, float y, float heading) {
+    uiMutex.take(TIMEOUT_MAX);
+    finalX = x; finalY = y; finalHeading = heading;
+    autonPoseReport = true;
+    uiMutex.give();
+}
+
+void clearAutonPoseReport() {
+    uiMutex.take(TIMEOUT_MAX);
+    autonPoseReport = false;
+    uiMutex.give();
+}
+
 int selectedAutonIndex() { return autonIndex; }
 
 bool isRedAlliance() { return allianceRed; }
 
-bool testAutonActive() { return testRunning; }
 
 void takeSnapshot() {
     snapshot.pods = chassis.getPose();

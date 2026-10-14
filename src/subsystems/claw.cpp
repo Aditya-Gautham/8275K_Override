@@ -1,13 +1,13 @@
 #include "subsystems/claw.hpp"
 
 namespace robot::subsystems {
-Claw::Claw(ClawConfig config) : config_(config), valve_(config.port, !config.closedValue) {}
+Claw::Claw(ClawConfig config) : config_(config), valve_(config.port, config.closedValue) {}
 
 void Claw::initialize() {
     if (initialized_) return;
     initialized_ = true;
     bWasHeld_ = false;
-    open();
+    close();
 }
 void Claw::command(ClawPosition position) {
     valve_.set_value(position == ClawPosition::Closed ? config_.closedValue : !config_.closedValue);

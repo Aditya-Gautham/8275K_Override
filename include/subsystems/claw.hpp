@@ -8,7 +8,7 @@ namespace robot::subsystems {
 enum class ClawPosition { Open, Closed };
 struct ClawConfig {
     std::uint8_t port = 'H';
-    bool closedValue = true; // false = extended/open; true = retracted/closed
+    bool closedValue = false; // Observed plumbing: false = closed, true = open.
 };
 
 // Sole owner of the claw valve. Position is commanded, not physically measured.
@@ -29,7 +29,7 @@ class Claw {
     void command(ClawPosition position);
     ClawConfig config_;
     pros::adi::DigitalOut valve_;
-    std::atomic<ClawPosition> position_ {ClawPosition::Open};
+    std::atomic<ClawPosition> position_ {ClawPosition::Closed};
     bool initialized_ = false;
     bool bWasHeld_ = false;
 };

@@ -14,14 +14,18 @@ class DriveBringupTests(unittest.TestCase):
         source = (ROOT / "src/robot/screen_ui.cpp").read_text()
         display = source[source.index("void controllerUiTick() {"):
                          source.index("// PREMATCH tab")]
-        for field in ("lift.encoder.heightIn", "lift.encoder.externalDegrees", "lift.encoder.reference"):
+        for field in ("lift.encoder.heightIn", "lift.encoder.externalDegrees"):
             self.assertIn(field, display)
-        for label in ("Height:", "Angle:", "Ref:"):
+        for label in ("Height:", "Angle:", "ODOM UNAVAILABLE", "O X%.1f Y%.1f", "O H%+.1fdeg"):
             self.assertIn(label, display)
         for obsolete in ("getDivergence", "AUTON_LIST", "diagResult", "fmod", "remainder", "rawInputDegrees"):
             self.assertNotIn(obsolete, display)
         self.assertIn('"%-20s"', display)
         self.assertEqual(display.count("UNKNOWN"), 2)
+        self.assertIn("chassis.getPose()", display)
+        self.assertIn("robot::odometryReady()", display)
+        self.assertNotIn("skills_localization", display)
+        self.assertNotIn("estimatePose", display)
 
     def test_cascade_device_startup_zero(self):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
@@ -56,7 +60,8 @@ class DriveBringupTests(unittest.TestCase):
             "src/main.cpp", "src/autons.cpp", "src/subsystems/cascade.cpp", "src/subsystems/claw.cpp",
             "src/cascade/estimator.cpp",
             "src/robot/distance_odom.cpp", "src/robot/wall_localizer.cpp",
-            "src/robot/screen_ui.cpp", "src/robot/telemetry.cpp")}
+            "src/robot/screen_ui.cpp", "src/robot/telemetry.cpp",
+            "src/robot/motion_runner.cpp", "src/robot/motion_log.cpp")}
         self.assertTrue(all(str(p).startswith("src/lemlib/") or p in allowed for p in sources))
         self.assertEqual(sum(p.name == "main.cpp" for p in sources), 1)
 
@@ -93,12 +98,16 @@ class DriveBringupTests(unittest.TestCase):
                                 for line in symbols.splitlines()), callback)
         for forbidden in ("localization::", "wrist_coordination::", "SkillsShadowEkf",
                           "claw_control::", "lift::", "SimulatedLocalizationIO"):
-            self.assertNotIn(forbidden, symbols)
+            self.assertFalse(re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden), symbols),
+                             f"Legacy symbol family present: {forbidden}")
         self.assertIn("cascade_bringup::updateDriverInputs", symbols)
         self.assertIn("robot::subsystems::Claw::updateDriverInput", symbols)
         self.assertIn("cascade_estimation::Estimator::update", symbols)
         self.assertIn("robot::navigationReady", symbols)
         self.assertIn("ui::start", symbols)
+        for forbidden in ("skills_localization::", "odomSpinTest", "SpinTrace",
+                          "ui::testAutonActive", "ui::acknowledgeTestPause", "runSelectedAuton"):
+            self.assertNotIn(forbidden, symbols)
         for device in ("intake", "cascade", "wrist", "klaw", "liftRotation",
                        "distanceFront", "distanceBack", "distanceLeft", "distanceRight"):
             self.assertFalse(any(line.endswith(" " + device) for line in symbols.splitlines()), device)
@@ -120,8 +129,8 @@ class DriveBringupTests(unittest.TestCase):
         self.assertEqual(source.count("manualClaw.initialize()"), 1)
         driver = source[source.index("void opcontrol() {"):]
         self.assertIn("manualClaw.beginDriverControl", driver)
-        self.assertLess(driver.index("manualClaw.beginDriverControl"), driver.index("while (driverEnabled())"))
-        self.assertLess(driver.index("manualClaw.updateDriverInput"), driver.index("if (ui::testAutonActive())"))
+        self.assertLess(driver.index("manualClaw.beginDriverControl"), driver.index("while (driverEnabled() && motionIdle)"))
+        self.assertIn("manualClaw.updateDriverInput", driver)
         callbacks = source[source.index("void disabled() {"):source.index("void opcontrol() {")]
         self.assertNotIn("manualClaw", callbacks) # mode changes retain the valve command
         all_stop = source[source.index("void stopAll()"):source.index("bool driverEnabled()")]
@@ -152,14 +161,26 @@ class DriveBringupTests(unittest.TestCase):
         changed = subprocess.run(["git", "diff", "--name-only", "e205ee5", "--",
                                   "src/lemlib", "include/lemlib"], cwd=ROOT, check=True,
                                  capture_output=True, text=True)
-        self.assertEqual(changed.stdout.strip(), "", "Keep team PID/motion implementation unchanged")
+        self.assertEqual(set(changed.stdout.splitlines()), {
+            "include/lemlib/chassis/chassis.hpp", "src/lemlib/chassis/chassis.cpp",
+            "src/lemlib/chassis/motions/moveToPoint.cpp", "src/lemlib/chassis/motions/turnToHeading.cpp",
+            "src/lemlib/chassis/motions/moveToPose.cpp", "src/lemlib/chassis/motions/swingToHeading.cpp"},
+            "Only the reviewed motion-lifecycle/selector integration may change LemLib")
         baseline = subprocess.run(["git", "show", "e205ee5:src/main.cpp"], cwd=ROOT,
                                   check=True, capture_output=True, text=True).stdout
-        current = (ROOT / "src/main.cpp").read_text()
-        def settings(source):
-            return source[source.index("lemlib::ControllerSettings linearController("):
-                          source.index("// with pods:")]
-        self.assertEqual(settings(current), settings(baseline), "Retain every team PID setting")
+        config = (ROOT / "include/robot/motion_config.hpp").read_text()
+        names={"linearController":"linear", "angularController":"angular", "headingController":"heading",
+               "linearControllerCurve":"linearCurve", "angularControllerShort":"angularShort",
+               "angularController135":"angular135", "angularController180":"angular180", "headingControllerCurve":"headingCurve"}
+        for old,new in names.items():
+            text=re.search(r"ControllerSettings "+old+r"\((.*?)\);",baseline,re.S).group(1)
+            text=re.sub(r"//[^\n]*","",text)
+            before=[float(x.strip()) for x in text.split(",")]
+            after=[float(x.strip().removesuffix("f")) for x in re.search(r"Gains "+new+r"\{([^}]+)\}",config).group(1).split(",")]
+            if new=="linear":
+                # Authorized Forward 24 endpoint-band refinement only.
+                before[4],before[6]=0.5,0.75
+            self.assertEqual(before,after,old)
 
     def test_navigation_and_hardware_configuration(self):
         with tempfile.TemporaryDirectory(prefix="8275k-config-test-") as directory:
