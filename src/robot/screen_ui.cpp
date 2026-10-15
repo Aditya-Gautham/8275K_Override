@@ -280,12 +280,19 @@ void drawPrematch() {
     // ---- left column: sensors ----
     // "raw" is the unscaled total rotation: spin 10 turns and copy it into
     // cfg::IMU_DEG_PER_10_TURNS. "hdg" is the corrected heading everything uses.
+    // Two rows: the left column is 16 characters wide after the name, so
+    // "hdg 123.4 raw 36000" on one row ran under the Battery row next to it.
     const double raw = imu.get_rotation();
     const bool imuOk = !imu.is_calibrating() && std::isfinite(raw);
     if (imu.is_calibrating()) snprintf(detail, sizeof(detail), "calibrating...");
     else if (!imuOk) snprintf(detail, sizeof(detail), "NOT DETECTED");
-    else snprintf(detail, sizeof(detail), "hdg %.1f raw %.0f", std::fmod(std::fmod(raw * cfg::IMU_SCALE, 360.0) + 360.0, 360.0), raw);
+    else snprintf(detail, sizeof(detail), "raw %.0f", raw);
     checkRow(pm, 0, imuOk ? CHECK_OK : CHECK_BAD, "IMU", detail);
+    if (imuOk) {
+        snprintf(detail, sizeof(detail), "%.1f deg",
+                 std::fmod(std::fmod(raw * cfg::IMU_SCALE, 360.0) + 360.0, 360.0));
+        checkRow(pm, 0, CHECK_OK, "Heading", detail);
+    }
 
     if (cfg::PODS_INSTALLED) {
         const bool vOk = verticalEnc.is_installed(), hOk = horizontalEnc.is_installed();
@@ -297,7 +304,7 @@ void drawPrematch() {
 
     bool anyDistance = false;
     for (int i = 0; i < cfg::DS_COUNT; i++) anyDistance |= cfg::DISTANCE_SENSORS[i].port != 0;
-    if (!anyDistance) checkRow(pm, 0, CHECK_OK, "Dist F/B/L/R", "disabled (ports 0)");
+    if (!anyDistance) checkRow(pm, 0, CHECK_OK, "Dist F/B/L/R", "disabled");
     for (int i = 0; i < cfg::DS_COUNT && anyDistance; i++) {
         snprintf(name, sizeof(name), "Dist %s", cfg::DISTANCE_SENSOR_NAMES[i]);
         if (cfg::DISTANCE_SENSORS[i].port == 0) {
