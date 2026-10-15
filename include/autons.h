@@ -11,13 +11,16 @@
 struct AutonRoutine {
         const char* name; // shown on the selector button
         void (*run)(); // the routine
+        // true: the routine calls chassis motions directly, so runRoutine runs
+        // it on the motion worker (motiontest::runAuton) — motions only drive
+        // the robot from there. false: it runs its own motiontest sequence
+        // (benchmarks) or needs no worker (None, Drive Diag).
+        bool worker = true;
 };
 
 extern const AutonRoutine AUTON_LIST[];
 extern const int AUTON_COUNT;
 inline constexpr int DEFAULT_AUTON_INDEX = 6; // Solo AWP (selector slot 6); Elims Opener is slot 5.
-inline constexpr int SWING_TEST_INDEX = 12; // Appended: existing selector indices stay unchanged.
-inline constexpr int ELIMS_OPENER_INDEX = 5; // Replaces the deferred 45-degree selector slot.
 
 /** Dispatch the enabled-autonomous test through the owned motion runner and evidence logger. */
 void runRoutine(int index);

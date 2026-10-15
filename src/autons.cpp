@@ -382,18 +382,18 @@ void autonNone() {}
 // ---------------------------------------------------------------------------
 
 const AutonRoutine AUTON_LIST[] = {
-    {"None", autonNone},
-    {"Turn 135 CW", turn135}, // retained angular benchmark
-    {"Forward 48", forward48}, // retained translation benchmark
-    {"Turn 90 CW", turn90}, // retained angular benchmark
-    {"Turn 180 CW", turn180}, // retained angular benchmark
-    {"Elims Opener", elims}, // reuse existing slot; enabled autonomous only
+    {"None", autonNone, false},
+    {"Turn 135 CW", turn135, false}, // runs its own motiontest sequence
+    {"Forward 48", forward48, false}, // runs its own motiontest sequence
+    {"Turn 90 CW", turn90, false}, // runs its own motiontest sequence
+    {"Turn 180 CW", turn180, false}, // runs its own motiontest sequence
+    {"Elims Opener", elims},
     {"Solo AWP", soloAWP},
     {"Left Qual", leftQual},
     {"Right Qual", rightQual},
     {"Skills", skills},
     {"Compare Drive", compareDrive},
-    {"Drive Diag", driveDiag},
+    {"Drive Diag", driveDiag, false}, // open-loop setDrive; no chassis motions
     {"Swing Benchmark", swingBenchmark},
 };
 
@@ -412,11 +412,16 @@ void runRoutine(int index) {
     cascade_bringup::stop();
     routeFault.store(false);
     routeActive.store(index != 0);
-    if (index == ELIMS_OPENER_INDEX)
-        motiontest::runAuton("Elims Opener", {-6.75f,-63.75f,180}, AUTON_LIST[index].run);
-    else if (index == SWING_TEST_INDEX)
-        motiontest::runAuton("Swing Benchmark", {0,0,300}, AUTON_LIST[index].run);
-    else AUTON_LIST[index].run();
+    const AutonRoutine& routine = AUTON_LIST[index];
+    if (routine.worker) {
+        // Chassis motions only drive the robot from the motion worker, so
+        // every direct-call route goes through runAuton. The seed is log
+        // metadata only (the route, or ZERO, decides the real start pose).
+        const lemlib::Pose start = chassis.getPose();
+        motiontest::runAuton(routine.name, {start.x, start.y, start.theta}, routine.run);
+    } else {
+        routine.run();
+    }
     routeActive.store(false);
     ui::clearSetupPose(); // a ZERO is good for one run
 }
