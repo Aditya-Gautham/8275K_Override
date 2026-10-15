@@ -1,108 +1,73 @@
 #include <cmath>
 #include "lemlib/chassis/chassis.hpp"
-#include "lemlib/logger/logger.hpp"
 #include "lemlib/timer.hpp"
 #include "lemlib/util.hpp"
-#include "pros/misc.hpp"
-#include "robot/telemetry.hpp"
+#include "robot/motion_runner.hpp"
+#include "main.h"
 
-void lemlib::Chassis::swingToHeading(float theta, DriveSide lockedSide, int timeout, SwingToHeadingParams params,
-                                     bool async) {
-    params.minSpeed = fabs(params.minSpeed);
-    this->requestMotionStart();
-    // were all motions cancelled?
-    if (!this->motionRunning) return;
-    tlm::target(NAN, NAN, theta); // telemetry: what this motion is aiming at
-    // if the function is async, run it in a new task
-    if (async) {
-        pros::Task task([&]() { swingToHeading(theta, lockedSide, timeout, params, false); });
-        this->endMotion();
-        pros::delay(10); // delay to give the task time to start
+// LemLib swing geometry/PID retained; the persistent runner owns locks and
+// all motor/brake writes, including holding the stationary side.
+void lemlib::Chassis::swingToHeading(float theta, DriveSide lockedSide, int timeout,
+                                    SwingToHeadingParams params, bool async) {
+    params.minSpeed = std::abs(params.minSpeed);
+    if (motiontest::directScriptCall()) {
+        motiontest::MotionRequest request;
+        request.kind = motiontest::Kind::Swing; request.target = {0,0,theta}; request.timeoutMs = timeout;
+        request.maxSpeed = params.maxSpeed; request.minSpeed = params.minSpeed;
+        request.earlyExitRange = params.earlyExitRange;
+        request.lockedSide = lockedSide == DriveSide::LEFT ? 0 : lockedSide == DriveSide::RIGHT ? 1 : -1;
+        request.direction = params.direction == AngularDirection::CW_CLOCKWISE ? 1 :
+            params.direction == AngularDirection::CCW_COUNTERCLOCKWISE ? 2 : 0;
+        motiontest::runScriptMotion(request);
         return;
     }
-    float targetTheta;
-    float deltaTheta;
-    float motorPower;
-    float prevMotorPower = 0;
-    float startTheta = getPose().theta;
-    bool settling = false;
-    std::optional<float> prevRawDeltaTheta = std::nullopt;
-    std::optional<float> prevDeltaTheta = std::nullopt;
-    std::uint8_t compState = pros::competition::get_status();
-    distTraveled = 0;
+    if (async || !motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
+    if (!this->requestMotionStartBounded()) { motiontest::finish(motiontest::Exit::ExecutionFault); return; }
+    auto release = motiontest::onExit([this] { this->endMotion(); });
+    if (!motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
+    if (lockedSide != DriveSide::LEFT && lockedSide != DriveSide::RIGHT) {
+        motiontest::finish(motiontest::Exit::ExecutionFault); motiontest::stopOutput(); return;
+    }
+    const auto selected = motion_config::turn(0); // Original normal angular PID; no selector in swing API.
+    PID localPID(selected.p, selected.i, selected.d, selected.windup, true);
+    ExitCondition smallExit(selected.smallError, selected.smallMs);
+    ExitCondition largeExit(selected.largeError, selected.largeMs);
     Timer timer(timeout);
-    angularLargeExit.reset();
-    angularSmallExit.reset();
-    angularPID.reset();
-    // get original braking mode of that side of the drivetrain so we can set it back to it after this motion ends
-    pros::MotorBrake brakeMode = (lockedSide == DriveSide::LEFT)
-                                     ? this->drivetrain.leftMotors->get_brake_mode_all().at(0)
-                                     : this->drivetrain.rightMotors->get_brake_mode_all().at(0);
-    // set brake mode of the locked side to hold
-    if (lockedSide == DriveSide::LEFT) this->drivetrain.leftMotors->set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
-    else this->drivetrain.rightMotors->set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
-
-    // main loop
-    while (!timer.isDone() && !angularLargeExit.getExit() && !angularSmallExit.getExit() && this->motionRunning) {
-        // update variables
-        Pose pose = getPose();
-        pose.theta = fmod(pose.theta, 360);
-
-        // update completion vars
+    const float startTheta = getPose().theta;
+    float previousPower = 0;
+    bool settling = false;
+    std::optional<float> previousRaw, initialDelta;
+    distTraveled = 0;
+    while (!timer.isDone() && !largeExit.getExit() && !smallExit.getExit() && motionRunning) {
+        if (!motiontest::allowed()) break;
+        const auto pose = getPose();
         distTraveled = fabs(angleError(pose.theta, startTheta, false));
-        targetTheta = theta;
-
-        // check if settling
-        const float rawDeltaTheta = angleError(targetTheta, pose.theta, false);
-        if (prevRawDeltaTheta == std::nullopt) prevRawDeltaTheta = rawDeltaTheta;
-        if (sgn(rawDeltaTheta) != sgn(prevRawDeltaTheta)) settling = true;
-        prevRawDeltaTheta = rawDeltaTheta;
-
-        // calculate deltaTheta
-        if (settling) deltaTheta = angleError(targetTheta, pose.theta, false);
-        else deltaTheta = angleError(targetTheta, pose.theta, false, params.direction);
-        if (prevDeltaTheta == std::nullopt) prevDeltaTheta = deltaTheta;
-
-        // motion chaining
-        if (params.minSpeed != 0 && fabs(deltaTheta) < params.earlyExitRange) break;
-        if (params.minSpeed != 0 && sgn(deltaTheta) != sgn(prevDeltaTheta)) break;
-
-        // calculate the speed
-        motorPower = angularPID.update(deltaTheta);
-        angularLargeExit.update(deltaTheta);
-        angularSmallExit.update(deltaTheta);
-
-        // cap the speed
-        if (motorPower > params.maxSpeed) motorPower = params.maxSpeed;
-        else if (motorPower < -params.maxSpeed) motorPower = -params.maxSpeed;
-        if (fabs(deltaTheta) > 20) motorPower = slew(motorPower, prevMotorPower, angularSettings.slew);
-        if (motorPower < 0 && motorPower > -params.minSpeed) motorPower = -params.minSpeed;
-        else if (motorPower > 0 && motorPower < params.minSpeed) motorPower = params.minSpeed;
-        prevMotorPower = motorPower;
-
-        infoSink()->debug("Turn Motor Power: {} ", motorPower);
-
-        // move the drivetrain
-        if (lockedSide == DriveSide::LEFT) {
-            drivetrain.rightMotors->move(-motorPower);
-            drivetrain.leftMotors->brake();
-        } else {
-            drivetrain.leftMotors->move(motorPower);
-            drivetrain.rightMotors->brake();
+        const float rawDelta = angleError(theta, pose.theta, false);
+        if (previousRaw && sgn(rawDelta) != sgn(*previousRaw)) settling = true;
+        previousRaw = rawDelta;
+        const float delta = settling ? rawDelta : angleError(theta, pose.theta, false, params.direction);
+        if (!initialDelta) initialDelta = delta;
+        if (params.minSpeed != 0 && (fabs(delta) < params.earlyExitRange || sgn(delta) != sgn(*initialDelta))) {
+            motiontest::finish(motiontest::Exit::EarlyExit); break;
         }
-
-        // delay to save resources
+        float power = localPID.update(delta);
+        largeExit.update(delta); smallExit.update(delta);
+        if (power > params.maxSpeed) power = params.maxSpeed;
+        else if (power < -params.maxSpeed) power = -params.maxSpeed;
+        if (fabs(delta) > 20) power = slew(power, previousPower, selected.slew);
+        if (power < 0 && power > -params.minSpeed) power = -params.minSpeed;
+        else if (power > 0 && power < params.minSpeed) power = params.minSpeed;
+        previousPower = power;
+        const float left = lockedSide == DriveSide::LEFT ? 0 : power;
+        const float right = lockedSide == DriveSide::RIGHT ? 0 : -power;
+        if (!motiontest::writeOutput(left, right, 0, delta)) break;
         pros::delay(10);
     }
-
-    // set the brake mode of the locked side of the drivetrain to its
-    // original value
-    if (lockedSide == DriveSide::LEFT) this->drivetrain.leftMotors->set_brake_mode_all(brakeMode);
-    else this->drivetrain.rightMotors->set_brake_mode_all(brakeMode);
-    // stop the drivetrain
-    drivetrain.leftMotors->move(0);
-    drivetrain.rightMotors->move(0);
-    // set distTraveled to -1 to indicate that the function has finished
+    if (!motiontest::allowed() || !motionRunning)
+        motiontest::finish(robot::navigationReady() ? motiontest::Exit::Cancelled : motiontest::Exit::SensorFault);
+    else if (timer.isDone()) motiontest::finish(motiontest::Exit::TimedOut);
+    else if (smallExit.getExit()) motiontest::finish(motiontest::Exit::SmallSettle);
+    else if (largeExit.getExit()) motiontest::finish(motiontest::Exit::LargeSettle);
+    motiontest::stopOutput();
     distTraveled = -1;
-    this->endMotion();
 }

@@ -1,163 +1,141 @@
 #include <cmath>
+#include <optional>
 #include "lemlib/chassis/chassis.hpp"
-#include "lemlib/logger/logger.hpp"
 #include "lemlib/timer.hpp"
 #include "lemlib/util.hpp"
-#include "pros/misc.hpp"
-#include "robot/telemetry.hpp"
+#include "robot/motion_runner.hpp"
+#include "main.h"
 
+// LemLib's boomerang/carrot approach, adapted to the same owned synchronous
+// worker as Point/Turn. Keep the upstream LemLib license in include/lemlib/LICENSE.
 void lemlib::Chassis::moveToPose(float x, float y, float theta, int timeout, MoveToPoseParams params, bool async) {
-    // take the mutex
-    this->requestMotionStart();
-    // were all motions cancelled?
-    if (!this->motionRunning) return;
-    tlm::target(x, y, theta); // telemetry: what this motion is aiming at
-    // if the function is async, run it in a new task
-    if (async) {
-        pros::Task task([&]() { moveToPose(x, y, theta, timeout, params, false); });
-        this->endMotion();
-        pros::delay(10); // delay to give the task time to start
-        return;
-    }
+    if (async || !motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
+    if (!requestMotionStartBounded()) { motiontest::finish(motiontest::Exit::ExecutionFault); return; }
+    auto release = motiontest::onExit([this] {
+        motiontest::stopOutput();
+        distTraveled = -1;
+        endMotion();
+    });
+    if (!motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
 
-    // reset PIDs and exit conditions
-    lateralPID.reset();
-    lateralLargeExit.reset();
-    lateralSmallExit.reset();
-    headingPID.reset();
-    headingLargeExit.reset();
-    headingSmallExit.reset();
-
-    // calculate target pose in standard form
-    Pose target(x, y, M_PI_2 - degToRad(theta));
-    if (!params.forwards) target.theta = fmod(target.theta + M_PI, 2 * M_PI); // backwards movement
-
-    // use global horizontalDrift is horizontalDrift is 0
+    motiontest::MotionRequest validation;
+    validation.kind = motiontest::Kind::Pose; validation.target = {x, y, theta};
+    validation.timeoutMs = timeout; validation.pidSelector = params.pidSelector;
+    validation.maxSpeed = params.maxSpeed; validation.minSpeed = params.minSpeed;
+    validation.earlyExitRange = params.earlyExitRange; validation.lead = params.lead;
+    validation.horizontalDrift = params.horizontalDrift;
+    if (!motiontest::validRequest(validation)) { motiontest::finish(motiontest::Exit::ExecutionFault); return; }
     if (params.horizontalDrift == 0) params.horizontalDrift = drivetrain.horizontalDrift;
+    if (!std::isfinite(params.horizontalDrift) || params.horizontalDrift <= 0) {
+        motiontest::finish(motiontest::Exit::ExecutionFault); return;
+    }
+    const auto lateral = params.pidSelector == 0 ? lateralSettings : lateralSettingsCurve;
+    const auto heading = params.pidSelector == 0 ? headingSettings : headingSettingsCurve;
+    PID positionPID(lateral.kP, lateral.kI, lateral.kD, lateral.windupRange, true);
+    PID steeringPID(heading.kP, heading.kI, heading.kD, heading.windupRange, true);
+    ExitCondition positionSmall(lateral.smallError, lateral.smallErrorTimeout);
+    ExitCondition positionLarge(lateral.largeError, lateral.largeErrorTimeout);
+    ExitCondition headingSmall(heading.smallError, heading.smallErrorTimeout);
+    ExitCondition headingLarge(heading.largeError, heading.largeErrorTimeout);
+    positionPID.reset(); steeringPID.reset();
+    positionSmall.reset(); positionLarge.reset(); headingSmall.reset(); headingLarge.reset();
 
-    // initialize vars used between iterations
-    Pose lastPose = getPose();
-    distTraveled = 0;
+    // theta always means physical NOSE heading, including reverse requests.
+    Pose target(x, y, M_PI_2 - degToRad(theta));
+    if (!params.forwards) target.theta = std::fmod(target.theta + M_PI, 2 * M_PI);
+    Pose lastPose = getPose(true, true);
     Timer timer(timeout);
+    distTraveled = 0;
     bool close = false;
-    bool lateralSettled = false;
-    bool prevSameSide = false;
-    float prevLateralOut = 0; // previous lateral power
-    float prevHeadingOut = 0; // previous heading power
-    const int compState = pros::competition::get_status();
+    std::optional<bool> previousSide;
+    float previousLateral = 0;
+    auto currentWindow = [](ExitCondition& condition, float error, float band) {
+        // Shared ExitCondition latches success. Reset this local window if it
+        // leaves its band so position and heading must be satisfied together.
+        if (std::fabs(error) > band) condition.reset();
+        else condition.update(error);
+        return condition.getExit();
+    };
 
-    // main loop
-    while (!timer.isDone() &&
-           ((!lateralSettled || (!headingLargeExit.getExit() && !headingSmallExit.getExit())) || !close) &&
-           this->motionRunning) {
-        // update position
+    while (!timer.isDone() && motionRunning) {
+        if (!motiontest::allowed()) break;
         const Pose pose = getPose(true, true);
-
-        // update distance traveled
+        if (!std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.theta) ||
+            !std::isfinite(lastPose.x) || !std::isfinite(lastPose.y)) {
+            motiontest::finish(motiontest::Exit::ExecutionFault); return;
+        }
         distTraveled += pose.distance(lastPose);
         lastPose = pose;
+        const float distance = pose.distance(target);
+        if (distance < 7.5f) close = true;
 
-        // calculate distance to the target point
-        const float distTarget = pose.distance(target);
-
-        // check if the robot is close enough to the target to start settling
-        if (distTarget < 7.5 && close == false) {
-            close = true;
-            params.maxSpeed = fmax(fabs(prevLateralOut), 60);
+        // Reverse travel flips the movement frame, not the public nose target.
+        const float adjustedHeading = params.forwards ? pose.theta : pose.theta + M_PI;
+        const float finalHeadingError = radToDeg(angleError(adjustedHeading, target.theta));
+        if (!std::isfinite(distance) || !std::isfinite(finalHeadingError)) {
+            motiontest::finish(motiontest::Exit::ExecutionFault); return;
+        }
+        const bool ps = currentWindow(positionSmall, distance, lateral.smallError);
+        const bool pl = currentWindow(positionLarge, distance, lateral.largeError);
+        const bool hs = currentWindow(headingSmall, finalHeadingError, heading.smallError);
+        const bool hl = currentWindow(headingLarge, finalHeadingError, heading.largeError);
+        if (close && (ps || pl) && (hs || hl)) {
+            motiontest::finish(ps && hs ? motiontest::Exit::SmallSettle : motiontest::Exit::LargeSettle);
+            return;
         }
 
-        // check if the lateral controller has settled
-        if (lateralLargeExit.getExit() && lateralSmallExit.getExit()) lateralSettled = true;
-
-        // calculate the carrot point
-        Pose carrot = target - Pose(cos(target.theta), sin(target.theta)) * params.lead * distTarget;
-        if (close) carrot = target; // settling behavior
-
-        // calculate if the robot is on the same side as the carrot point
-        const bool robotSide =
-            (pose.y - target.y) * -sin(target.theta) <= (pose.x - target.x) * cos(target.theta) + params.earlyExitRange;
-        const bool carrotSide = (carrot.y - target.y) * -sin(target.theta) <=
-                                (carrot.x - target.x) * cos(target.theta) + params.earlyExitRange;
+        // calculate the carrot point; settle to the requested nose heading near target
+        Pose carrot = target - Pose(std::cos(target.theta), std::sin(target.theta)) * params.lead * distance;
+        if (close) carrot = target;
+        const bool robotSide = (pose.y - target.y) * -std::sin(target.theta) <=
+            (pose.x - target.x) * std::cos(target.theta) + params.earlyExitRange;
+        const bool carrotSide = (carrot.y - target.y) * -std::sin(target.theta) <=
+            (carrot.x - target.x) * std::cos(target.theta) + params.earlyExitRange;
         const bool sameSide = robotSide == carrotSide;
-        // exit if close
-        if (!sameSide && prevSameSide && close && params.minSpeed != 0) break;
-        prevSameSide = sameSide;
-
-        // calculate error
-        const float adjustedRobotTheta = params.forwards ? pose.theta : pose.theta + M_PI;
-        const float headingError =
-            close ? angleError(adjustedRobotTheta, target.theta) : angleError(adjustedRobotTheta, pose.angle(carrot));
-        float lateralError = pose.distance(carrot);
-        // only use cos when settling
-        // otherwise just multiply by the sign of cos
-        // maxSlipSpeed takes care of lateralOut
-        if (close) lateralError *= cos(angleError(pose.theta, pose.angle(carrot)));
-        else lateralError *= sgn(cos(angleError(pose.theta, pose.angle(carrot))));
-
-        // update exit conditions
-        lateralSmallExit.update(lateralError);
-        lateralLargeExit.update(lateralError);
-        headingSmallExit.update(radToDeg(headingError));
-        headingLargeExit.update(radToDeg(headingError));
-
-        // get output from PIDs
-        float lateralOut = lateralPID.update(lateralError);
-        float headingOut = headingPID.update(radToDeg(headingError));
-
-        // apply restrictions on heading speed
-        headingOut = std::clamp(headingOut, -params.maxSpeed, params.maxSpeed);
-
-        // apply restrictions on lateral speed
-        lateralOut = std::clamp(lateralOut, -params.maxSpeed, params.maxSpeed);
-
-        // constrain lateral output by max accel
-        if (!close) lateralOut = slew(lateralOut, prevLateralOut, lateralSettings.slew);
-
-        // constrain lateral output by the max speed it can travel at without
-        // slipping
-        const float radius = 1 / fabs(getCurvature(pose, carrot));
-        const float maxSlipSpeed(sqrt(params.horizontalDrift * radius * 9.8));
-        lateralOut = std::clamp(lateralOut, -maxSlipSpeed, maxSlipSpeed);
-        // prioritize heading movement over lateral movement
-        const float overturn = fabs(headingOut) + fabs(lateralOut) - params.maxSpeed;
-        if (overturn > 0) lateralOut -= lateralOut > 0 ? overturn : -overturn;
-
-        // prevent moving in the wrong direction
-        if (params.forwards && !close) lateralOut = std::fmax(lateralOut, 0);
-        else if (!params.forwards && !close) lateralOut = std::fmin(lateralOut, 0);
-
-        // constrain lateral output by the minimum speed
-        if (params.forwards && lateralOut < fabs(params.minSpeed) && lateralOut > 0) lateralOut = fabs(params.minSpeed);
-        if (!params.forwards && -lateralOut < fabs(params.minSpeed) && lateralOut < 0)
-            lateralOut = -fabs(params.minSpeed);
-
-        // update previous output
-        prevHeadingOut = headingOut;
-        prevLateralOut = lateralOut;
-
-        infoSink()->debug("lateralOut: {} headingOut: {}", lateralOut, headingOut);
-
-        // ratio the speeds to respect the max speed
-        float leftPower = lateralOut + headingOut;
-        float rightPower = lateralOut - headingOut;
-        const float ratio = std::max(std::fabs(leftPower), std::fabs(rightPower)) / params.maxSpeed;
-        if (ratio > 1) {
-            leftPower /= ratio;
-            rightPower /= ratio;
+        if (close && params.minSpeed != 0 && previousSide && *previousSide && !sameSide) {
+            motiontest::finish(motiontest::Exit::EarlyExit); return;
         }
+        previousSide = sameSide;
 
-        // move the drivetrain
-        drivetrain.leftMotors->move(leftPower);
-        drivetrain.rightMotors->move(rightPower);
+        const float headingError = close ? degToRad(finalHeadingError) : angleError(adjustedHeading, pose.angle(carrot));
+        float lateralError = pose.distance(carrot);
+        if (close) lateralError *= std::cos(angleError(pose.theta, pose.angle(carrot)));
+        else lateralError *= sgn(std::cos(angleError(pose.theta, pose.angle(carrot))));
+        float lateralOut = positionPID.update(lateralError);
+        float headingOut = steeringPID.update(radToDeg(headingError));
+        if (!std::isfinite(lateralOut) || !std::isfinite(headingOut)) {
+            motiontest::finish(motiontest::Exit::ExecutionFault); return;
+        }
+        headingOut = std::clamp(headingOut, -params.maxSpeed, params.maxSpeed);
+        lateralOut = std::clamp(lateralOut, -params.maxSpeed, params.maxSpeed);
+        if (!close) lateralOut = slew(lateralOut, previousLateral, lateral.slew);
 
-        // delay to save resources
+        // Equivalent to LemLib's curvature calculation without tan(theta)'s
+        // cardinal-heading singularities or 0/0 when carrot == pose.
+        const float dx = carrot.x - pose.x, dy = carrot.y - pose.y;
+        const float distanceSquared = dx * dx + dy * dy;
+        const float curvature = distanceSquared > 1e-8f ?
+            2 * (std::sin(pose.theta) * dx - std::cos(pose.theta) * dy) / distanceSquared : 0;
+        if (!std::isfinite(curvature)) { motiontest::finish(motiontest::Exit::ExecutionFault); return; }
+        if (std::fabs(curvature) > 1e-8f) {
+            const float maxSlipSpeed = std::sqrt(params.horizontalDrift / std::fabs(curvature) * 9.8f);
+            if (!std::isfinite(maxSlipSpeed)) { motiontest::finish(motiontest::Exit::ExecutionFault); return; }
+            lateralOut = std::clamp(lateralOut, -maxSlipSpeed, maxSlipSpeed);
+        }
+        // prioritize heading movement over lateral movement
+        const float overturn = std::fabs(headingOut) + std::fabs(lateralOut) - params.maxSpeed;
+        if (overturn > 0) lateralOut -= lateralOut > 0 ? overturn : -overturn;
+        if (!close) lateralOut = params.forwards ? std::fmax(lateralOut, 0) : std::fmin(lateralOut, 0);
+        if (params.forwards && lateralOut > 0 && lateralOut < params.minSpeed) lateralOut = params.minSpeed;
+        if (!params.forwards && lateralOut < 0 && -lateralOut < params.minSpeed) lateralOut = -params.minSpeed;
+        previousLateral = lateralOut;
+        float leftPower = lateralOut + headingOut, rightPower = lateralOut - headingOut;
+        const float ratio = std::max(std::fabs(leftPower), std::fabs(rightPower)) / params.maxSpeed;
+        if (ratio > 1) { leftPower /= ratio; rightPower /= ratio; }
+        if (!motiontest::writeOutput(leftPower, rightPower, distance, finalHeadingError)) break;
         pros::delay(10);
     }
-
-    // stop the drivetrain
-    drivetrain.leftMotors->move(0);
-    drivetrain.rightMotors->move(0);
-    // set distTraveled to -1 to indicate that the function has finished
-    distTraveled = -1;
-    this->endMotion();
+    if (!motiontest::allowed() || !motionRunning) {
+        motiontest::finish(robot::navigationReady() ? motiontest::Exit::Cancelled : motiontest::Exit::SensorFault);
+    } else if (timer.isDone()) motiontest::finish(motiontest::Exit::TimedOut);
 }

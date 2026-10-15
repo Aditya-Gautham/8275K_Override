@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 
 #include "pros/distance.hpp"
 #include "pros/rtos.hpp"
@@ -292,6 +293,8 @@ struct MoveToPoseParams {
         /** distance between the robot and target point where the movement will exit. Only has an effect if minSpeed is
          * non-zero.*/
         float earlyExitRange = 0;
+        /** 0 = existing normal translation/heading settings; 1 = alternate settings. */
+        int pidSelector = 0;
 };
 
 /**
@@ -575,6 +578,8 @@ class Chassis {
          * chassis.turnToHeading(90, 1000, {.pidSelector = 1});
          * @endcode
          */
+        // Registered direct-call autons execute synchronously on the persistent
+        // owner (even with default async); unmanaged asynchronous calls are rejected.
         void turnToHeading(float theta, int timeout, TurnToHeadingParams params = {}, bool async = true);
         /**
          * @brief Turn the chassis so it is facing the target heading, but only by moving one half of the drivetrain
@@ -656,6 +661,9 @@ class Chassis {
          * @brief Move the chassis towards the target pose
          *
          * Uses the boomerang controller
+         * @note Team integration: only the persistent motion runner may call this,
+         * synchronously with async=false. Unmanaged/default-async calls are rejected.
+         * theta is the physical robot nose heading even when forwards=false.
          *
          * @param x x location
          * @param y y location
@@ -716,6 +724,7 @@ class Chassis {
          * chassis.moveToPoint(5, 5, 4000, {.pidSelector = 1});
          * @endcode
          */
+        // Same owned-script behavior as turnToHeading; maximum is not rewritten near target.
         void moveToPoint(float x, float y, int timeout, MoveToPointParams params = {}, bool async = true);
         /**
          * @brief Move the chassis along a path
@@ -949,13 +958,14 @@ class Chassis {
          * @brief Indicates that this motion is queued and blocks current task until this motion reaches front of queue
          */
         void requestMotionStart();
+        bool requestMotionStartBounded(); // instrumented test motions only; 250 ms
         /**
          * @brief Dequeues this motion and permits queued task to run
          */
         void endMotion();
 
-        bool motionRunning = false;
-        bool motionQueued = false;
+        std::atomic<bool> motionRunning{false};
+        std::atomic<bool> motionQueued{false};
 
         float distTraveled = 0;
 

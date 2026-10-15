@@ -6,6 +6,7 @@
 
 #include "lemlib/chassis/chassis.hpp"
 #include "main.h"
+#include "robot/navigation_gate.hpp"
 #include "pros/error.h"
 #include "pros/rtos.hpp"
 
@@ -73,7 +74,7 @@ const char* statusLabel(Status s) {
 Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
                     float poseY, float headingDeg, float maxIncidenceDeg) {
     Observation obs;
-    if (mount.port == 0 || sensor == nullptr) {
+    if (!robot::wallResetsConfigured() || mount.port == 0 || sensor == nullptr) {
         obs.status = Status::Disabled;
         return obs;
     }
@@ -213,6 +214,7 @@ Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* senso
 }
 
 int resetFromWalls(uint8_t mask, float maxIncidenceDeg) {
+    if (!robot::navigationReady() || !robot::wallResetsConfigured()) return 0;
     const lemlib::Pose pose = chassis.getPose();
 
     // weighted mean per axis over every sensor that produced a clean median

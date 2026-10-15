@@ -5,20 +5,29 @@
 #include "lemlib/util.hpp"
 #include "pros/misc.hpp"
 #include "robot/telemetry.hpp"
+#include "robot/motion_runner.hpp"
+#include "main.h"
 
 void lemlib::Chassis::turnToHeading(float theta, int timeout, TurnToHeadingParams params, bool async) {
     params.minSpeed = std::abs(params.minSpeed);
-    this->requestMotionStart();
-    // were all motions cancelled?
-    if (!this->motionRunning) return;
-    tlm::target(NAN, NAN, theta); // telemetry: what this motion is aiming at
-    // if the function is async, run it in a new task
-    if (async) {
-        pros::Task task([&]() { turnToHeading(theta, timeout, params, false); });
-        this->endMotion();
-        pros::delay(10); // delay to give the task time to start
+    if (motiontest::directScriptCall()) {
+        motiontest::MotionRequest request;
+        request.kind = motiontest::Kind::Turn; request.target = {0,0,theta}; request.timeoutMs = timeout;
+        request.maxSpeed = params.maxSpeed; request.minSpeed = params.minSpeed;
+        request.earlyExitRange = params.earlyExitRange; request.pidSelector = params.pidSelector;
+        request.direction = params.direction == AngularDirection::CW_CLOCKWISE ? 1 :
+            params.direction == AngularDirection::CCW_COUNTERCLOCKWISE ? 2 : 0;
+        motiontest::runScriptMotion(request);
         return;
     }
+    if (async || !motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
+    if (!this->requestMotionStartBounded()) { motiontest::finish(motiontest::Exit::ExecutionFault); return; }
+    auto release = motiontest::onExit([this] { this->endMotion(); });
+    if (!motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
+    const auto selected = motion_config::turn(params.pidSelector);
+    PID localPID(selected.p, selected.i, selected.d, selected.windup, true);
+    ExitCondition smallExit(selected.smallError, selected.smallMs);
+    ExitCondition largeExit(selected.largeError, selected.largeMs);
     float targetTheta;
     float deltaTheta;
     float motorPower;
@@ -30,12 +39,11 @@ void lemlib::Chassis::turnToHeading(float theta, int timeout, TurnToHeadingParam
     std::uint8_t compState = pros::competition::get_status();
     distTraveled = 0;
     Timer timer(timeout);
-    angularLargeExit.reset();
-    angularSmallExit.reset();
-    angularPID.reset();
+    largeExit.reset(); smallExit.reset(); localPID.reset();
 
     // main loop
-    while (!timer.isDone() && !angularLargeExit.getExit() && !angularSmallExit.getExit() && this->motionRunning) {
+    while (!timer.isDone() && !largeExit.getExit() && !smallExit.getExit() && this->motionRunning) {
+        if (!motiontest::allowed()) break;
         // update variables
         Pose pose = getPose();
 
@@ -56,35 +64,35 @@ void lemlib::Chassis::turnToHeading(float theta, int timeout, TurnToHeadingParam
         if (prevDeltaTheta == std::nullopt) prevDeltaTheta = deltaTheta;
 
         // motion chaining
-        if (params.minSpeed != 0 && fabs(deltaTheta) < params.earlyExitRange) break;
-        if (params.minSpeed != 0 && sgn(deltaTheta) != sgn(prevDeltaTheta)) break;
+        if (params.minSpeed != 0 && (fabs(deltaTheta) < params.earlyExitRange || sgn(deltaTheta) != sgn(prevDeltaTheta))) {
+            motiontest::finish(motiontest::Exit::EarlyExit); break;
+        }
 
         // calculate the speed
-        motorPower = angularPID.update(deltaTheta);
-        angularLargeExit.update(deltaTheta);
-        angularSmallExit.update(deltaTheta);
+        motorPower = localPID.update(deltaTheta);
+        largeExit.update(deltaTheta); smallExit.update(deltaTheta);
 
         // cap the speed
         if (motorPower > params.maxSpeed) motorPower = params.maxSpeed;
         else if (motorPower < -params.maxSpeed) motorPower = -params.maxSpeed;
-        if (fabs(deltaTheta) > 20) motorPower = slew(motorPower, prevMotorPower, angularSettings.slew);
+        if (fabs(deltaTheta) > 20) motorPower = slew(motorPower, prevMotorPower, selected.slew);
         if (motorPower < 0 && motorPower > -params.minSpeed) motorPower = -params.minSpeed;
         else if (motorPower > 0 && motorPower < params.minSpeed) motorPower = params.minSpeed;
         prevMotorPower = motorPower;
 
-        infoSink()->debug("Turn Motor Power: {} ", motorPower);
-
         // move the drivetrain
-        drivetrain.leftMotors->move(motorPower);
-        drivetrain.rightMotors->move(-motorPower);
+        if (!motiontest::writeOutput(motorPower, -motorPower, 0, deltaTheta)) break;
 
         pros::delay(10);
     }
 
     // stop the drivetrain
-    drivetrain.leftMotors->move(0);
-    drivetrain.rightMotors->move(0);
+    if (!motiontest::allowed() || !this->motionRunning)
+        motiontest::finish(robot::navigationReady() ? motiontest::Exit::Cancelled : motiontest::Exit::SensorFault);
+    else if (timer.isDone()) motiontest::finish(motiontest::Exit::TimedOut);
+    else if (smallExit.getExit()) motiontest::finish(motiontest::Exit::SmallSettle);
+    else if (largeExit.getExit()) motiontest::finish(motiontest::Exit::LargeSettle);
+    motiontest::stopOutput();
     // set distTraveled to -1 to indicate that the function has finished
     distTraveled = -1;
-    this->endMotion();
 }

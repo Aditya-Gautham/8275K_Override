@@ -16,5 +16,10 @@ temp.errors
 *.ini
 .d/
 
+# Preserved desktop experiment outputs; never robot source or firmware inputs.
+build-host/
+logs/
+__pycache__/
+
 # macOS
 .DS_Store

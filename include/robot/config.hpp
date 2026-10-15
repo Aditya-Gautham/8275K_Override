@@ -6,9 +6,8 @@
  * Single source of truth for ROBOT HARDWARE configuration.
  * Every port, dimension, and sensor mount lives here — nowhere else.
  *
- * !!! VERIFY EVERY PORT against the Override drivetrain wiring before driving.
- * Ports were carried over from the Push Back bot where the device still exists;
- * new devices (back distance sensor) were assigned to known-free ports.
+ * Rebuilt hardware overrides the team baseline. IMU/pod geometry and all range
+ * configuration remain unvalidated; manual drive/cascade do not depend on them.
  *
  * Conventions used across the whole codebase:
  *  - Units: inches and degrees.
@@ -20,6 +19,8 @@
  */
 
 #include <cstdint>
+#include <limits>
+#include "robot/drive_bringup_config.hpp"
 
 namespace cfg {
 
@@ -32,30 +33,24 @@ namespace cfg {
 //   robot drives backward -> negate BOTH sides' signs
 //   robot spins in place  -> negate ONE side's signs
 //
-// MIDDLE MOTORS (ports 7 and 6) ARE 5.5W — 4x11W + 2x5.5W = the 55W
+// MIDDLE MOTORS (ports 4 and 9) ARE 5.5W — 4x11W + 2x5.5W = the 55W
 // drivetrain cap (rule R11). 5.5W motors misreport encoder position inside
 // motor groups (LemLib issue #186), so everything that MEASURES distance uses
 // the 11W-only TRACKING_MOTOR_PORTS groups below; all 6 still DRIVE.
-inline constexpr int8_t LEFT_MOTOR_PORTS[] = {-3, -7, -5}; // front, middle(5.5W), back
-inline constexpr int8_t RIGHT_MOTOR_PORTS[] = {2, 6, 10}; // front, middle(5.5W), back
+inline constexpr auto LEFT_MOTOR_PORTS = drive_bringup::leftPorts; // front, middle(5.5W), back
+inline constexpr auto RIGHT_MOTOR_PORTS = drive_bringup::rightPorts; // front, middle(5.5W), back
 
-constexpr std::int8_t INTAKE_MOTOR_PORT = -20; // <-- set to your actual port
-// Cascade lift: TWO motors facing opposite ways, so one is reversed (negative).
-// Positive power must RAISE the lift. If L1 lowers it, flip BOTH signs. If the
-// motors fight each other (lift barely moves, both get hot), flip ONE sign.
-inline constexpr std::int8_t CASCADE_MOTOR_PORTS[] = {15, -16};
-constexpr std::int8_t WRIST_MOTOR_PORT = 14; // 5.5W motor — <-- PLACEHOLDER (16 is the 2nd cascade motor)
-constexpr std::int8_t KLAW_MOTOR_PORT = 17; // 5.5W motor — <-- set to your actual port
-
+// No wrist or intake is initialized on the rebuilt robot. Manual claw owns ADI H.
+// Cascade P11/P12/P21 is exclusively owned by subsystems/cascade.cpp.
 
 // 11W motors only (front + back of each side) — used for odometry math when the
 // pods are off, and by distanceOdom. Never for driving. Must match the
 // front/back entries of the *_MOTOR_PORTS arrays above, same signs.
-inline constexpr int8_t LEFT_TRACKING_MOTOR_PORTS[] = {-3, -5};
-inline constexpr int8_t RIGHT_TRACKING_MOTOR_PORTS[] = {2, 10};
+inline constexpr int8_t LEFT_TRACKING_MOTOR_PORTS[] = {-1, -3};
+inline constexpr int8_t RIGHT_TRACKING_MOTOR_PORTS[] = {7, 8};
 
-inline constexpr float TRACK_WIDTH = 10.75; // in, left wheels to right wheels
-inline constexpr float DRIVE_WHEEL_DIAMETER = 2.75; // in, lemlib::Omniwheel::OLD_325
+inline constexpr float TRACK_WIDTH = drive_bringup::trackWidthIn; // in, left wheels to right wheels
+inline constexpr float DRIVE_WHEEL_DIAMETER = drive_bringup::wheelDiameterIn; // in, lemlib::Omniwheel::OLD_325
 inline constexpr float DRIVE_WHEEL_RPM = 450; // wheel rpm (600 rpm blue carts, geared down)
 inline constexpr float MOTOR_CARTRIDGE_RPM = 600; // blue cartridges
 inline constexpr float HORIZONTAL_DRIFT = 2; // lemlib: 2 = all omnis, 8 = traction
@@ -63,14 +58,13 @@ inline constexpr float HORIZONTAL_DRIFT = 2; // lemlib: 2 = all omnis, 8 = tract
 // ---------------------------------------------------------------------------
 // Odometry pods + IMU
 // ---------------------------------------------------------------------------
-inline constexpr int IMU_PORT = 2;
+inline constexpr int IMU_PORT = drive_bringup::pending::imuPort;
 
 // IMU scale calibration. Spin the robot exactly 10 full turns by hand and
 // type in what the IMU reported (PREMATCH tab shows "raw"). Every heading read
 // in the project is multiplied by 3600 / this number, so the error cancels
 // everywhere: odometry, every turn/drive motion, distance odom, Drive Diag.
-// Measured 2026-10-07: heading showed 28 after 10 real turns -> read high by 28.
-// Re-measure after any IMU remount.
+// Rebuilt robot: scale remains 1.0 until newly measured.
 inline constexpr float IMU_DEG_PER_10_TURNS = 3600;
 inline constexpr float IMU_SCALE = 3600.0f / IMU_DEG_PER_10_TURNS;
 
@@ -83,12 +77,20 @@ inline constexpr bool PODS_INSTALLED = true;
 // POD DIRECTION CHECK (watch the COMPARE tab pose): push the robot forward ->
 // pods Y must increase; rotate/push so the horizontal wheel rolls right ->
 // X term must behave. If an axis moves backward, negate that port.
-inline constexpr int VERTICAL_POD_PORT = 1;
-inline constexpr int HORIZONTAL_POD_PORT = 9;
+inline constexpr int VERTICAL_POD_PORT = drive_bringup::pending::verticalPodPort;
+inline constexpr int HORIZONTAL_POD_PORT = -drive_bringup::pending::horizontalPodPort; // P5 reversed: rightward travel is positive
 
-inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
-inline constexpr float VERTICAL_POD_OFFSET = -0.95; // in, left of tracking center = negative
-inline constexpr float HORIZONTAL_POD_OFFSET = -0.8; // in, behind tracking center = negative
+inline constexpr float POD_WHEEL_DIAMETER = 2.0; // in, nominal only; not measured on the rebuilt robot
+inline constexpr float VERTICAL_POD_OFFSET = 0.0; // provisional: centered laterally
+inline constexpr float HORIZONTAL_POD_OFFSET = -2.125; // provisional: 2.125 in BEHIND center
+
+// Operator accepted the pod configuration for initial autonomous PID testing.
+// This does not establish tuned motion-control accuracy or wall-sensor geometry.
+inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = true;
+// Start read-only raw tracking/display, NOT acceptance of geometry or
+// permission to run match/Skills navigation routines. Never launches motion.
+inline constexpr bool ODOMETRY_CALIBRATION_ENABLED = true;
+inline constexpr bool WALL_GEOMETRY_VALIDATED = false;
 
 // ---------------------------------------------------------------------------
 // Distance sensors (wall localization) — 4x, one per side
@@ -110,16 +112,13 @@ struct DistanceMount {
 // Index into DISTANCE_SENSORS — keep this order everywhere.
 enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 
-// VERIFY ports: 17 is also the klaw, 3 and 2 are drive motors — these sensors
-// will read NOT DETECTED on PREMATCH until they get their own ports.
-// Planar offsets measured 2026-08-08. Heights are still the 6.0 placeholder —
-// measure lens-to-tile when convenient (they only gate obstruction modeling).
+// Range ports and mounts are unconfirmed after the rebuild. Port 0 disables a
+// slot; main.cpp does NOT construct a PROS device for a disabled slot.
 inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
-    // port   x      y      angle   height
-    {17, 0.0, -0.75, 0, 6.0}, // FRONT — lens 0.75" behind tracking center
-    {18, 0.0, -3.0, 180, 6.0}, // BACK  — lens 3" behind tracking center
-    {3, -5.75, 0.0, 270, 6.0}, // LEFT  — lens 5.75" left of tracking center
-    {2, 5.25, 0.0, 90, 6.0}, // RIGHT — lens 5.25" right of tracking center
+    {0, 0, 0, 0, 0},
+    {0, 0, 0, 180, 0},
+    {0, 0, 0, 270, 0},
+    {0, 0, 0, 90, 0},
 };
 
 inline constexpr const char* DISTANCE_SENSOR_NAMES[DS_COUNT] = {"F", "B", "L", "R"};
@@ -168,70 +167,21 @@ inline constexpr float GATE_SIGMA = 4.0;
 inline constexpr int UPDATE_PERIOD_MS = 10;
 } // namespace kalman
 
-// ---------------------------------------------------------------------------
-// Cascade lift — autonomous height presets (robot/lift.hpp)
-// ---------------------------------------------------------------------------
-// Position comes from a ROTATION SENSOR on the cascade (not the motor encoder,
-// which loses track when the chain/string slips or the motor is swapped).
-// Negative port = sensor reversed: raising the lift must make the reading go UP.
-inline constexpr int LIFT_ROTATION_PORT = 19;
-
-// Heights are rotation-sensor degrees above the bottom hard stop (the lift
-// must be fully down when the program starts — that's where zero is taken).
-// To find a height: drive the lift there with L1/L2 and read the "Lift rot"
-// row on the PREMATCH tab.
-//
-// ALL HEIGHTS BELOW ARE PLACEHOLDERS. Add a row = add a name to LiftHeight and
-// a value at the same position in LIFT_HEIGHT_DEG.
-enum class LiftHeight {
-    DOWN, // bottom hard stop
-    CARRY, // holding a pin while driving — low for a stable center of mass
-    GRAB_PIN_FLOOR, // claw lined up with a pin standing on the tiles
-    GRAB_PIN_STACKED, // claw lined up with a pin sitting on top of another object
-    DROP_ALLIANCE_GOAL, // pin clears the top of an alliance goal (3.25")
-    DROP_SHORT_GOAL, // pin clears the top of a neutral short goal (5.8")
-    DROP_TALL_GOAL, // pin clears the top of the tall midfield goal (8.7")
-    COUNT
-};
-
-inline constexpr float LIFT_HEIGHT_DEG[int(LiftHeight::COUNT)] = {
-    0, // DOWN
-    150, // CARRY              PLACEHOLDER
-    40, // GRAB_PIN_FLOOR      PLACEHOLDER
-    300, // GRAB_PIN_STACKED   PLACEHOLDER
-    450, // DROP_ALLIANCE_GOAL PLACEHOLDER
-    700, // DROP_SHORT_GOAL    PLACEHOLDER
-    1000, // DROP_TALL_GOAL    PLACEHOLDER
-};
-
-// same order as LiftHeight — shown in the telemetry log and the Lift Test auton
-inline constexpr const char* LIFT_HEIGHT_NAMES[int(LiftHeight::COUNT)] = {
-    "DOWN",           "CARRY",           "GRAB_PIN_FLOOR", "GRAB_PIN_STACKED", "DROP_ALLIANCE_GOAL",
-    "DROP_SHORT_GOAL", "DROP_TALL_GOAL",
-};
-
-// P-only position control: power = LIFT_KP * error, never weaker than
-// LIFT_MIN_SPEED_UP / _DOWN (so it can't stall just short), never stronger than
-// LIFT_MAX_SPEED. Inside LIFT_TOLERANCE_DEG the motor stops and HOLD brakes.
-inline constexpr float LIFT_KP = 1.0; // power (0-127) per degree of error — TUNE
-inline constexpr float LIFT_MIN_SPEED_UP = 35; // 0-127 — TUNE: enough to beat gravity
-inline constexpr float LIFT_MIN_SPEED_DOWN = 20; // 0-127 — TUNE: gravity helps, so lower
-inline constexpr float LIFT_MAX_SPEED = 127; // 0-127
-inline constexpr float LIFT_TOLERANCE_DEG = 10; // close enough = arrived
+// Legacy lift.hpp/lift.cpp and their presets are excluded from the build.
+// Active cascade height conversion is configured in subsystems/cascade_config.hpp.
 
 // ---------------------------------------------------------------------------
 // Driver control
 // ---------------------------------------------------------------------------
 /**
- * Joystick layout — change DRIVE_SCHEME and rebuild to switch:
- *   ARCADE_LEFT   single stick: left Y = throttle, left X = steer (default)
- *   ARCADE_RIGHT  single stick: right Y = throttle, right X = steer
- *   SPLIT_ARCADE  left Y = throttle, right X = steer
- *   TANK          left Y = left side, right Y = right side
+ * The current milestone supports only SPLIT_ARCADE: left Y throttle, right X
+ * steer. The team's alternative names are retained for future work; main.cpp
+ * rejects other settings at compile time rather than silently ignoring them.
  */
 enum class DriveScheme { ARCADE_LEFT, ARCADE_RIGHT, SPLIT_ARCADE, TANK };
 
-inline constexpr DriveScheme DRIVE_SCHEME = DriveScheme::ARCADE_LEFT;
+// Current driver loop explicitly preserves split arcade; alternatives are deferred.
+inline constexpr DriveScheme DRIVE_SCHEME = DriveScheme::SPLIT_ARCADE;
 
 inline constexpr int JOYSTICK_DEADBAND = 7; // out of 127, applied to throttle
 

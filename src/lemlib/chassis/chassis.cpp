@@ -8,6 +8,7 @@
 #include "lemlib/chassis/odom.hpp"
 #include "lemlib/chassis/trackingWheel.hpp"
 #include "pros/rtos.hpp"
+#include "robot/motion_config.hpp"
 
 lemlib::OdomSensors::OdomSensors(TrackingWheel* vertical1, TrackingWheel* vertical2, TrackingWheel* horizontal1,
                                  TrackingWheel* horizontal2, pros::Imu* imu, pros::Distance* distanceLeft,
@@ -174,11 +175,18 @@ void lemlib::Chassis::requestMotionStart() {
 
 void lemlib::Chassis::endMotion() {
     // move the "queue" forward 1
-    this->motionRunning = this->motionQueued;
+    this->motionRunning.store(this->motionQueued.load());
     this->motionQueued = false;
 
     // permit queued motion to run
     this->mutex.give();
+}
+
+bool lemlib::Chassis::requestMotionStartBounded() {
+    if (!this->mutex.take(motion_config::acquisitionMs)) return false;
+    this->motionQueued.store(false);
+    this->motionRunning.store(true);
+    return true;
 }
 
 void lemlib::Chassis::cancelMotion() {

@@ -21,9 +21,8 @@
 #include "autons.h"
 
 /**
- * Prototypes for the competition control tasks are redefined here to ensure
- * that they can be called from user code (i.e. calling autonomous from a
- * button press in opcontrol() for testing purposes).
+ * PROS competition callback declarations. Never call autonomous() from driver
+ * control, a UI callback, or a logging connection.
  */
 #ifdef __cplusplus
 extern "C" {
@@ -41,6 +40,7 @@ void opcontrol(void);
 #include "robot/config.hpp"
 
 class DistanceOdom;
+namespace robot::subsystems { class Claw; }
 
 // global devices (defined in main.cpp)
 extern pros::Controller controller;
@@ -50,14 +50,12 @@ extern pros::Rotation verticalEnc;
 extern pros::Rotation horizontalEnc;
 extern pros::MotorGroup leftMotors;
 extern pros::MotorGroup rightMotors;
-extern pros::Motor intake;
-extern pros::MotorGroup cascade; // both cascade lift motors
-extern pros::Motor wrist;
-extern pros::Motor klaw;
-extern pros::Rotation liftRotation;
 extern DistanceOdom distanceOdom;
+extern robot::subsystems::Claw manualClaw;
 
 namespace robot {
+bool odometryReady(); // live tracking, possibly provisional/calibration-only
+bool navigationReady();
 /** Distance sensor by cfg::DistanceSensorId index (DS_FRONT/BACK/LEFT/RIGHT). */
 pros::Distance* distanceSensor(int id);
 } // namespace robot
