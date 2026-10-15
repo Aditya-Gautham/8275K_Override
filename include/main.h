@@ -38,6 +38,7 @@ void opcontrol(void);
 
 #ifdef __cplusplus
 #include "robot/config.hpp"
+#include "robot/mode.hpp"
 
 class DistanceOdom;
 namespace robot::subsystems { class Claw; }

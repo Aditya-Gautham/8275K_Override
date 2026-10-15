@@ -377,6 +377,12 @@ the selected routine starts from that tracked pose instead of its own seed.
 One ZERO is good for one run. `cfg::SETUP_CENTER_X/Y` are where the tracking
 center sits while in the jig — measure them.
 
+Without a field or competition switch, hold **RUN** on the SELECT tab for one
+second: the brain runs the selected routine exactly as the field would (same
+`autonomous()` callback, same motion ownership and lift gating; see
+`robot/mode.hpp`), then hands control back to the driver. **STOP** cancels.
+With a field connected the button is inactive and the field starts the match.
+
 ## Before first drive — VERIFY checklist
 
 - [ ] Motor/pod reversal signs in `config.hpp` on first drive (ports are the

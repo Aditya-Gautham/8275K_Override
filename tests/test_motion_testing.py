@@ -40,7 +40,6 @@ class MotionTests(unittest.TestCase):
         ui=(ROOT/"src/robot/screen_ui.cpp").read_text()
         for label in ("End H: %.2f deg", "End X: %.2f in", "End Y: %.2f in"):
             self.assertIn(label,ui)
-        self.assertIn("!pros::competition::is_disabled() && !pros::competition::is_autonomous()",ui)
         self.assertIn("autonPoseReport = false; // Restore normal driver diagnostics.",ui)
 
     def test_direct_script_ownership_and_dynamic_records(self):

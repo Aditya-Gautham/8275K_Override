@@ -9,6 +9,7 @@
 #include "pros/motors.hpp"
 #include "pros/rotation.hpp"
 #include "pros/rtos.hpp"
+#include "robot/mode.hpp"
 
 namespace cascade_bringup {
 namespace {
@@ -41,9 +42,7 @@ cascade_estimation::Estimator estimator(encoderConfig);
 Diagnostics diagnostics;
 bool startupPositionZeroed = false; // one successful device reset per program run
 
-bool autonomousEnabled() {
-    return pros::competition::is_autonomous() && !pros::competition::is_disabled();
-}
+bool autonomousEnabled() { return robot::autonomousEnabled(); } // field or SELECT-tab test run
 
 void apply(const cascade_manual::State& state) {
     for (unsigned i = 0; i < 3; ++i) motors[i].move_voltage(state.commandMv[i]);
@@ -113,13 +112,13 @@ void sample() {
     } else {
         const unsigned token = manualEpoch.load();
         cascade_manual::DriverInputs gated{manualEnabled.load() && token == heightEpoch.load() &&
-            !pros::competition::is_disabled() && !pros::competition::is_autonomous() &&
+            robot::driverEnabled() &&
             uint32_t(input.timestampMs - manualUpdated.load()) <= 50, manualUp.load(), manualDown.load()};
         returnHome.update(input.timestampMs, gated.enabled, gated.positive || gated.negative,
                           homeRequested.exchange(false), diagnostics.encoder);
         control.update(gated);
         if (returnHome.state().active()) control.setVoltage(returnHome.state().commandMv);
-        if (token != heightEpoch.load() || pros::competition::is_disabled() || pros::competition::is_autonomous()) {
+        if (token != heightEpoch.load() || !robot::driverEnabled()) {
             returnHome.cancel(); control.stop();
         }
         diagnostics.returnHome = returnHome.state(); diagnostics.control = control.state();
@@ -152,7 +151,7 @@ void initialize() {
 
 void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnHomeRequest) {
     const unsigned token = heightEpoch.load();
-    const bool enabled = inputs.enabled && !pros::competition::is_disabled() && !pros::competition::is_autonomous();
+    const bool enabled = inputs.enabled && robot::driverEnabled();
     manualEnabled.store(enabled); manualUp.store(inputs.positive); manualDown.store(inputs.negative);
     manualEpoch.store(token); manualUpdated.store(pros::millis());
     if (returnHomeRequest && enabled) homeRequested.store(true);

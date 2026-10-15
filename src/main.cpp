@@ -73,10 +73,27 @@ pros::Distance* kDistanceSensors[cfg::DS_COUNT] {
 std::atomic<bool> odometryStarted {false};
 void stopDrive() { chassis.setDrive(0, 0); }
 void stopAll() { stopDrive(); cascade_bringup::stop(); }
-bool driverEnabled() {
-    return !pros::competition::is_disabled() && !pros::competition::is_autonomous();
+bool driverEnabled() { return robot::driverEnabled(); }
+std::atomic<bool> testAuton {false}; // SELECT-tab RUN in progress (no field)
+void testAutonTask(void*) {
+    pros::delay(30); // let the driver loop notice and release its outputs
+    autonomous(); // exactly what the field would call
+    testAuton.store(false);
 }
 }
+bool robot::autonomousEnabled() {
+    return testAuton.load() || (pros::competition::is_autonomous() && !pros::competition::is_disabled());
+}
+bool robot::driverEnabled() {
+    return !testAuton.load() && !pros::competition::is_disabled() && !pros::competition::is_autonomous();
+}
+bool robot::testAutonActive() { return testAuton.load(); }
+bool robot::startTestAuton() {
+    if (pros::competition::is_connected() || testAuton.exchange(true)) return false;
+    pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "test-auton");
+    return true;
+}
+void robot::stopTestAuton() { testAuton.store(false); }
 pros::Distance* robot::distanceSensor(int id) {
     return id >= 0 && id < cfg::DS_COUNT ? kDistanceSensors[id] : nullptr;
 }
@@ -170,12 +187,13 @@ void autonomous() {
     cancelRoutine();
     stopAll();
     runRoutine(ui::selectedAutonIndex()); // only this autonomous callback dispatches a route
-    if (pros::competition::is_autonomous() && !pros::competition::is_disabled()) {
+    if (robot::autonomousEnabled()) {
         chassis.cancelAllMotions();
         stopAll();
     }
 }
 void opcontrol() {
+  while (true) {
     cancelRoutine();
     stopAll();
     chassis.cancelAllMotions(); // no previous autonomous motion may own driver outputs
@@ -208,4 +226,10 @@ void opcontrol() {
         pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }
     stopAll();
+    // Under a field, a mode change ends this task on its own. Without one,
+    // the only way out of the driver loop is a SELECT-tab RUN: wait for it to
+    // finish, then hand the robot straight back to the driver.
+    if (pros::competition::is_connected() || !motionIdle) return;
+    while (robot::testAutonActive()) pros::delay(20);
+  }
 }

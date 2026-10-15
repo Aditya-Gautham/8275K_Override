@@ -8,6 +8,8 @@
  *             in the queue line). Locks once the match starts. ZERO seeds the
  *             pose from the setup jig (cfg::SETUP_*) and shows the live
  *             tracked X / Y / heading while the robot is pushed into place.
+ *             RUN (hold 1 s, only without a field) runs the selected routine
+ *             exactly as the field would; STOP cancels it.
  *   PREMATCH — one-glance go/no-go before queuing: selected auton + alliance,
  *             IMU, pods, 4 distance sensors | battery, drive + mechanism
  *             motors (plugged in, temps), controller. Red = NO-GO, yellow =
@@ -24,8 +26,9 @@
  * Controller LCD shows cascade height, continuous degrees and raw odometry X/Y/heading.
  * No controller selector/run shortcuts are active. Only L1/L2 control the cascade;
  * B toggles H; Y returns the cascade to 6 inches with H open.
- * A/X/d-pad remain inactive. There is no touch RUN or driver-mode route launcher.
- * Routes dispatch only from autonomous(); default is Elims Opener. No touch actuators.
+ * A/X/d-pad remain inactive. Routes dispatch from autonomous(), which the
+ * field calls or the SELECT-tab RUN calls when no field is connected (see
+ * robot/mode.hpp); default is Elims Opener.
  */
 
 namespace ui {

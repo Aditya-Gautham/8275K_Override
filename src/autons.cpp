@@ -26,9 +26,7 @@ void startPose(float x, float y, float theta) {
     chassis.setPose(x, y, theta);
 }
 bool routeReady() {
-    return !routeFault.load() &&
-        robot::navigationReady() &&
-        pros::competition::is_autonomous() && !pros::competition::is_disabled();
+    return !routeFault.load() && robot::navigationReady() && robot::autonomousEnabled();
 }
 }
 
@@ -377,8 +375,8 @@ void cancelRoutine() {
 }
 
 void runRoutine(int index) {
-    // No screen task, driver callback or startup code may execute a route.
-    if (!pros::competition::is_autonomous() || pros::competition::is_disabled()) return;
+    // Only autonomous() (field) or the SELECT-tab test run reach here.
+    if (!robot::autonomousEnabled()) return;
     if (index < 0 || index >= AUTON_COUNT) return;
     cascade_bringup::stop();
     routeFault.store(false);

@@ -58,16 +58,12 @@ class SkillsEkfTests(unittest.TestCase):
         self.assertNotIn("ODOM_SPIN_AUTORUN", (ROOT / "include/robot/config.hpp").read_text())
         routes = (ROOT / "src/autons.cpp").read_text()
         dispatch = routes[routes.index("void runRoutine(int index) {"):]
-        self.assertLess(dispatch.index("if (!pros::competition::is_autonomous()"),
-                        dispatch.index("AUTON_LIST[index].run();"))
-        self.assertIn("pros::competition::is_autonomous() && !pros::competition::is_disabled()", routes)
         self.assertNotIn("odomSpin", routes)
         self.assertNotIn("SpinTrace", routes)
         ui = (ROOT / "src/robot/screen_ui.cpp").read_text()
         for forbidden in ("runRoutine(", "runSelectedAuton", "requestTestRun",
                           "setDrive(", "move_voltage(", "turnToHeading(", "skills_localization"):
             self.assertNotIn(forbidden, ui)
-        self.assertIn('"AUTON ONLY"', ui)
 
 if __name__ == "__main__":
     unittest.main()

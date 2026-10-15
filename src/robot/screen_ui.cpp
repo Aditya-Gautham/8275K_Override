@@ -144,8 +144,12 @@ constexpr int GRID_X = 4, GRID_Y = TAB_H + 8;
 
 // right-side column: alliance toggle, ZERO (setup jig) button, live pose
 constexpr int ACT_X1 = GRID_X + BTN_COLS * (BTN_W + BTN_GAP) + 8, ACT_X2 = SCREEN_W - 8;
-constexpr int ALLY_Y1 = GRID_Y, ALLY_Y2 = ALLY_Y1 + 56;
-constexpr int ZERO_Y1 = ALLY_Y2 + 8, ZERO_Y2 = ZERO_Y1 + 46;
+constexpr int ALLY_Y1 = GRID_Y, ALLY_Y2 = ALLY_Y1 + 40;
+constexpr int ZERO_Y1 = ALLY_Y2 + 8, ZERO_Y2 = ZERO_Y1 + 40;
+constexpr int RUN_Y1 = ZERO_Y2 + 8, RUN_Y2 = RUN_Y1 + 40;
+constexpr int POSE_Y = RUN_Y2 + 6; // three 12 px rows end at 216, above the recessed edge
+constexpr uint32_t RUN_HOLD_MS = 1000; // hold RUN this long; a tap does nothing
+uint32_t runHoldStart = 0; // millis when a RUN hold began, 0 = not holding
 
 // status strip under the grid
 constexpr int STATUS_Y = GRID_Y + BTN_ROWS * (BTN_H + BTN_GAP) + 2;
@@ -174,24 +178,44 @@ void drawSelect() {
     const bool armed = setupArmed.load();
     button(ACT_X1, ZERO_Y1, ACT_X2, ZERO_Y2, armed ? COL_GOOD : COL_PANEL, armed ? 0x000000 : COL_TEXT,
            armed ? "ARMED" : "ZERO");
+    // RUN / STOP: the no-field way to run the selected routine (hold 1 s).
+    // With a field connected the field starts autonomous, so the button is dim.
+    const bool running = robot::testAutonActive();
+    if (running) {
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_BAD, COL_TEXT, "STOP");
+    } else if (pros::competition::is_connected()) {
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_PANEL, COL_DIM, "FIELD");
+    } else if (runHoldStart != 0) {
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_WARN, 0x000000, "HOLD");
+    } else {
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_GOOD, 0x000000, "RUN");
+    }
     // live tracked pose (heading already IMU-scale corrected by odometry) so
     // the pushed-in start can be checked against the tiles
     if (robot::odometryReady()) {
         const lemlib::Pose p = chassis.getPose();
         const float h = std::fmod(std::fmod(p.theta, 360.0f) + 360.0f, 360.0f);
-        label(ACT_X1, ZERO_Y2 + 8, COL_TEXT, "X%+6.1f", p.x);
-        label(ACT_X1, ZERO_Y2 + 24, COL_TEXT, "Y%+6.1f", p.y);
-        label(ACT_X1, ZERO_Y2 + 40, COL_TEXT, "H%6.1f", h);
+        label(ACT_X1, POSE_Y, COL_TEXT, "X%+6.1f", p.x);
+        label(ACT_X1, POSE_Y + 12, COL_TEXT, "Y%+6.1f", p.y);
+        label(ACT_X1, POSE_Y + 24, COL_TEXT, "H%6.1f", h);
     } else {
-        label(ACT_X1, ZERO_Y2 + 8, COL_WARN, "NO ODOM");
+        label(ACT_X1, POSE_Y, COL_WARN, "NO ODOM");
     }
-    // selection only runs from autonomous(); nothing here starts a motor
-    label(GRID_X, STATUS_Y, COL_DIM, "AUTON ONLY");
-    label(GRID_X + 96, STATUS_Y, COL_TEXT, "%s  -  %s%s", AUTON_LIST[autonIndex].name,
+    label(GRID_X, STATUS_Y, running ? COL_WARN : COL_DIM, running ? "RUNNING" : "SELECTED");
+    label(GRID_X + 80, STATUS_Y, COL_TEXT, "%s  -  %s%s", AUTON_LIST[autonIndex].name,
           allianceRed ? "RED" : "BLUE", armed ? "  |  start: tracked pose" : "");
 }
 
 void touchSelect(int x, int y) {
+    // while a test run is going, STOP is the only live control on this tab
+    if (robot::testAutonActive()) {
+        if (inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) robot::stopTestAuton();
+        return;
+    }
+    if (inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) {
+        if (!pros::competition::is_connected()) runHoldStart = pros::millis(); // see holdSelect()
+        return;
+    }
     for (int i = 0; i < std::min(AUTON_COUNT, BTN_COLS * BTN_ROWS); i++) {
         int x1, y1, x2, y2;
         autonButtonRect(i, x1, y1, x2, y2);
@@ -211,6 +235,20 @@ void touchSelect(int x, int y) {
     }
 }
 
+/** Called every tick while the screen is held: fires RUN once the finger has
+ * stayed on the button for RUN_HOLD_MS. Sliding off or lifting cancels. */
+void holdSelect(bool pressed, int x, int y) {
+    if (runHoldStart == 0) return;
+    if (!pressed || !inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) {
+        runHoldStart = 0;
+        return;
+    }
+    if (pros::millis() - runHoldStart >= RUN_HOLD_MS) {
+        runHoldStart = 0;
+        robot::startTestAuton();
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Cascade + raw odometry LCD rows; display only, no motion or prediction.
 // ---------------------------------------------------------------------------
@@ -218,7 +256,7 @@ void controllerUiTick() {
     // One row per 100 ms UI tick; every row has a stable purpose.
     // Rotation is continuous startup-zeroed degrees, never wrapped to 0-360.
     static int line = 0;
-    if (!pros::competition::is_disabled() && !pros::competition::is_autonomous())
+    if (robot::driverEnabled())
         autonPoseReport = false; // Restore normal driver diagnostics.
     if (autonPoseReport) {
         char report[21];
@@ -677,9 +715,9 @@ void drawCascade() {
                cascade_bringup::referenceName(lift.encoder.reference));
     label(8, 207, COL_TEXT, "Y: %s | target 6.0 +/-0.5 in",
           cascade_home::phaseName(lift.returnHome.phase));
-    if (pros::competition::is_autonomous() && lift.autonomousStartRejected)
+    if (robot::autonomousEnabled() && lift.autonomousStartRejected)
         label(8, 223, COL_BAD, "Auton lift: START REJECTED (drive independent)");
-    else if (pros::competition::is_autonomous() && lift.autonomousHeight.phase != cascade_home::Phase::Idle)
+    else if (robot::autonomousEnabled() && lift.autonomousHeight.phase != cascade_home::Phase::Idle)
         label(8, 223, COL_TEXT, "Auton lift %.1f in: %s", lift.autonomousTargetIn,
               lift.autonomousHeight.active() ? "POSITIONING" : cascade_home::phaseName(lift.autonomousHeight.phase));
     else label(8, 223, COL_DIM, "L1/L2: manual/cancel | B: claw | Y: home");
@@ -847,6 +885,13 @@ void uiTask() {
             uiMutex.give();
         }
         wasPressed = pressed;
+        if (activeTab == TAB_SELECT) {
+            uiMutex.take(TIMEOUT_MAX);
+            holdSelect(pressed, touch.x, touch.y);
+            uiMutex.give();
+        } else {
+            runHoldStart = 0;
+        }
 
         // Controller status only; digital shortcuts are reserved for future macros.
         uiMutex.take(TIMEOUT_MAX);

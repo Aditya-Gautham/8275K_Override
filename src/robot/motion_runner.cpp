@@ -40,9 +40,7 @@ struct Control {
     Exit exit = Exit::Running;
     int step = -1;
 } control;
-bool autonomousEnabled() {
-    return pros::competition::is_autonomous() && !pros::competition::is_disabled();
-}
+bool autonomousEnabled() { return robot::autonomousEnabled(); } // field or SELECT-tab test run
 Pose pose() { const auto p = chassis.getPose(); return {p.x, p.y, p.theta}; }
 bool workerThread() { return pros::c::task_get_current() == workerHandle; }
 void zeroLocked() { leftMotors.move(0); rightMotors.move(0); }
