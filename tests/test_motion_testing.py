@@ -144,7 +144,7 @@ class MotionTests(unittest.TestCase):
         self.assertIn('{1, "Forward 48", motiontest::Kind::Point, {0, 48, 0}, 5000}',routine)
         self.assertIn('"Forward 48", {0, 0, 0}, steps, 1',routine)
         self.assertNotIn("forwards = false",routine)
-        self.assertIn('{"Forward 48", forward48}',routes)
+        self.assertIn('{"Forward 48", forward48, false}',routes) # runs its own sequence, not the worker
 
     def test_real_motion_sources(self):
         with tempfile.TemporaryDirectory() as directory:
