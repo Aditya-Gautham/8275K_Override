@@ -15,7 +15,7 @@ struct AutonRoutine {
 
 extern const AutonRoutine AUTON_LIST[];
 extern const int AUTON_COUNT;
-inline constexpr int DEFAULT_AUTON_INDEX = 5; // Elims Opener; enabled autonomous only.
+inline constexpr int DEFAULT_AUTON_INDEX = 6; // Solo AWP (selector slot 6); Elims Opener is slot 5.
 inline constexpr int SWING_TEST_INDEX = 12; // Appended: existing selector indices stay unchanged.
 inline constexpr int ELIMS_OPENER_INDEX = 5; // Replaces the deferred 45-degree selector slot.
 
