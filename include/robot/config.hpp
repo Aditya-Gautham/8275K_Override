@@ -64,9 +64,10 @@ inline constexpr int IMU_PORT = drive_bringup::pending::imuPort;
 // type in what the IMU reported (PREMATCH tab shows "raw"). Every heading read
 // in the project is multiplied by 3600 / this number, so the error cancels
 // everywhere: odometry, every turn/drive motion, distance odom, Drive Diag.
-// Measured 2026-10-07: heading showed 28 after 10 real turns -> read high by 28.
-// Re-measure after any IMU remount.
-inline constexpr float IMU_DEG_PER_10_TURNS = 3600;
+// Measured 2026-10-15 on the rebuilt robot: 3570 after 10 clockwise turns
+// (reads 30 deg low, so scale = 3600/3570 = 1.0084). Re-measure after any
+// IMU remount.
+inline constexpr float IMU_DEG_PER_10_TURNS = 3570;
 inline constexpr float IMU_SCALE = 3600.0f / IMU_DEG_PER_10_TURNS;
 
 // true: LemLib odometry = vertical + horizontal pods + IMU (normal).
