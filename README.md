@@ -200,7 +200,7 @@ available benchmarks. Turn 135 CW uses selector 2 (P=1.69/I=0/D=11); the operato
 reported that trial was good without specifying a numerical error.
 The 45/135 presets retain exits 2 degrees/200 ms or 4 degrees/250 ms; no gain values changed.
 Normal maximum output is 127; translation gains remain P=4.1/I=0/D=4. Default translation
-exit bands are 0.5 inch for 100 ms or 0.75 inch for 300 ms. Completion is based
+exit bands are 1 inch for 100 ms or 3 inches for 300 ms. Completion is based
 on odometry, not a guarantee of physical accuracy. Near-target PID corrections can reverse.
 The opener opens H after the accepted approach has stopped, even on timeout or
 motion fault. Lift outcomes are report-only and cannot gate drive/release.
@@ -261,8 +261,8 @@ is complete. No terminal copying or per-run save input is required. See
 [motion-testing guide](docs/motion-testing.md) for schemas, backfill limits,
 pause/resume for downloads, test authoring and physical validation.
 
-Raw two-pod + IMU tracking starts when healthy, using offsets of 0 in vertical
-and -2.125 in horizontal, nominal 2-inch pod wheels, and reversed horizontal P5.
+Raw two-pod + IMU tracking starts when healthy, using the measured offsets of
+-0.95 in vertical and -0.8 in horizontal, 1.99-inch pod wheels, and reversed horizontal P5.
 The operator accepted this odometry configuration for autonomous PID testing;
 translation/turn performance still requires validation. Tracking and screen
 updates cannot command motors. Wall-sensor ports remain zero and wall geometry
