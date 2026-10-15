@@ -89,7 +89,7 @@ bool robot::driverEnabled() {
 }
 bool robot::testAutonActive() { return testAuton.load(); }
 bool robot::startTestAuton() {
-    if (pros::competition::is_connected() || testAuton.exchange(true)) return false;
+    if (!cfg::SCREEN_RUN_ENABLED || pros::competition::is_connected() || testAuton.exchange(true)) return false;
     pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "test-auton");
     return true;
 }

@@ -186,7 +186,7 @@ inline constexpr int UPDATE_PERIOD_MS = 10;
 // Measured 2026-10-15: tracking center 7.25 in east and 7.75 in south of
 // the reference corner with the robot facing south.
 inline constexpr float SETUP_CENTER_X = 7.25;
-inline constexpr float SETUP_CENTER_Y = -7.75;
+inline constexpr float SETUP_CENTER_Y = -14.25; // re-measured 2026-10-15
 inline constexpr float SETUP_HEADING = 180; // deg, robot faces south in the jig
 
 // ---------------------------------------------------------------------------
@@ -203,5 +203,9 @@ enum class DriveScheme { ARCADE_LEFT, ARCADE_RIGHT, SPLIT_ARCADE, TANK };
 inline constexpr DriveScheme DRIVE_SCHEME = DriveScheme::SPLIT_ARCADE;
 
 inline constexpr int JOYSTICK_DEADBAND = 7; // out of 127, applied to throttle
+
+// SELECT-tab RUN/STOP: run the selected routine without a field (see
+// robot/mode.hpp). OFF for now; flip to true to show the button again.
+inline constexpr bool SCREEN_RUN_ENABLED = false;
 
 } // namespace cfg

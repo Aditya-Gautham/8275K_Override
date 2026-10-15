@@ -181,7 +181,9 @@ void drawSelect() {
     // RUN / STOP: the no-field way to run the selected routine (hold 1 s).
     // With a field connected the field starts autonomous, so the button is dim.
     const bool running = robot::testAutonActive();
-    if (running) {
+    if (!cfg::SCREEN_RUN_ENABLED) {
+        // feature switched off in config.hpp: no button, nothing to hold
+    } else if (running) {
         button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_BAD, COL_TEXT, "STOP");
     } else if (pros::competition::is_connected()) {
         button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_PANEL, COL_DIM, "FIELD");
@@ -212,7 +214,7 @@ void touchSelect(int x, int y) {
         if (inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) robot::stopTestAuton();
         return;
     }
-    if (inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) {
+    if (cfg::SCREEN_RUN_ENABLED && inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) {
         if (!pros::competition::is_connected()) runHoldStart = pros::millis(); // see holdSelect()
         return;
     }
