@@ -16,6 +16,7 @@
 #include "robot/config.hpp"
 #include "robot/distance_odom.hpp"
 #include "robot/field.hpp"
+#include "robot/wall_localizer.hpp"
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
 #include "subsystems/claw.hpp"
@@ -121,10 +122,10 @@ void button(int x1, int y1, int x2, int y2, uint32_t fill, uint32_t text, const 
 // ---------------------------------------------------------------------------
 // tab bar
 // ---------------------------------------------------------------------------
-constexpr int TAB_COUNT = 6;
+constexpr int TAB_COUNT = 7;
 
 void drawTabs() {
-    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "COMPARE", "LIFT", "RESULTS"};
+    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "COMPARE", "LIFT", "RESULTS", "RANGE"};
     for (int i = 0; i < TAB_COUNT; i++) {
         const int x1 = i * (SCREEN_W / TAB_COUNT), x2 = x1 + SCREEN_W / TAB_COUNT - 1;
         button(x1, 0, x2, TAB_H - 1, i == activeTab ? COL_PANEL : COL_BG,
@@ -289,6 +290,10 @@ void drawPrematch() {
     else snprintf(detail, sizeof(detail), "raw %.0f", raw);
     checkRow(pm, 0, imuOk ? CHECK_OK : CHECK_BAD, "IMU", detail);
     if (imuOk) {
+        // scaled = raw * IMU_SCALE, unwrapped: after 10 real turns it should
+        // read 3600 even though raw does not
+        snprintf(detail, sizeof(detail), "%.0f (x%.4f)", raw * cfg::IMU_SCALE, cfg::IMU_SCALE);
+        checkRow(pm, 0, CHECK_OK, "Scaled", detail);
         snprintf(detail, sizeof(detail), "%.1f deg",
                  std::fmod(std::fmod(raw * cfg::IMU_SCALE, 360.0) + 360.0, 360.0));
         checkRow(pm, 0, CHECK_OK, "Heading", detail);
@@ -719,6 +724,78 @@ void touchResults(int x,int y) {
 }
 
 // ---------------------------------------------------------------------------
+// RANGE tab — distance-sensor mount check. Read-only.
+//
+// How to use: put the robot square to a flat wall with its TRACKING CENTER a
+// measured distance D from the wall, facing one sensor at it. "ctr" is the
+// center-to-wall distance the current mount offsets imply from the reading;
+// it should equal D. If it is off by d inches, that sensor's mount x/y (along
+// its beam) is off by d. With odometry up, "obs" is what wall_localizer would
+// write to the pose from that reading and "pose" is the matching axis now.
+// ---------------------------------------------------------------------------
+void drawRange() {
+    int y = TAB_H + 6;
+    label(6, y, COL_DIM, "sensor  port  reading  conf   ctr->wall   obs / pose");
+    y += 18;
+    const bool odom = robot::odometryReady();
+    const lemlib::Pose pose = odom ? chassis.getPose() : lemlib::Pose(0, 0, 0);
+    for (int i = 0; i < cfg::DS_COUNT; i++) {
+        const cfg::DistanceMount& m = cfg::DISTANCE_SENSORS[i];
+        pros::Distance* sensor = robot::distanceSensor(i);
+        if (m.port == 0 || sensor == nullptr) {
+            label(6, y, COL_DIM, "%-6s   --   set port in config.hpp DISTANCE_SENSORS", cfg::DISTANCE_SENSOR_NAMES[i]);
+            y += 18;
+            continue;
+        }
+        const int32_t mm = sensor->get_distance();
+        const int32_t conf = sensor->get_confidence();
+        if (mm == PROS_ERR) {
+            label(6, y, COL_BAD, "%-6s  %2d   NOT DETECTED", cfg::DISTANCE_SENSOR_NAMES[i], m.port);
+            y += 18;
+            continue;
+        }
+        const float in = mm / 25.4f;
+        // mount offset projected onto the beam: beam unit = (sin a, cos a) in
+        // the robot frame (+x right, +y forward, a = CW from forward)
+        const float a = m.angle * float(M_PI) / 180.0f;
+        const float alongBeam = m.x * std::sin(a) + m.y * std::cos(a);
+        const float ctr = in + alongBeam;
+        char obs[28] = "odom off";
+        uint32_t color = COL_TEXT;
+        if (odom) {
+            const wallloc::Observation o =
+                wallloc::observe(m, sensor, pose.x, pose.y, pose.theta, cfg::RESET_MAX_INCIDENCE);
+            if (o.ok()) {
+                const float now = o.isX ? pose.x : pose.y;
+                snprintf(obs, sizeof(obs), "%c %+6.1f / %+6.1f", o.isX ? 'X' : 'Y', o.value, now);
+                color = std::fabs(o.value - now) > 1.5f ? COL_WARN : COL_GOOD;
+            } else {
+                snprintf(obs, sizeof(obs), "%s", wallloc::statusLabel(o.status));
+                color = COL_DIM;
+            }
+        }
+        if (mm >= 9999) {
+            label(6, y, COL_DIM, "%-6s  %2d   no object", cfg::DISTANCE_SENSOR_NAMES[i], m.port);
+        } else {
+            label(6, y, color, "%-6s  %2d   %5.1f in  %3ld   %6.1f in   %s", cfg::DISTANCE_SENSOR_NAMES[i],
+                  m.port, in, long(conf), ctr, obs);
+        }
+        y += 18;
+    }
+    y += 6;
+    label(6, y, COL_DIM, "mounts (x right, y fwd, angle CW):");
+    y += 16;
+    for (int i = 0; i < cfg::DS_COUNT; i++) {
+        const cfg::DistanceMount& m = cfg::DISTANCE_SENSORS[i];
+        label(6 + (i % 2) * 238, y, COL_DIM, "%s x%+.2f y%+.2f a%3.0f h%.1f", cfg::DISTANCE_SENSOR_NAMES[i],
+              m.x, m.y, m.angle, m.height);
+        if (i % 2) y += 15;
+    }
+    y += 4;
+    label(6, y, COL_DIM, "Square to a wall, center D in away: ctr should equal D.");
+}
+
+// ---------------------------------------------------------------------------
 // task
 // ---------------------------------------------------------------------------
 void uiTask() {
@@ -763,6 +840,7 @@ void uiTask() {
             case TAB_COMPARE: drawCompare(); break;
             case TAB_CASCADE: drawCascade(); break;
             case TAB_RESULTS: drawResults(); break;
+            case TAB_RANGE: drawRange(); break;
         }
         uiMutex.give();
 

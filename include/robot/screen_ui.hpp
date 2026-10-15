@@ -15,6 +15,9 @@
  *             both pose estimates + trails, divergence stats (now/max/RMS),
  *             per-sensor accept/reject status, and SYNC / RST / SNAP buttons.
  *   RESULTS — read-only labeled motion outcomes; opens automatically for tests.
+ *   RANGE   — distance-sensor mount check: raw reading, the distance from the
+ *             tracking center to the wall that the mount offsets imply, and
+ *             (when odometry is up) the wall observation vs the current pose.
  *
  * Controller LCD shows cascade height, continuous degrees and raw odometry X/Y/heading.
  * No controller selector/run shortcuts are active. Only L1/L2 control the cascade;
@@ -25,7 +28,7 @@
 
 namespace ui {
 
-enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE, TAB_CASCADE, TAB_RESULTS };
+enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE, TAB_CASCADE, TAB_RESULTS, TAB_RANGE };
 
 /** Result of the "Drive Diag" auton — shown on the MOTORS tab. */
 struct DriveDiagResult {
