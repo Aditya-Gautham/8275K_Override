@@ -133,28 +133,32 @@ void drawTabs() {
 }
 
 // ---------------------------------------------------------------------------
-// SELECT tab — auton grid on the left, big ALLIANCE + RUN column on the right
-// (the bottom edge of the V5 screen is recessed and hard to press, so nothing
-// interactive lives down there)
+// SELECT tab — 3 x 5 auton grid on the left, alliance toggle on the right, and
+// a status strip underneath. Everything stays above the recessed bottom edge
+// of the V5 screen (y > ~230), which is hard to press and easy to miss.
 // ---------------------------------------------------------------------------
-constexpr int BTN_W = 152, BTN_H = 30, BTN_GAP = 4;
+constexpr int BTN_COLS = 3, BTN_ROWS = 5, BTN_W = 128, BTN_H = 30, BTN_GAP = 4;
+constexpr int GRID_X = 4, GRID_Y = TAB_H + 8;
 
-// right-side action column
-constexpr int ACT_X1 = 320, ACT_X2 = SCREEN_W - 8;
-constexpr int ALLY_Y1 = TAB_H + 10, ALLY_Y2 = ALLY_Y1 + 56;
-constexpr int RUN_Y1 = ALLY_Y2 + 12, RUN_Y2 = RUN_Y1 + 130;
+// right-side alliance toggle
+constexpr int ACT_X1 = GRID_X + BTN_COLS * (BTN_W + BTN_GAP) + 8, ACT_X2 = SCREEN_W - 8;
+constexpr int ALLY_Y1 = GRID_Y, ALLY_Y2 = ALLY_Y1 + 56;
 
+// status strip under the grid
+constexpr int STATUS_Y = GRID_Y + BTN_ROWS * (BTN_H + BTN_GAP) + 2;
 
 void autonButtonRect(int i, int& x1, int& y1, int& x2, int& y2) {
-    const int col = i % 2, row = i / 2;
-    x1 = 4 + col * (BTN_W + BTN_GAP);
-    y1 = TAB_H + 8 + row * (BTN_H + BTN_GAP);
+    const int col = i % BTN_COLS, row = i / BTN_COLS;
+    x1 = GRID_X + col * (BTN_W + BTN_GAP);
+    y1 = GRID_Y + row * (BTN_H + BTN_GAP);
     x2 = x1 + BTN_W;
     y2 = y1 + BTN_H;
 }
 
 void drawSelect() {
-    for (int i = 0; i < AUTON_COUNT; i++) {
+    // the grid holds BTN_COLS * BTN_ROWS routines; anything past that would
+    // land on the status strip or off the screen, so it is not drawn
+    for (int i = 0; i < std::min(AUTON_COUNT, BTN_COLS * BTN_ROWS); i++) {
         int x1, y1, x2, y2;
         autonButtonRect(i, x1, y1, x2, y2);
         const bool sel = i == autonIndex;
@@ -163,12 +167,14 @@ void drawSelect() {
     }
     button(ACT_X1, ALLY_Y1, ACT_X2, ALLY_Y2, allianceRed ? COL_RED : COL_BLUE, COL_TEXT,
            allianceRed ? "RED" : "BLUE");
-    button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_PANEL, COL_DIM, "AUTON ONLY");
-    label(ACT_X1, RUN_Y2 + 8, COL_DIM, "Selection does not run");
+    // selection only runs from autonomous(); nothing here starts a motor
+    label(GRID_X, STATUS_Y, COL_DIM, "AUTON ONLY");
+    label(GRID_X + 96, STATUS_Y, COL_TEXT, "%s  -  %s", AUTON_LIST[autonIndex].name,
+          allianceRed ? "RED" : "BLUE");
 }
 
 void touchSelect(int x, int y) {
-    for (int i = 0; i < AUTON_COUNT; i++) {
+    for (int i = 0; i < std::min(AUTON_COUNT, BTN_COLS * BTN_ROWS); i++) {
         int x1, y1, x2, y2;
         autonButtonRect(i, x1, y1, x2, y2);
         if (inRect(x, y, x1, y1, x2, y2)) {
@@ -289,7 +295,10 @@ void drawPrematch() {
         checkRow(pm, 0, CHECK_WARN, "Pods", "off: motor odom");
     }
 
-    for (int i = 0; i < cfg::DS_COUNT; i++) {
+    bool anyDistance = false;
+    for (int i = 0; i < cfg::DS_COUNT; i++) anyDistance |= cfg::DISTANCE_SENSORS[i].port != 0;
+    if (!anyDistance) checkRow(pm, 0, CHECK_OK, "Dist F/B/L/R", "disabled (ports 0)");
+    for (int i = 0; i < cfg::DS_COUNT && anyDistance; i++) {
         snprintf(name, sizeof(name), "Dist %s", cfg::DISTANCE_SENSOR_NAMES[i]);
         if (cfg::DISTANCE_SENSORS[i].port == 0) {
             checkRow(pm, 0, CHECK_OK, name, "disabled");
@@ -357,18 +366,13 @@ void drawPrematch() {
 // MOTORS tab — live per-motor data + last Drive Diag result
 // ---------------------------------------------------------------------------
 
-/** one live motor row; returns the motor's velocity (0 if unplugged) */
-float motorRow(int y, const char* name, bool is55W, double vel, int32_t cur, double temp) {
+/** one live motor row — name, rpm, mA, C (units are in the column header) */
+void motorRow(int x, int y, const char* name, bool is55W, double vel, int32_t cur, double temp) {
     const bool ok = cur != PROS_ERR && std::isfinite(vel);
     pen(ok ? COL_GOOD : COL_BAD);
-    pros::screen::fill_circle(12, y + 6, 5);
-    if (!ok) {
-        label(24, y, COL_BAD, "%-6s UNPLUGGED / NO DATA", name);
-        return 0;
-    }
-    label(24, y, is55W ? COL_WARN : COL_TEXT, "%-6s %5.0frpm %5ldmA %3.0fC%s", name, vel, long(cur),
-          temp, is55W ? " 5.5W" : "");
-    return float(vel);
+    pros::screen::fill_circle(x + 6, y + 6, 5);
+    if (!ok) label(x + 18, y, COL_BAD, "%-7s UNPLUGGED", name);
+    else label(x + 18, y, is55W ? COL_WARN : COL_TEXT, "%-7s %5.0f %5ld %3.0f", name, vel, long(cur), temp);
 }
 
 void drawMotors() {
@@ -379,62 +383,58 @@ void drawMotors() {
     const std::vector<double> lt = leftMotors.get_temperature_all();
     const std::vector<double> rt = rightMotors.get_temperature_all();
 
+    // two columns (LEFT at x=6, RIGHT at x=246), each 23 characters wide, so
+    // neither can run into the other
     static const char* posName[3] = {"front", "mid", "back"};
+    constexpr int COL_L = 6, COL_R = 246, ROW = 16;
     int y = TAB_H + 6;
-    label(6, y, COL_TEXT, "LEFT  (ports %d/%d/%d)", std::abs(cfg::LEFT_MOTOR_PORTS[0]),
-          std::abs(cfg::LEFT_MOTOR_PORTS[1]), std::abs(cfg::LEFT_MOTOR_PORTS[2]));
-    label(246, y, COL_TEXT, "RIGHT (ports %d/%d/%d)", std::abs(cfg::RIGHT_MOTOR_PORTS[0]),
-          std::abs(cfg::RIGHT_MOTOR_PORTS[1]), std::abs(cfg::RIGHT_MOTOR_PORTS[2]));
-    y += 16;
+    label(COL_L + 18, y, COL_TEXT, "%-7s %5s %5s %3s", "LEFT", "rpm", "mA", "C");
+    label(COL_R + 18, y, COL_TEXT, "%-7s %5s %5s %3s", "RIGHT", "rpm", "mA", "C");
+    y += ROW;
     for (int i = 0; i < 3; i++) {
-        char n[12];
-        snprintf(n, sizeof(n), "L-%s", posName[i]);
-        if (i < (int)lv.size()) motorRow(y, n, i == 1, lv[i], lc[i], lt[i]);
-        snprintf(n, sizeof(n), "R-%s", posName[i]);
-        pros::screen::set_pen(pros::Color(COL_TEXT));
-        if (i < (int)rv.size()) {
-            const bool ok = rc[i] != PROS_ERR && std::isfinite(rv[i]);
-            pen(ok ? COL_GOOD : COL_BAD);
-            pros::screen::fill_circle(252, y + 6, 5);
-            if (ok)
-                label(264, y, i == 1 ? COL_WARN : COL_TEXT, "%-6s %5.0frpm %5ldmA %3.0fC%s", n,
-                      rv[i], long(rc[i]), rt[i], i == 1 ? " 5.5W" : "");
-            else label(264, y, COL_BAD, "%-6s UNPLUGGED / NO DATA", n);
-        }
-        y += 17;
+        if (i < (int)lv.size()) motorRow(COL_L, y, posName[i], i == 1, lv[i], lc[i], lt[i]);
+        if (i < (int)rv.size()) motorRow(COL_R, y, posName[i], i == 1, rv[i], rc[i], rt[i]);
+        y += ROW;
     }
-    y += 6;
-    label(6, y, COL_DIM, "5.5W rows: readings can scale oddly (known VEXos quirk)");
-    y += 20;
+    y += 2;
+    label(COL_L, y, COL_DIM, "ports L %d/%d/%d  R %d/%d/%d   yellow = 5.5W mid (odd scale)",
+          std::abs(cfg::LEFT_MOTOR_PORTS[0]), std::abs(cfg::LEFT_MOTOR_PORTS[1]),
+          std::abs(cfg::LEFT_MOTOR_PORTS[2]), std::abs(cfg::RIGHT_MOTOR_PORTS[0]),
+          std::abs(cfg::RIGHT_MOTOR_PORTS[1]), std::abs(cfg::RIGHT_MOTOR_PORTS[2]));
+    y += ROW + 2;
 
     if (!diagResult.valid) {
-        label(6, y, COL_DIM, "Run the 'Drive Diag' auton for the straight-line test:");
+        label(COL_L, y, COL_DIM, "Run the 'Drive Diag' auton for the straight-line test:");
         y += 15;
-        label(6, y, COL_DIM, "it pushes forward 2s and measures every motor + IMU drift.");
+        label(COL_L, y, COL_DIM, "it pushes forward 2s and measures every motor + IMU drift.");
         return;
     }
 
+    // Drive Diag block: header, side averages, drift, three per-motor rows,
+    // then at most two hints — everything lands above y = 240
     const DriveDiagResult& d = diagResult;
-    label(6, y, COL_TEXT, "DRIVE DIAG  (straight push, 11W avgs)");
-    y += 16;
+    label(COL_L, y, COL_TEXT, "DRIVE DIAG  (straight push, 11W avgs)");
+    y += ROW;
     const float mismatch = d.avgVelLeft - d.avgVelRight;
-    label(6, y, std::fabs(mismatch) > 15 ? COL_BAD : COL_GOOD, "L %4.0frpm  R %4.0frpm  (L-R %+4.0f)",
+    label(COL_L, y, std::fabs(mismatch) > 15 ? COL_BAD : COL_GOOD, "L %4.0frpm  R %4.0frpm  (L-R %+4.0f)",
           d.avgVelLeft, d.avgVelRight, mismatch);
-    y += 16;
-    label(6, y, std::fabs(d.headingDriftDegPerSec) > 2 ? COL_BAD : COL_GOOD,
+    y += ROW;
+    label(COL_L, y, std::fabs(d.headingDriftDegPerSec) > 2 ? COL_BAD : COL_GOOD,
           "heading drift %+5.1f deg/s (%s)", d.headingDriftDegPerSec,
           d.headingDriftDegPerSec < -0.5f ? "veers LEFT"
                                           : (d.headingDriftDegPerSec > 0.5f ? "veers RIGHT" : "straight"));
-    y += 16;
+    y += ROW;
     for (int i = 0; i < 3; i++) {
-        label(6, y, COL_DIM, "L-%-5s %4.0frpm %5.0fmA   R-%-5s %4.0frpm %5.0fmA", posName[i],
+        label(COL_L, y, COL_DIM, "L-%-5s %4.0frpm %5.0fmA   R-%-5s %4.0frpm %5.0fmA", posName[i],
               d.velLeft[i], d.curLeft[i], posName[i], d.velRight[i], d.curRight[i]);
         y += 14;
     }
-    // simple automated hints
-    y += 4;
-    auto hint = [&y](uint32_t color, const char* fmt, const char* arg) {
-        label(6, y, color, fmt, arg);
+    // simple automated hints (first two only — the rest would be off-screen)
+    y += 2;
+    int hints = 0;
+    auto hint = [&](uint32_t color, const char* fmt, const char* arg) {
+        if (hints++ >= 2) return;
+        label(COL_L, y, color, fmt, arg);
         y += 14;
     };
     // a motor is suspect if it barely moves, or spins against its own side.
@@ -507,7 +507,7 @@ void drawFieldMap(const lemlib::Pose& pods, const lemlib::Pose& dist) {
 }
 
 // compare-tab buttons (left panel bottom)
-constexpr int CB_Y1 = SCREEN_H - 38, CB_Y2 = SCREEN_H - 8;
+constexpr int CB_Y1 = SCREEN_H - 40, CB_Y2 = SCREEN_H - 12;
 constexpr int CB_W = 72, CB_GAP = 6, CB_X = 6;
 
 void drawCompare() {
@@ -574,14 +574,13 @@ void drawCompare() {
         y += 15;
     }
 
-    // snapshot row
+    // snapshot (two short lines: ends above the buttons, left of the map)
     if (snapshot.valid) {
         y += 4;
         label(6, y, COL_TEXT, "SNAP d=%.1f\"", snapshot.divergence);
+        label(6 + 104, y, COL_PODS, "P %.1f, %.1f", snapshot.pods.x, snapshot.pods.y);
         y += 14;
-        label(6, y, COL_PODS, "P %5.1f %5.1f", snapshot.pods.x, snapshot.pods.y);
-        y += 14;
-        label(6, y, COL_DIST, "D %5.1f %5.1f", snapshot.dist.x, snapshot.dist.y);
+        label(6 + 104, y, COL_DIST, "D %.1f, %.1f", snapshot.dist.x, snapshot.dist.y);
     }
 
     static const char* caps[3] = {"SYNC", "RST", "SNAP"};
