@@ -119,20 +119,37 @@ Final motion pose is sampled after the output task acknowledges the stop request
 later coast movement is measured separately. The 5 ms output scheduling and
 actual stop latency need physical testing; this is not instantaneous-stop proof.
 
-The Brain RESULTS page opens automatically, shows five rows per page and follows
-the active row. Completed pages rotate every five seconds and remain after
-disable until a new test. Color meanings:
+The Brain RESULTS page opens automatically, shows eight compact rows per page and follows
+the active row until PREV/NEXT is used. The bottom buttons browse rows 1-8,
+9-16, 17-24 and onward; the page indicator shows the current/available pages.
+Manual selection persists through completion/disable without automatic cycling.
+A new run resets automatic following. Pages outside available results cannot be
+selected; dynamic scripts expose later pages as their rows are registered.
+These touch controls only change the display, never robot commands. Color meanings:
 
 | Color | Meaning |
 |---|---|
-| Gray | Pending, cancelled, or skipped, distinguished by text |
-| Blue | Running |
-| Green | Small settle, large settle or configured early exit |
-| Yellow | Timeout |
-| Red | Sensor or execution fault |
+| Gray `--` | Pending |
+| Blue `RUN` | Running |
+| Green `GOOD` | Small settle, large settle or configured early exit |
+| Yellow `TIMEOUT` | Timeout |
+| Red `FAULT` | Sensor/execution fault, cancelled, or skipped |
 
 Green is a software exit, not a surveyed physical accuracy pass. A complete CSV
 archive may contain failed, cancelled, timed-out or skipped motions.
+
+Compact rows show MOVE with target X/Y (inches), TURN with target heading
+(degrees), or SWING with the locked LEFT/RIGHT side. Pose requests appear as
+MOVE with X/Y; their final-heading constraint remains in the underlying request.
+Elapsed time, detailed exit names, position/heading errors and derived claw
+errors remain in MotionResult/optional logs, but are not displayed in the compact
+table. FAULT is a broad unsuccessful-work label, not a sensor-fault diagnosis.
+The simulation preview uses synthetic outcomes, not physical test evidence:
+`python3 tools/preview_motion_results.py /absolute/output.png`. It compiles the
+production row formatter and uses illustrative font rasterization on a 480x240
+layout. New compact-display tests and the normal build pass; full discovery has
+three pre-existing route-contract assertion failures against hand-edited Elims
+guards/targets and swing arguments. No route changes are part of this UI update.
 
 ## Capture and radio behavior
 

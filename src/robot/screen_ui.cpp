@@ -20,6 +20,7 @@
 #include "subsystems/cascade_config.hpp"
 #include "subsystems/claw.hpp"
 #include "robot/motion_runner.hpp"
+#include "robot/motion_results_view.hpp"
 
 namespace ui {
 
@@ -63,6 +64,7 @@ int autonIndex = DEFAULT_AUTON_INDEX;
 bool allianceRed = true;
 bool autonPoseReport = false;
 float finalX = 0, finalY = 0, finalHeading = 0;
+motion_results_view::Pagination resultsPages; // Protected by uiMutex, no motor commands.
 
 struct TrailPoint {
         int16_t x, y;
@@ -652,38 +654,38 @@ void drawResults() {
     const auto report = motiontest::results();
     label(6, 36, COL_TEXT, "%.32s | run %lu", report.name[0] ? report.name : "No test yet",
           static_cast<unsigned long>(report.run));
-    constexpr int perPage = 5;
-    int pages = std::max(1, (report.count + perPage - 1) / perPage);
-    int page = report.running && report.active >= 0 ? report.active / perPage : (pros::millis() / 5000) % pages;
-    label(6,54,COL_DIM,"#"); label(30,54,COL_DIM,"Motion"); label(134,54,COL_DIM,"Exit");
-    label(254,54,COL_DIM,"ms"); label(360,54,COL_DIM,"Pos in"); label(416,54,COL_DIM,"Head deg");
+    constexpr int perPage = motion_results_view::perPage;
+    resultsPages.sync(report.run,report.count,report.running,report.active);
+    const int pages=resultsPages.pages(),page=resultsPages.page();
+    label(motion_results_view::numberX,54,COL_DIM,"#");
+    label(motion_results_view::motionX,54,COL_DIM,"Motion");
+    label(motion_results_view::targetX,54,COL_DIM,"Target / locked side");
+    label(motion_results_view::statusX,54,COL_DIM,"Status");
     for (int i = page * perPage; i < std::min(report.count, (page + 1) * perPage); ++i) {
         const auto& r = report.rows[i];
+        const auto row = motion_results_view::format(r);
         auto color = COL_DIM;
-        if (r.exit == motiontest::Exit::Running) color = COL_BLUE;
-        else if (motiontest::validExit(r.exit)) color = COL_GOOD;
-        else if (r.exit == motiontest::Exit::TimedOut) color = COL_WARN;
-        else if (r.exit == motiontest::Exit::SensorFault || r.exit == motiontest::Exit::ExecutionFault) color = COL_BAD;
-        int y = 73 + (i % perPage) * 27;
-        pen(COL_PANEL); pros::screen::fill_rect(3, y - 2, 477, y + 22);
-        label(6, y, color, "%02d %-12.12s %-14.14s %4lu", i + 1, r.request.label,
-              motiontest::exitName(r.exit), static_cast<unsigned long>(r.elapsedMs));
-        char position[16] = "--", heading[16] = "--";
-        if (std::isfinite(r.positionError)) snprintf(position,sizeof(position),"%.2f",r.positionError);
-        if (std::isfinite(r.headingError)) snprintf(heading,sizeof(heading),"%+.1f",r.headingError);
-        label(360, y, color, "%6s %7s", position, heading);
+        switch(row.tone) {
+            case motion_results_view::Tone::Running: color=COL_BLUE;break;
+            case motion_results_view::Tone::Good: color=COL_GOOD;break;
+            case motion_results_view::Tone::Timeout: color=COL_WARN;break;
+            case motion_results_view::Tone::Fault: color=COL_BAD;break;
+            default: break;
+        }
+        int y = motion_results_view::rowY + (i % perPage) * motion_results_view::rowHeight;
+        pen(COL_PANEL); pros::screen::fill_rect(3, y - 1, 477, y + 14);
+        label(motion_results_view::numberX,y,color,"%02d",i+1);
+        label(motion_results_view::motionX,y,color,"%s",row.motion);
+        label(motion_results_view::targetX,y,color,"%s",row.target);
+        label(motion_results_view::statusX,y,color,"%s",row.status);
     }
-    if (report.count == 1 && report.rows[0].request.kind == motiontest::Kind::Pose) {
-        const auto& row = report.rows[0];
-        label(6, 117, COL_TEXT, "Center goal: (%+.2f, %+.2f) nose %.1f deg",
-              row.request.target.x, row.request.target.y, row.request.target.heading);
-        if (std::isfinite(row.clawError)) {
-            label(6, 140, COL_TEXT, "Claw goal: (%+.2f, %+.2f)", row.clawTarget.x, row.clawTarget.y);
-            label(6, 163, COL_TEXT, "Claw est: (%+.2f, %+.2f) err %.2f in", row.clawEnd.x, row.clawEnd.y, row.clawError);
-            if (std::strcmp(report.name, "Elims Opener") != 0)
-                label(6, 186, COL_DIM, "Claw error is odometry-derived");
-        } else label(6, 140, COL_DIM, "Claw estimate: awaiting motion data");
-    }
+    button(motion_results_view::previousLeft,motion_results_view::pagerTop,
+           motion_results_view::previousRight,motion_results_view::pagerBottom,
+           COL_PANEL,page>0?COL_TEXT:COL_DIM,"PREV");
+    label(motion_results_view::pageLabelX,218,COL_TEXT,"%d/%d",page+1,pages);
+    button(motion_results_view::nextLeft,motion_results_view::pagerTop,
+           motion_results_view::nextRight,motion_results_view::pagerBottom,
+           COL_PANEL,page+1<pages?COL_TEXT:COL_DIM,"NEXT");
     if (std::strcmp(report.name, "Elims Opener") == 0 && !report.handoffFault) {
         const auto lift = cascade_bringup::status();
         const auto phase = lift.autonomousHeight.phase;
@@ -694,11 +696,20 @@ void drawResults() {
         else if (phase == cascade_home::Phase::TimedOut) color = COL_WARN;
         else if (phase == cascade_home::Phase::Completed) color = COL_GOOD;
         else if (lift.autonomousHeight.active()) color = COL_BLUE;
-        label(6, 213, color, "Lift: %s (does not gate drive) | %d/%d",state,page+1,pages);
+        label(6, 218, color, "Lift: %.25s",state); // Diagnostic does not gate drive.
         return;
     }
-    label(6, 213, report.handoffFault ? COL_BAD : COL_DIM, "%s | page %d/%d",
-          report.handoffFault ? "HANDOFF FAULT: driver blocked" : "Green = exit condition, not physical accuracy", page + 1, pages);
+    label(6, 218, report.handoffFault ? COL_BAD : COL_DIM, "%s",
+          report.handoffFault ? "HANDOFF FAULT: driver blocked" : "GOOD = configured exit");
+}
+
+void touchResults(int x,int y) {
+    const auto report=motiontest::results();
+    resultsPages.sync(report.run,report.count,report.running,report.active);
+    if(inRect(x,y,motion_results_view::previousLeft,motion_results_view::pagerTop,
+              motion_results_view::previousRight,motion_results_view::pagerBottom)) resultsPages.move(-1);
+    else if(inRect(x,y,motion_results_view::nextLeft,motion_results_view::pagerTop,
+                   motion_results_view::nextRight,motion_results_view::pagerBottom)) resultsPages.move(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -722,6 +733,8 @@ void uiTask() {
                     touchSelect(touch.x, touch.y);
             } else if (activeTab == TAB_COMPARE) {
                 touchCompare(touch.x, touch.y);
+            } else if (activeTab == TAB_RESULTS) {
+                touchResults(touch.x,touch.y); // Read-only pagination, including after disable.
             }
             uiMutex.give();
         }

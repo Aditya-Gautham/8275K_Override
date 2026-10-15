@@ -21,8 +21,10 @@ pivoting footprint; the robot center necessarily moves during a swing.
 
 No claw or lift commands are issued by the benchmark. Existing autonomous-entry
 cleanup still stops cascade commands. Final odometry heading/X/Y are captured
-on the controller screen; Brain RESULTS records the configured exit reason and
-heading error. Green means a configured exit, not verified physical accuracy.
+on the controller screen; compact Brain RESULTS shows SWING, its locked side,
+and GOOD/TIMEOUT/FAULT (RUN while active). Detailed exit reason and heading error
+remain in MotionResult, not the compact screen. GOOD means a configured exit,
+not verified physical accuracy.
 
 ## Ownership integration
 
