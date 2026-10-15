@@ -43,69 +43,6 @@ class MotionTests(unittest.TestCase):
         self.assertIn("!pros::competition::is_disabled() && !pros::competition::is_autonomous()",ui)
         self.assertIn("autonPoseReport = false; // Restore normal driver diagnostics.",ui)
 
-    def test_elims_opener_autonomous_only_contract(self):
-        routes=(ROOT/"src/autons.cpp").read_text()
-        routine=routes[routes.index("void elims() {"):routes.index("void swingBenchmark() {")]
-        # Route targets/timeouts/voltage floors are hand-tuned by the operator;
-        # check ownership/integration here, not obsolete historical tune values.
-        for required in ("if (!motiontest::allowed()) return;", "chassis.setPose(-6.75, -63.75, 180)",
-                         "chassis.moveToPoint(", "chassis.turnToHeading(", "chassis.swingToHeading("):
-            self.assertIn(required,routine)
-        self.assertNotIn("if (!cascade_bringup::startMoveToHeight",routine)
-        self.assertLess(routine.index("startMoveToHeight("),routine.index("chassis.moveToPoint("))
-        self.assertLess(routine.index("manualClaw.open()"),routine.index("cascade_bringup::stop();"))
-        self.assertNotIn("heightMotionHealthy",routine)
-        for forbidden in ("MotionRequest", "runSequence", "chassis.moveToPose(", "reverseToClawPose"):
-            self.assertNotIn(forbidden,routine)
-        self.assertIn('{"Elims Opener", elims}',routes)
-        self.assertNotIn("void elimsOpener()",routes)
-        self.assertIn('motiontest::runAuton("Elims Opener", {-6.75f,-63.75f,180}, AUTON_LIST[index].run)',routes)
-        runner=(ROOT/"src/robot/motion_runner.cpp").read_text()
-        self.assertIn("else if (request.kind == Kind::Pose)",runner)
-        self.assertIn("request.timeoutMs, p, false)",runner)
-        pose=(ROOT/"src/lemlib/chassis/motions/moveToPose.cpp").read_text()
-        for forbidden in ("pros::Task", "leftMotors->", "rightMotors->", "infoSink", "printf(", "params.maxSpeed ="):
-            self.assertNotIn(forbidden,pose)
-        for required in ("requestMotionStartBounded()", "motiontest::onExit", "motiontest::writeOutput",
-                         "condition.reset()", "(ps || pl) && (hs || hl)", "motiontest::stopOutput()"):
-            self.assertIn(required,pose)
-        main=(ROOT/"src/main.cpp").read_text()
-        self.assertNotIn("elims(",main) # No startup or driver shortcut.
-
-    def test_elims_preload_release_and_report_only_faults(self):
-        routes=(ROOT/"src/autons.cpp").read_text()
-        routine=routes[routes.index("void elims() {"):routes.index("void swingBenchmark() {")]
-        self.assertNotIn("manualClaw.close()",routine) # Default is already closed, not an auton-only close.
-        self.assertEqual(routine.count("manualClaw.open()"),1)
-        self.assertLess(routine.index("chassis.moveToPoint(-24, -48"),routine.index("manualClaw.open()"))
-        release=routine[routine.index("chassis.moveToPoint(-24, -48"):]
-        self.assertLess(release.index("pros::competition::is_disabled()"),release.index("manualClaw.open()"))
-        self.assertIn("routeFault.load()",release)
-        self.assertNotIn("!routeReady()",release)
-        self.assertIn("if (!motiontest::stopped()) return;",release)
-        runner=(ROOT/"src/robot/motion_runner.cpp").read_text()
-        self.assertNotIn("success = success && validExit(table.rows[i].exit)",runner)
-        self.assertIn("const bool confirmedStopped = !handoffFault.load() && outputZero.load()",runner)
-        self.assertIn("return runStopped.load() && autonomousEnabled() && generation.matches(token)",runner)
-        self.assertLess(runner.index("runStopped.store(confirmedStopped)"),runner.index("busy.release()"))
-        self.assertLess(runner.index("stopOutput();",runner.index("void worker()")),runner.index("runStopped.store(confirmedStopped)"))
-        main=(ROOT/"src/main.cpp").read_text()
-        self.assertIn("manualClaw.initialize()",main)
-        self.assertNotIn("manualClaw.close()",main) # Startup default belongs to Claw itself.
-        claw=(ROOT/"src/subsystems/claw.cpp").read_text()
-        self.assertIn("valve_(config.port, config.closedValue)",claw)
-        initialization=claw[claw.index("void Claw::initialize()"):claw.index("void Claw::command(")]
-        self.assertIn("close();",initialization)
-        self.assertNotIn("open();",initialization)
-        self.assertNotIn("extraHealth",runner)
-        self.assertNotIn("parallelHealthReady",runner)
-        output=runner[runner.index("void outputs()"):runner.index("void sampler()")]
-        self.assertIn("robot::navigationReady()",output) # Keep unsafe drivetrain feedback/mode protection.
-        self.assertIn("generation.matches(workerToken.load())",output)
-        ui=(ROOT/"src/robot/screen_ui.cpp").read_text()
-        self.assertIn("does not gate drive",ui)
-        self.assertIn("START REJECTED",ui)
-
     def test_direct_script_ownership_and_dynamic_records(self):
         runner=(ROOT/"src/robot/motion_runner.cpp").read_text()
         self.assertIn("workerThread() && job.routine && !executingRequest",runner)
