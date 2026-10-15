@@ -64,7 +64,8 @@ inline constexpr int IMU_PORT = drive_bringup::pending::imuPort;
 // type in what the IMU reported (PREMATCH tab shows "raw"). Every heading read
 // in the project is multiplied by 3600 / this number, so the error cancels
 // everywhere: odometry, every turn/drive motion, distance odom, Drive Diag.
-// Rebuilt robot: scale remains 1.0 until newly measured.
+// Measured 2026-10-07: heading showed 28 after 10 real turns -> read high by 28.
+// Re-measure after any IMU remount.
 inline constexpr float IMU_DEG_PER_10_TURNS = 3600;
 inline constexpr float IMU_SCALE = 3600.0f / IMU_DEG_PER_10_TURNS;
 
@@ -80,9 +81,9 @@ inline constexpr bool PODS_INSTALLED = true;
 inline constexpr int VERTICAL_POD_PORT = drive_bringup::pending::verticalPodPort;
 inline constexpr int HORIZONTAL_POD_PORT = -drive_bringup::pending::horizontalPodPort; // P5 reversed: rightward travel is positive
 
-inline constexpr float POD_WHEEL_DIAMETER = 2.0; // in, nominal only; not measured on the rebuilt robot
-inline constexpr float VERTICAL_POD_OFFSET = 0.0; // provisional: centered laterally
-inline constexpr float HORIZONTAL_POD_OFFSET = -2.125; // provisional: 2.125 in BEHIND center
+inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
+inline constexpr float VERTICAL_POD_OFFSET = -0.95; // in, left of tracking center = negative
+inline constexpr float HORIZONTAL_POD_OFFSET = -0.8; // in, behind tracking center = negative
 
 // Operator accepted the pod configuration for initial autonomous PID testing.
 // This does not establish tuned motion-control accuracy or wall-sensor geometry.

@@ -14,9 +14,10 @@ inline constexpr int curveMinOutput = 10;
 inline constexpr float curveGain = 1.019f;
 inline constexpr std::uint32_t updateMs = 10;
 
-// Retained drivetrain geometry; manual arcade does not use it to estimate pose.
-inline constexpr float trackWidthIn = 11.3f;
-inline constexpr float wheelDiameterIn = 3.25f;
+// Team drivetrain geometry (measured on the Override drivetrain); manual
+// arcade does not use it to estimate pose.
+inline constexpr float trackWidthIn = 10.75f;
+inline constexpr float wheelDiameterIn = 2.75f;
 inline constexpr float wheelRpm = 450;
 inline constexpr float horizontalDrift = 2;
 

@@ -10,8 +10,8 @@ struct Gains {
     int largeMs;
     float slew;
 };
-// Default translation: tighter endpoint bands; PID, dwell times and slew unchanged.
-inline constexpr Gains linear{4.1f, 0, 4, 0, 0.5f, 100, 0.75f, 300, 15};
+// Default translation: team gains and endpoint bands from the pid baseline.
+inline constexpr Gains linear{4.1f, 0, 4, 0, 1, 100, 3, 300, 15};
 inline constexpr Gains angular{1.09f, 0, 4, 5, 1, 100, 3, 200, 20};
 inline constexpr Gains heading{1, 0, 30, 0, 1, 100, 2, 500, 0};
 inline constexpr Gains linearCurve{4, 0, 4, 0, 1, 100, 3, 300, 15};

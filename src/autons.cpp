@@ -300,14 +300,6 @@ const AutonRoutine AUTON_LIST[] = {
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);
 
-bool routineReady(int index) {
-    if (index < 0 || index >= AUTON_COUNT) return false;
-    // Elims opener and retained benchmarks only; legacy routes stay blocked.
-    return index == 0 || ((index == DEFAULT_AUTON_INDEX || index == FORWARD_TEST_INDEX || index == TURN_90_TEST_INDEX ||
-                          index == TURN_180_TEST_INDEX || index == ELIMS_OPENER_INDEX ||
-                          index == TURN_135_TEST_INDEX || index == SWING_TEST_INDEX) && robot::navigationReady());
-}
-
 void cancelRoutine() {
     motiontest::cancel();
     routeActive.store(false);
@@ -319,12 +311,6 @@ void runRoutine(int index) {
     if (!pros::competition::is_autonomous() || pros::competition::is_disabled()) return;
     if (index < 0 || index >= AUTON_COUNT) return;
     cascade_bringup::stop();
-    if (index != 0 && (!routineReady(index) || pros::competition::is_disabled())) {
-        controller.rumble("---");
-        std::printf("AUTON_BLOCKED,calibrate rebuilt odometry before motion\n");
-        chassis.setDrive(0, 0);
-        return;
-    }
     routeFault.store(false);
     routeActive.store(index != 0);
     if (index == ELIMS_OPENER_INDEX)

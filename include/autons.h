@@ -17,16 +17,11 @@ extern const AutonRoutine AUTON_LIST[];
 extern const int AUTON_COUNT;
 inline constexpr int DEFAULT_AUTON_INDEX = 5; // Elims Opener; enabled autonomous only.
 inline constexpr int SWING_TEST_INDEX = 12; // Appended: existing selector indices stay unchanged.
-inline constexpr int TURN_135_TEST_INDEX = 1; // Retained angular135 benchmark
-inline constexpr int FORWARD_TEST_INDEX = 2; // Retained Forward 48 benchmark
-inline constexpr int TURN_90_TEST_INDEX = 3; // Retained visually accurate 90-degree test
-inline constexpr int TURN_180_TEST_INDEX = 4; // Retained angular180 benchmark
 inline constexpr int ELIMS_OPENER_INDEX = 5; // Replaces the deferred 45-degree selector slot.
 
 /** Dispatch the enabled-autonomous test through the owned motion runner and evidence logger. */
 void runRoutine(int index);
 void cancelRoutine(); // clear supervisor ownership when an enabled callback ends
-bool routineReady(int index);
 
 // match autons
 void elims();
