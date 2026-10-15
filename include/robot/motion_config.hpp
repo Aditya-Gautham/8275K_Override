@@ -18,7 +18,7 @@ inline constexpr Gains linearCurve{4, 0, 4, 0, 1, 100, 3, 300, 15};
 inline constexpr Gains angularShort{2.07f, 0, 11, 0, 2, 200, 4, 250, 20};
 inline constexpr Gains angular135{1.69f, 0, 11, 0, 2, 200, 4, 250, 20};
 inline constexpr Gains angular180{1.59f, 0, 11, 0, 2, 200, 4, 250, 20};
-inline constexpr Gains headingCurve{3, 0, 30, 0, 1, 100, 2, 500, 0};
+inline constexpr Gains headingCurve{4, 0, 30, 0, 1, 100, 2, 500, 0};
 inline constexpr Gains turn(int selector) {
     return selector == 1 ? angularShort : selector == 2 ? angular135 :
            selector == 3 ? angular180 : angular;

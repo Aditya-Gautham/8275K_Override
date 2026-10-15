@@ -93,9 +93,29 @@ void soloAWP() {
     // TODO(route): measure the real starting pose against the field perimeter
     chassis.setPose(6, -12, 180);
     distanceOdom.syncToPods();
-    chassis.moveToPoint(6, -14, 1500, {.minSpeed = 30, .earlyExitRange = 2});
-    chassis.turnToPoint(20, -20, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3});
-    chassis.moveToPoint(20, -20, 1500, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
+    chassis.moveToPoint(6, -16, 1500, {.minSpeed = 30, .earlyExitRange = 2});
+    chassis.moveToPoint(6, -10, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
+    chassis.turnToPoint(19, -1, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(19, -1, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
+    pros::delay(1500);
+    chassis.moveToPoint(12, -7, 1500, {.minSpeed = 30, .earlyExitRange = 2});
+    chassis.turnToPoint(19.5, -14, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(19.5, -14, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
+    chassis.swingToHeading(0, DriveSide::LEFT, 2000, {.minSpeed = 80});
+    pros::delay(800);
+    //chassis.turnToPoint(12, -8, 1500, {.minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(12, -8, 1500, {.minSpeed = 30, .earlyExitRange = 2, .pidSelector = 1});
+    chassis.turnToPoint(19, -1, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(19, -1, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
+    chassis.turnToPoint(-12, -7, 1500, {.minSpeed = 25, .earlyExitRange = 2});
+    chassis.moveToPoint(-12, -8, 1500);
+    chassis.turnToPoint(-17, -13, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(-17, -13, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
+    chassis.swingToHeading(0, DriveSide::RIGHT, 2000, {.minSpeed = 80});
+    pros::delay(800);
+    chassis.moveToPoint(-12, -8, 1500, {.minSpeed = 30, .earlyExitRange = 2, .pidSelector = 1});
+    chassis.turnToPoint(-19, -1, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(-19, -1, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
 
 
     // Example of the new one-call wall reset (replaces resetPositionLeft/
