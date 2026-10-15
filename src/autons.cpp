@@ -18,6 +18,13 @@
 
 namespace {
 std::atomic<bool> routeActive {false}, routeFault {false};
+
+/** Seed the start pose, unless ZERO was pressed on the SELECT tab: then the
+ * pose tracked while the robot was pushed out of the jig is kept instead. */
+void startPose(float x, float y, float theta) {
+    if (ui::setupPoseArmed()) return;
+    chassis.setPose(x, y, theta);
+}
 bool routeReady() {
     return !routeFault.load() &&
         robot::navigationReady() &&
@@ -50,7 +57,7 @@ bool routeReady() {
 void elims() {
     ui::clearAutonPoseReport();
     // set seed position
-    chassis.setPose(-6.75, -63.75, 180);
+    startPose(-6.75, -63.75, 180);
     cascade_bringup::startMoveToHeight(11.0); // Lift and reverse together; lift faults are report-only.
     // Drive backwards to clear and hit toggle.
     chassis.moveToPoint(-6.75, -60, 1000, {.forwards = false, .minSpeed = 30});
@@ -134,7 +141,7 @@ void swingBenchmark() {
 
 void soloAWP() {
     // TODO(route): measure the real starting pose against the field perimeter
-    chassis.setPose(6, -12, 180);
+    startPose(6, -12, 180);
     distanceOdom.syncToPods();
     chassis.moveToPoint(6, -16, 1500, {.minSpeed = 30, .earlyExitRange = 2});
     chassis.moveToPoint(6, -10, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
@@ -175,13 +182,13 @@ void soloAWP() {
 
 void leftQual() {
     if (!routeReady()) return;
-    chassis.setPose(0, 0, 0); // TODO(route)
+    startPose(0, 0, 0); // TODO(route)
     //distanceOdom.syncToPods();
     chassis.moveToPoint(0, 48, 1500);
 }
 
 void rightQual() {
-    chassis.setPose(0, 0, 0); // TODO(route)
+    startPose(0, 0, 0); // TODO(route)
     distanceOdom.syncToPods();
 }
 
@@ -190,7 +197,7 @@ void rightQual() {
 // ---------------------------------------------------------------------------
 
 void skills() {
-    chassis.setPose(0, 0, 0); // TODO(route): legal start in the red-station quadrant (RSC2a)
+    startPose(0, 0, 0); // TODO(route): legal start in the red-station quadrant (RSC2a)
     distanceOdom.syncToPods(); 
     // TODO(route): match loads come only through red Loaders (RSC2d)
 }
@@ -255,7 +262,7 @@ void forward48() {
  * snapshot freezes both estimates for writing down.
  */
 void compareDrive() {
-    chassis.setPose(0, -24, 0); // TODO(test): set to the real staged pose
+    startPose(0, -24, 0); // TODO(test): set to the real staged pose
     distanceOdom.syncToPods();
     distanceOdom.resetStats();
 
@@ -382,4 +389,5 @@ void runRoutine(int index) {
         motiontest::runAuton("Swing Benchmark", {0,0,300}, AUTON_LIST[index].run);
     else AUTON_LIST[index].run();
     routeActive.store(false);
+    ui::clearSetupPose(); // a ZERO is good for one run
 }

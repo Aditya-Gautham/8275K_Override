@@ -368,6 +368,15 @@ wallloc::resetFromWalls(wallloc::maskOf(cfg::DS_BACK)
 It medians 5 samples per sensor, fuses agreeing sensors per axis, and never
 touches heading. `distanceOdom.snapToWalls()` does the same for the tracker.
 
+## Match setup: ZERO on the SELECT tab
+
+Put the robot in the setup jig (its reference corner on the field origin,
+facing 180), press **ZERO**, then push it to the real starting spot. The pose
+is tracked while you push, the right column shows live X / Y / heading, and
+the selected routine starts from that tracked pose instead of its own seed.
+One ZERO is good for one run. `cfg::SETUP_CENTER_X/Y` are where the tracking
+center sits while in the jig — measure them.
+
 ## Before first drive — VERIFY checklist
 
 - [ ] Motor/pod reversal signs in `config.hpp` on first drive (ports are the

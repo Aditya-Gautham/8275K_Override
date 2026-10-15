@@ -63,6 +63,7 @@ constexpr uint32_t COL_BLUE = 0x2c6fd0;
 Tab activeTab = TAB_SELECT;
 int autonIndex = DEFAULT_AUTON_INDEX;
 bool allianceRed = true;
+std::atomic<bool> setupArmed {false}; // ZERO pressed; next routine keeps the tracked pose
 bool autonPoseReport = false;
 float finalX = 0, finalY = 0, finalHeading = 0;
 motion_results_view::Pagination resultsPages; // Protected by uiMutex, no motor commands.
@@ -141,9 +142,10 @@ void drawTabs() {
 constexpr int BTN_COLS = 3, BTN_ROWS = 5, BTN_W = 128, BTN_H = 30, BTN_GAP = 4;
 constexpr int GRID_X = 4, GRID_Y = TAB_H + 8;
 
-// right-side alliance toggle
+// right-side column: alliance toggle, ZERO (setup jig) button, live pose
 constexpr int ACT_X1 = GRID_X + BTN_COLS * (BTN_W + BTN_GAP) + 8, ACT_X2 = SCREEN_W - 8;
 constexpr int ALLY_Y1 = GRID_Y, ALLY_Y2 = ALLY_Y1 + 56;
+constexpr int ZERO_Y1 = ALLY_Y2 + 8, ZERO_Y2 = ZERO_Y1 + 46;
 
 // status strip under the grid
 constexpr int STATUS_Y = GRID_Y + BTN_ROWS * (BTN_H + BTN_GAP) + 2;
@@ -168,10 +170,25 @@ void drawSelect() {
     }
     button(ACT_X1, ALLY_Y1, ACT_X2, ALLY_Y2, allianceRed ? COL_RED : COL_BLUE, COL_TEXT,
            allianceRed ? "RED" : "BLUE");
+    // ZERO: seed the pose from the setup jig; ARMED until a routine consumes it
+    const bool armed = setupArmed.load();
+    button(ACT_X1, ZERO_Y1, ACT_X2, ZERO_Y2, armed ? COL_GOOD : COL_PANEL, armed ? 0x000000 : COL_TEXT,
+           armed ? "ARMED" : "ZERO");
+    // live tracked pose (heading already IMU-scale corrected by odometry) so
+    // the pushed-in start can be checked against the tiles
+    if (robot::odometryReady()) {
+        const lemlib::Pose p = chassis.getPose();
+        const float h = std::fmod(std::fmod(p.theta, 360.0f) + 360.0f, 360.0f);
+        label(ACT_X1, ZERO_Y2 + 8, COL_TEXT, "X%+6.1f", p.x);
+        label(ACT_X1, ZERO_Y2 + 24, COL_TEXT, "Y%+6.1f", p.y);
+        label(ACT_X1, ZERO_Y2 + 40, COL_TEXT, "H%6.1f", h);
+    } else {
+        label(ACT_X1, ZERO_Y2 + 8, COL_WARN, "NO ODOM");
+    }
     // selection only runs from autonomous(); nothing here starts a motor
     label(GRID_X, STATUS_Y, COL_DIM, "AUTON ONLY");
-    label(GRID_X + 96, STATUS_Y, COL_TEXT, "%s  -  %s", AUTON_LIST[autonIndex].name,
-          allianceRed ? "RED" : "BLUE");
+    label(GRID_X + 96, STATUS_Y, COL_TEXT, "%s  -  %s%s", AUTON_LIST[autonIndex].name,
+          allianceRed ? "RED" : "BLUE", armed ? "  |  start: tracked pose" : "");
 }
 
 void touchSelect(int x, int y) {
@@ -184,6 +201,13 @@ void touchSelect(int x, int y) {
         }
     }
     if (inRect(x, y, ACT_X1, ALLY_Y1, ACT_X2, ALLY_Y2)) allianceRed = !allianceRed;
+    if (inRect(x, y, ACT_X1, ZERO_Y1, ACT_X2, ZERO_Y2)) {
+        // robot sits in the setup jig: tracking center at cfg::SETUP_CENTER_*,
+        // facing cfg::SETUP_HEADING. Both estimators restart from there.
+        chassis.setPose(cfg::SETUP_CENTER_X, cfg::SETUP_CENTER_Y, cfg::SETUP_HEADING);
+        distanceOdom.syncToPods();
+        setupArmed.store(true);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -875,6 +899,10 @@ void clearAutonPoseReport() {
 }
 
 int selectedAutonIndex() { return autonIndex; }
+
+bool setupPoseArmed() { return setupArmed.load(); }
+
+void clearSetupPose() { setupArmed.store(false); }
 
 bool isRedAlliance() { return allianceRed; }
 

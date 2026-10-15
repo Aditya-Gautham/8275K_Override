@@ -5,7 +5,9 @@
  *
  * Brain-screen UI, team tabs plus a read-only CASCADE diagnostics tab:
  *   SELECT  — pick the auton + alliance color by touch (no more editing code
- *             in the queue line). Locks once the match starts.
+ *             in the queue line). Locks once the match starts. ZERO seeds the
+ *             pose from the setup jig (cfg::SETUP_*) and shows the live
+ *             tracked X / Y / heading while the robot is pushed into place.
  *   PREMATCH — one-glance go/no-go before queuing: selected auton + alliance,
  *             IMU, pods, 4 distance sensors | battery, drive + mechanism
  *             motors (plugged in, temps), controller. Red = NO-GO, yellow =
@@ -56,6 +58,11 @@ void clearAutonPoseReport();
 
 /** Index into AUTON_LIST chosen on the SELECT tab. */
 int selectedAutonIndex();
+
+/** True after ZERO on the SELECT tab until a routine consumes it: routes keep
+ * the tracked (pushed-in) pose instead of seeding their own start pose. */
+bool setupPoseArmed();
+void clearSetupPose();
 
 /** Alliance color chosen on the SELECT tab (defaults to red). */
 bool isRedAlliance();

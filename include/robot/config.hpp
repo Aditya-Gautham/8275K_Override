@@ -176,6 +176,18 @@ inline constexpr int UPDATE_PERIOD_MS = 10;
 // Active cascade height conversion is configured in subsystems/cascade_config.hpp.
 
 // ---------------------------------------------------------------------------
+// Match setup jig (SELECT tab, ZERO button)
+// ---------------------------------------------------------------------------
+// Put the robot's reference corner on the field origin facing 180 (south),
+// press ZERO, then push the robot to its real starting spot. Odometry tracks
+// the push, so the auton starts from wherever the robot ends up instead of a
+// pose hard-coded in the route. These are where the TRACKING CENTER sits in
+// the field frame (inches) while the robot is in the jig.
+inline constexpr float SETUP_CENTER_X = 6.5; // VERIFY: corner -> tracking center along field X (east)
+inline constexpr float SETUP_CENTER_Y = 7.5; // VERIFY: corner -> tracking center along field Y (north)
+inline constexpr float SETUP_HEADING = 180; // deg, robot faces south in the jig
+
+// ---------------------------------------------------------------------------
 // Driver control
 // ---------------------------------------------------------------------------
 /**
