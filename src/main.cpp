@@ -161,6 +161,9 @@ void disabled() {
     stopAll();
     chassis.cancelAllMotions();
     stopAll();
+    // free the drive so the robot can be pushed into position (ZERO + jig)
+    // and moved off the field after a match, whatever a motion left behind
+    chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
 }
 void competition_initialize() { stopAll(); ui::setTab(ui::TAB_SELECT); }
 void autonomous() {

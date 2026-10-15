@@ -206,6 +206,7 @@ void touchSelect(int x, int y) {
         // facing cfg::SETUP_HEADING. Both estimators restart from there.
         chassis.setPose(cfg::SETUP_CENTER_X, cfg::SETUP_CENTER_Y, cfg::SETUP_HEADING);
         distanceOdom.syncToPods();
+        chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST); // easy to push out of the jig
         setupArmed.store(true);
     }
 }
