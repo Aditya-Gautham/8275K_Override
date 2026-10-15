@@ -114,13 +114,16 @@ struct DistanceMount {
 // Index into DISTANCE_SENSORS — keep this order everywhere.
 enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 
-// Range ports and mounts are unconfirmed after the rebuild. Port 0 disables a
-// slot; main.cpp does NOT construct a PROS device for a disabled slot.
+// Ports wired 2026-10-15. Mount x/y/height are NOT measured yet (0 = the
+// RANGE tab's "ctr" equals the raw reading, which is the starting point for
+// measuring them). Port 0 disables a slot; main.cpp does NOT construct a PROS
+// device for a disabled slot.
 inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
-    {0, 0, 0, 0, 0},
-    {0, 0, 0, 180, 0},
-    {0, 0, 0, 270, 0},
-    {0, 0, 0, 90, 0},
+    // port   x    y    angle  height
+    {19, 0, 0, 0, 0}, // FRONT
+    {18, 0, 0, 180, 0}, // BACK
+    {13, 0, 0, 270, 0}, // LEFT
+    {17, 0, 0, 90, 0}, // RIGHT
 };
 
 inline constexpr const char* DISTANCE_SENSOR_NAMES[DS_COUNT] = {"F", "B", "L", "R"};

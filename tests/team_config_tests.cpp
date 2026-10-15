@@ -13,7 +13,6 @@ int main() {
     assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE);
     assert(robot::odometryInputsConfigured() && robot::odometryCalibrationConfigured());
     assert(cfg::ODOMETRY_GEOMETRY_VALIDATED && !cfg::WALL_GEOMETRY_VALIDATED);
-    for (const auto& sensor : cfg::DISTANCE_SENSORS) assert(sensor.port == 0);
     assert(cascade_bringup::validPorts());
     assert((cascade_bringup::initialReversals == std::array<bool, 3>{false, true, false}));
     assert(cascade_bringup::encoderConfig.inchesPerExternalRevolution > 0);
