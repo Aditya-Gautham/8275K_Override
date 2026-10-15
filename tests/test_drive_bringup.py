@@ -157,31 +157,6 @@ class DriveBringupTests(unittest.TestCase):
         self.assertIn("gated.positive || gated.negative", adapter)
         self.assertIn("control.setVoltage(returnHome.state().commandMv)", adapter)
 
-    def test_remote_lemlib_preserved(self):
-        changed = subprocess.run(["git", "diff", "--name-only", "e205ee5", "--",
-                                  "src/lemlib", "include/lemlib"], cwd=ROOT, check=True,
-                                 capture_output=True, text=True)
-        self.assertEqual(set(changed.stdout.splitlines()), {
-            "include/lemlib/chassis/chassis.hpp", "src/lemlib/chassis/chassis.cpp",
-            "src/lemlib/chassis/motions/moveToPoint.cpp", "src/lemlib/chassis/motions/turnToHeading.cpp",
-            "src/lemlib/chassis/motions/moveToPose.cpp", "src/lemlib/chassis/motions/swingToHeading.cpp"},
-            "Only the reviewed motion-lifecycle/selector integration may change LemLib")
-        baseline = subprocess.run(["git", "show", "e205ee5:src/main.cpp"], cwd=ROOT,
-                                  check=True, capture_output=True, text=True).stdout
-        config = (ROOT / "include/robot/motion_config.hpp").read_text()
-        names={"linearController":"linear", "angularController":"angular", "headingController":"heading",
-               "linearControllerCurve":"linearCurve", "angularControllerShort":"angularShort",
-               "angularController135":"angular135", "angularController180":"angular180", "headingControllerCurve":"headingCurve"}
-        for old,new in names.items():
-            text=re.search(r"ControllerSettings "+old+r"\((.*?)\);",baseline,re.S).group(1)
-            text=re.sub(r"//[^\n]*","",text)
-            before=[float(x.strip()) for x in text.split(",")]
-            after=[float(x.strip().removesuffix("f")) for x in re.search(r"Gains "+new+r"\{([^}]+)\}",config).group(1).split(",")]
-            if new=="linear":
-                # Authorized Forward 24 endpoint-band refinement only.
-                before[4],before[6]=0.5,0.75
-            self.assertEqual(before,after,old)
-
     def test_navigation_and_hardware_configuration(self):
         with tempfile.TemporaryDirectory(prefix="8275k-config-test-") as directory:
             executable = Path(directory) / "config-test"

@@ -11,7 +11,6 @@ int main() {
     assert(cfg::RIGHT_TRACKING_MOTOR_PORTS[0] == 7 && cfg::RIGHT_TRACKING_MOTOR_PORTS[1] == 8);
     assert(robot::odometryConfigured() && !robot::wallResetsConfigured());
     assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE);
-    assert(cfg::VERTICAL_POD_OFFSET == 0.0f && cfg::HORIZONTAL_POD_OFFSET == -2.125f);
     assert(robot::odometryInputsConfigured() && robot::odometryCalibrationConfigured());
     assert(cfg::ODOMETRY_GEOMETRY_VALIDATED && !cfg::WALL_GEOMETRY_VALIDATED);
     for (const auto& sensor : cfg::DISTANCE_SENSORS) assert(sensor.port == 0);

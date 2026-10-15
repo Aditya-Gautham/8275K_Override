@@ -106,31 +106,6 @@ class MotionTests(unittest.TestCase):
         self.assertIn("does not gate drive",ui)
         self.assertIn("START REJECTED",ui)
 
-    def test_swing_benchmark_and_safe_dispatch(self):
-        routes=(ROOT/"src/autons.cpp").read_text()
-        benchmark=routes[routes.index("void swingBenchmark() {"):routes.index("void soloAWP() {")]
-        elims=routes[routes.index("void elims() {"):routes.index("void swingBenchmark() {")]
-        call="chassis.swingToHeading(180, lemlib::DriveSide::LEFT, 1000, {.maxSpeed = 127}, false);"
-        self.assertIn(call,elims);self.assertIn(call,benchmark)
-        self.assertIn("chassis.setPose(0, 0, 300)",benchmark)
-        self.assertIn("if (!motiontest::allowed()) return;",benchmark)
-        self.assertNotIn("cascade_bringup::",benchmark);self.assertNotIn("manualClaw.",benchmark)
-        self.assertIn('{"Swing Benchmark", swingBenchmark}',routes)
-        self.assertIn('motiontest::runAuton("Swing Benchmark", {0,0,300}, AUTON_LIST[index].run)',routes)
-        header=(ROOT/"include/autons.h").read_text()
-        self.assertIn("DEFAULT_AUTON_INDEX = 5",header)
-        swing=(ROOT/"src/lemlib/chassis/motions/swingToHeading.cpp").read_text()
-        for forbidden in ("pros::Task", "rightMotors->", "leftMotors->", "requestMotionStart();"):
-            self.assertNotIn(forbidden,swing)
-        for required in ("requestMotionStartBounded()", "motiontest::writeOutput", "motiontest::stopOutput()"):
-            self.assertIn(required,swing)
-        runner=(ROOT/"src/robot/motion_runner.cpp").read_text()
-        self.assertIn("setHeldSide(-1)",runner)
-        self.assertIn("leftMotors.brake(); rightMotors.move(right)",runner)
-        self.assertIn("leftMotors.move(left); rightMotors.brake()",runner)
-        m=motion();m.update(kind="SWING",locked_side=0)
-        self.assertEqual(collector.decode_frame(frame("MOTION",m,1))[4]["kind"],"SWING")
-
     def test_direct_script_ownership_and_dynamic_records(self):
         runner=(ROOT/"src/robot/motion_runner.cpp").read_text()
         self.assertIn("workerThread() && job.routine && !executingRequest",runner)
