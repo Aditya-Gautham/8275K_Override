@@ -48,34 +48,77 @@ bool routeReady() {
 // ---------------------------------------------------------------------------
 
 void elims() {
-    if (!motiontest::allowed()) return; // Only the registered autonomous worker may enter.
     ui::clearAutonPoseReport();
+    // set seed position
     chassis.setPose(-6.75, -63.75, 180);
     cascade_bringup::startMoveToHeight(11.0); // Lift and reverse together; lift faults are report-only.
-
-    // Jerry (73): first endpoint is the robot center. Drive backwards to it.
+    // Drive backwards to clear and hit toggle.
     chassis.moveToPoint(-6.75, -60, 1000, {.forwards = false, .minSpeed = 30});
-
-    // Face opposite the next travel direction for the reverse diagonal leg.
+    // Turn towards alliance goal
     chassis.turnToHeading(145, 400, {.minSpeed = 60, .pidSelector = 0});
-    // Hand-tuned reverse endpoint; keep this robot-center target as tested.
-    chassis.moveToPoint(-24, -48, 1000, {.forwards = false, .minSpeed = 45});
-
-    if (!pros::competition::is_autonomous() || pros::competition::is_disabled() || routeFault.load()) return;
-    if (!motiontest::stopped()) return; // Do not release on an unacknowledged motor stop.
+    // Move to goal
+    chassis.moveToPoint(-18.5, -51.5, 1000, {.forwards = false, .minSpeed = 45});
     pros::delay(250); // Wait 500 ms
-    manualClaw.open(); // No tolerance/lift-success gate; each preceding motion has stopped.
+    manualClaw.open(); // Open claw to score preload
     pros::delay(500); // Wait 500 ms
-    // Retreat forwards while returning the open claw/lift home, like driver Y.
-    cascade_bringup::stop(); // Replace any still-running raise request.
-    cascade_bringup::startMoveToHeight(4.0); // Same home target/tolerance/approach as Y.
     // move away from alliance goal
+    // THIS WORKS IN PRACTICE BUT ACTUALLY LANDS AT (-10,-52)
     chassis.moveToPoint(-8, -48, 1000, {.forwards = true, .minSpeed = 45});
+    cascade_bringup::stop(); // Replace any still-running raise request.
+    cascade_bringup::startMoveToHeight(5.5); // Lower lift extra to account of string tension
+
+
     // turn towards pin cone combo
-    chassis.turnToHeading(300, 2000, {.minSpeed = 30, .pidSelector = 3});
+    chassis.turnToHeading(290, 2000, {.minSpeed = 30, .pidSelector = 3});
     // drive to the pin cone combo
-    chassis.moveToPoint(13, -59.5, 2000, {.forwards = false, .maxSpeed = 127});
-    chassis.swingToHeading(180, lemlib::DriveSide::LEFT, 1000, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 127}, false);
+    chassis.moveToPoint(13.5, -58.5, 1500, {.forwards = false, .maxSpeed = 127});
+    // swing for pin cone combo
+    chassis.swingToHeading(180, lemlib::DriveSide::LEFT, 1250, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 70, .minSpeed = 60,}, false);
+    // grab the pin cone combo
+    manualClaw.close();
+    cascade_bringup::startMoveToHeight(22.0); // raise cascade
+    // Left locked; right moves
+    chassis.swingToHeading(-50, lemlib::DriveSide::LEFT, 1000, {.direction = lemlib::AngularDirection::CCW_COUNTERCLOCKWISE, .maxSpeed = 127, .minSpeed = 60}, false);
+    chassis.swingToHeading(270, lemlib::DriveSide::RIGHT, 1000, {.direction = lemlib::AngularDirection::CCW_COUNTERCLOCKWISE, .maxSpeed = 127, .minSpeed = 50}, false);
+    // move backwards to midpoint
+    chassis.moveToPoint(12, -60, 1000, {.forwards = true, .maxSpeed = 127});
+    // turn to neutral goal 
+    chassis.turnToHeading(225, 1000, {.minSpeed = 30, .pidSelector = 3});
+    // drive to neutral goal
+    chassis.moveToPoint(21.5, -48.5, 1500, {.forwards = false, .maxSpeed = 127});
+    pros::delay(250); // Wait 500 ms
+    manualClaw.open(); // Open claw to score pin cone combo
+    pros::delay(500); // Wait 500 ms
+    cascade_bringup::stop(); // Replace any still-running raise request.
+    chassis.moveToPoint(8, -48, 1000, {.forwards = true, .minSpeed = 45});
+    cascade_bringup::stop(); // Replace any still-running raise request.
+    cascade_bringup::startMoveToHeight(5.5); // Lower lift extra to account of string tension
+
+     // turn towards pin cone combo
+    chassis.turnToHeading(70, 2000, {.minSpeed = 30, .pidSelector = 3});
+    // drive to the pin cone combo
+    chassis.moveToPoint(-13.5, -58.5, 1500, {.forwards = false, .maxSpeed = 127});
+    // swing for pin cone combo
+    chassis.swingToHeading(180, lemlib::DriveSide::RIGHT, 1250, {.direction = lemlib::AngularDirection::CCW_COUNTERCLOCKWISE, .maxSpeed = 70, .minSpeed = 60,}, false);
+    // grab the pin cone combo
+    manualClaw.close();
+    cascade_bringup::startMoveToHeight(18.0); // raise cascade
+    // Left locked; right moves
+    chassis.swingToHeading(50, lemlib::DriveSide::RIGHT, 1000, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 127, .minSpeed = 60}, false);
+    chassis.swingToHeading(90, lemlib::DriveSide::LEFT, 1000, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 127, .minSpeed = 50}, false);
+    // move backwards to midpoint
+    chassis.moveToPoint(-12, -60, 1000, {.forwards = true, .maxSpeed = 127});
+    // turn to neutral goal 
+    chassis.turnToHeading(135, 1000, {.minSpeed = 30, .pidSelector = 3});
+    // drive to neutral goal
+    chassis.moveToPoint(-21.5, -48.5, 1500, {.forwards = false, .maxSpeed = 127});
+    pros::delay(250); // Wait 500 ms
+    manualClaw.open(); // Open claw to score pin cone combo
+    pros::delay(500); // Wait 500 ms
+    cascade_bringup::stop(); // Replace any still-running raise request.
+   
+
+    // report final pose 
     const auto finalPose = chassis.getPose();
     ui::reportAutonPose(finalPose.x, finalPose.y, finalPose.theta);
 }
@@ -83,8 +126,8 @@ void elims() {
 void swingBenchmark() {
     if (!motiontest::allowed()) return;
     ui::clearAutonPoseReport();
-    chassis.setPose(0, 0, 300); // Repeatable 120-degree swing to 180.
-    chassis.swingToHeading(225, lemlib::DriveSide::LEFT, 1000, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 127}, false);
+    chassis.setPose(0, 0, 90); // Repeatable 120-degree swing to 180.
+    chassis.swingToHeading(180, lemlib::DriveSide::RIGHT, 1500, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 127}, false);
     const auto finalPose = chassis.getPose();
     ui::reportAutonPose(finalPose.x, finalPose.y, finalPose.theta);
 }
