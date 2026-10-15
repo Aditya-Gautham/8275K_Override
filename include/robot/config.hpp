@@ -92,7 +92,7 @@ inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = true;
 // Start read-only raw tracking/display, NOT acceptance of geometry or
 // permission to run match/Skills navigation routines. Never launches motion.
 inline constexpr bool ODOMETRY_CALIBRATION_ENABLED = true;
-inline constexpr bool WALL_GEOMETRY_VALIDATED = false;
+inline constexpr bool WALL_GEOMETRY_VALIDATED = true; // 2026-10-15: ports + planar offsets measured
 
 // ---------------------------------------------------------------------------
 // Distance sensors (wall localization) — 4x, one per side
@@ -114,16 +114,16 @@ struct DistanceMount {
 // Index into DISTANCE_SENSORS — keep this order everywhere.
 enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 
-// Ports wired 2026-10-15. Mount x/y/height are NOT measured yet (0 = the
-// RANGE tab's "ctr" equals the raw reading, which is the starting point for
-// measuring them). Port 0 disables a slot; main.cpp does NOT construct a PROS
-// device for a disabled slot.
+// Ports wired and planar offsets measured 2026-10-15 (lens to tracking
+// center). Heights are still 0: measure lens-to-tile when convenient (they
+// only decide which goals/toggles can shadow a beam). Port 0 disables a slot;
+// main.cpp does NOT construct a PROS device for a disabled slot.
 inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
-    // port   x    y    angle  height
-    {19, 0, 0, 0, 0}, // FRONT
-    {18, 0, 0, 180, 0}, // BACK
-    {13, 0, 0, 270, 0}, // LEFT
-    {17, 0, 0, 90, 0}, // RIGHT
+    // port   x     y     angle  height
+    {19, 0.0, 6.0, 0, 0}, // FRONT — lens 6.0" ahead of tracking center
+    {18, 0.0, -1.6, 180, 0}, // BACK  — lens 1.6" behind tracking center
+    {13, -6.2, 0.0, 270, 0}, // LEFT  — lens 6.2" left of tracking center
+    {17, 6.2, 0.0, 90, 0}, // RIGHT — lens 6.2" right of tracking center
 };
 
 inline constexpr const char* DISTANCE_SENSOR_NAMES[DS_COUNT] = {"F", "B", "L", "R"};

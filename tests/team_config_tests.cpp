@@ -9,10 +9,10 @@ int main() {
     assert(cfg::IMU_PORT == 2 && cfg::VERTICAL_POD_PORT == 6 && cfg::HORIZONTAL_POD_PORT == -5);
     assert(cfg::LEFT_TRACKING_MOTOR_PORTS[0] == -1 && cfg::LEFT_TRACKING_MOTOR_PORTS[1] == -3);
     assert(cfg::RIGHT_TRACKING_MOTOR_PORTS[0] == 7 && cfg::RIGHT_TRACKING_MOTOR_PORTS[1] == 8);
-    assert(robot::odometryConfigured() && !robot::wallResetsConfigured());
+    assert(robot::odometryConfigured() && robot::wallResetsConfigured());
     assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE);
     assert(robot::odometryInputsConfigured() && robot::odometryCalibrationConfigured());
-    assert(cfg::ODOMETRY_GEOMETRY_VALIDATED && !cfg::WALL_GEOMETRY_VALIDATED);
+    assert(cfg::ODOMETRY_GEOMETRY_VALIDATED && cfg::WALL_GEOMETRY_VALIDATED);
     assert(cascade_bringup::validPorts());
     assert((cascade_bringup::initialReversals == std::array<bool, 3>{false, true, false}));
     assert(cascade_bringup::encoderConfig.inchesPerExternalRevolution > 0);
