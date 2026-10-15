@@ -183,8 +183,10 @@ inline constexpr int UPDATE_PERIOD_MS = 10;
 // the push, so the auton starts from wherever the robot ends up instead of a
 // pose hard-coded in the route. These are where the TRACKING CENTER sits in
 // the field frame (inches) while the robot is in the jig.
-inline constexpr float SETUP_CENTER_X = 6.5; // VERIFY: corner -> tracking center along field X (east)
-inline constexpr float SETUP_CENTER_Y = 7.5; // VERIFY: corner -> tracking center along field Y (north)
+// Measured 2026-10-15: tracking center 7.25 in east and 7.75 in south of
+// the reference corner with the robot facing south.
+inline constexpr float SETUP_CENTER_X = 7.25;
+inline constexpr float SETUP_CENTER_Y = -7.75;
 inline constexpr float SETUP_HEADING = 180; // deg, robot faces south in the jig
 
 // ---------------------------------------------------------------------------
