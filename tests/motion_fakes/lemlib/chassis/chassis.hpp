@@ -21,6 +21,11 @@ inline ControllerSettings convert(motion_config::Gains g) {
 struct MoveToPointParams { bool forwards=true; float maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0; bool clampDistance=true,chasePoint=true; };
 struct MoveToPoseParams { bool forwards=true; float horizontalDrift=0,lead=0.6f,maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0; };
 struct TurnToHeadingParams { AngularDirection direction=AngularDirection::AUTO; float maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0; };
+struct TurnToPointParams {
+    bool forwards=true; AngularDirection direction=AngularDirection::AUTO;
+    int maxSpeed=127,minSpeed=0; float earlyExitRange=0;
+    bool shortTurn=false; int pidSelector=0,turnClamping=0;
+};
 enum class DriveSide { LEFT, RIGHT };
 struct SwingToHeadingParams { AngularDirection direction=AngularDirection::AUTO; float maxSpeed=127,minSpeed=0,earlyExitRange=0; };
 class Chassis {
@@ -48,6 +53,7 @@ public:
     void moveToPoint(float,float,int,MoveToPointParams={},bool=true);
     void moveToPose(float,float,float,int,MoveToPoseParams={},bool=true);
     void turnToHeading(float,int,TurnToHeadingParams={},bool=true);
+    void turnToPoint(float,float,int,TurnToPointParams={},bool=true);
     void swingToHeading(float,DriveSide,int,SwingToHeadingParams={},bool=true);
 };
 }

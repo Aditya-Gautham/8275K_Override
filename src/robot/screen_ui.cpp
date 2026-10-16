@@ -686,7 +686,8 @@ void drawResults() {
     button(motion_results_view::nextLeft,motion_results_view::pagerTop,
            motion_results_view::nextRight,motion_results_view::pagerBottom,
            COL_PANEL,page+1<pages?COL_TEXT:COL_DIM,"NEXT");
-    if (std::strcmp(report.name, "Elims Opener") == 0 && !report.handoffFault) {
+    if ((std::strcmp(report.name, "Elims Opener") == 0 ||
+         std::strcmp(report.name, "Solo AWP") == 0) && !report.handoffFault) {
         const auto lift = cascade_bringup::status();
         const auto phase = lift.autonomousHeight.phase;
         const char* state = lift.autonomousStartRejected ? "START REJECTED" :

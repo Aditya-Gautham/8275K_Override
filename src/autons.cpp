@@ -18,6 +18,16 @@
 
 namespace {
 std::atomic<bool> routeActive {false}, routeFault {false};
+// Preserve route delays while allowing the autonomous worker to stop promptly.
+bool waitAuton(unsigned durationMs) {
+    const auto start = pros::millis();
+    while (pros::millis() - start < durationMs) {
+        if (!motiontest::allowed()) return false;
+        const auto remaining = durationMs - (pros::millis() - start);
+        pros::delay(remaining < 10 ? remaining : 10);
+    }
+    return motiontest::allowed();
+}
 bool routeReady() {
     return !routeFault.load() &&
         robot::navigationReady() &&
@@ -48,9 +58,128 @@ bool routeReady() {
 // ---------------------------------------------------------------------------
 
 void elims() {
+    if (!motiontest::allowed()) return; // Enabled autonomous worker only.
+    ui::clearAutonPoseReport();
+    chassis.setPose(-6.75, -14.5, 180);
+
+
+    // Score preload in the first goal. (ends at (-16.5, -2.5))
+    cascade_bringup::startMoveToHeight(11.5);
+    chassis.moveToPoint(-6, -10, 1500,
+        {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
+
+    chassis.turnToPoint(-20, -2, 500,
+        {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
+    chassis.moveToPoint(-20, -2, 650,
+        {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
+
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(6);
+    if (!waitAuton(300)) return;
+    if (!motiontest::allowed()) return;
+    manualClaw.open();
+    if (!waitAuton(150)) return;
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(9);
+    // turn to midpoint 
+    chassis.turnToPoint(8, -7, 1500,
+        {.forwards = true, .minSpeed = 40, .earlyExitRange = 2});
+    // Leave the goal and lower for the first pin-cone combo.
+    chassis.moveToPoint(8, -7, 1500,
+        {.forwards = true, .minSpeed = 30, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3.5);
+    
+    // Approach and grab the first combo.
+    chassis.turnToPoint(14, -13, 1500,
+        {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
+    chassis.moveToPoint(14, -13, 1000,
+        {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
+    
+    chassis.swingToHeading(0, DriveSide::LEFT, 750,
+        {.minSpeed = 70});
+
+    if (!waitAuton(300)) return;
+    if (!motiontest::allowed()) return;
+    manualClaw.close();
+    if (!waitAuton(150)) return;
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(22);
+
+    chassis.moveToPoint(12.5, -8.5, 1500,
+        {.minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
+
+    // Score the first combo in the first goal.
+    chassis.turnToPoint(20, -2, 1500,
+        {.forwards = false, .minSpeed = 10,
+         .earlyExitRange = 3, .pidSelector = 1});
+    chassis.moveToPoint(20, -2, 650,
+        {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
+
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(8);
+    if (!waitAuton(500)) return;
+    if (!motiontest::allowed()) return;
+    manualClaw.open();
+    if (!waitAuton(150)) return;
+    cascade_bringup::stop();
+    
+    // Cross to the second combo.
+    chassis.moveToPoint(-8, -7, 1500,
+        {.minSpeed = 15, .earlyExitRange = 4, .pidSelector = 1});
+    cascade_bringup::startMoveToHeight(3.5);
+
+    chassis.turnToPoint(-14, -13, 1500,
+        {.forwards = false, .minSpeed = 10,
+         .earlyExitRange = 3, .pidSelector = 3});
+    chassis.moveToPoint(-14, -13, 1400,
+        {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
+    chassis.swingToHeading(0, DriveSide::RIGHT, 750,
+        {.minSpeed = 70});
+
+    if (!waitAuton(350)) return;
+    if (!motiontest::allowed()) return;
+    manualClaw.close();
+    cascade_bringup::stop();
+    if (!waitAuton(100)) return;
+    cascade_bringup::startMoveToHeight(18);
+
+    chassis.moveToPoint(-12.5, -8.5, 1500,
+        {.minSpeed = 30, .earlyExitRange = 2, .pidSelector = 1});
+
+    // Score the second combo in the second goal.
+    chassis.turnToPoint(-20, -2, 500,
+        {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
+    chassis.moveToPoint(-20, -2, 600,
+        {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
+
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(12);
+    if (!waitAuton(450)) return;
+    if (!motiontest::allowed()) return;
+    manualClaw.open();
+    if (!waitAuton(150)) return;
+    cascade_bringup::stop();
+
+    
+/*
+chassis.moveToPoint(-13.5, -13.5, 600,
+        {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
+    chassis.turnToHeading(90, 500, {.minSpeed = 40, .pidSelector = 1});
+    chassis.moveToPoint(-48, -13.5, 1500,
+        {.forwards = false, .minSpeed = 127, .earlyExitRange = 2});
+*/
+    
+    
+    
+
+    /*
     ui::clearAutonPoseReport();
     // set seed position
     chassis.setPose(-6.75, -63.75, 180);
+    // ---------------------------------------------------------------------------
+    // PRELOAD SCORE SEQUENCE (SUBJECT TO CHANGE)
+    // ---------------------------------------------------------------------------
     cascade_bringup::startMoveToHeight(11.0); // Lift and reverse together; lift faults are report-only.
     // Drive backwards to clear and hit toggle.
     chassis.moveToPoint(-6.75, -60, 1000, {.forwards = false, .minSpeed = 30});
@@ -61,8 +190,9 @@ void elims() {
     pros::delay(250); // Wait 500 ms
     manualClaw.open(); // Open claw to score preload
     pros::delay(500); // Wait 500 ms
+    
+    // CAN BE MOTION CHAINED
     // move away from alliance goal
-    // THIS WORKS IN PRACTICE BUT ACTUALLY LANDS AT (-10,-52)
     chassis.moveToPoint(-8, -48, 1000, {.forwards = true, .minSpeed = 45});
     cascade_bringup::stop(); // Replace any still-running raise request.
     cascade_bringup::startMoveToHeight(5.5); // Lower lift extra to account of string tension
@@ -70,8 +200,9 @@ void elims() {
 
     // turn towards pin cone combo
     chassis.turnToHeading(290, 2000, {.minSpeed = 30, .pidSelector = 3});
-    // drive to the pin cone combo
+    // drive to the pin cone combo (must be accurate)
     chassis.moveToPoint(13.5, -58.5, 1500, {.forwards = false, .maxSpeed = 127});
+    // VITAL DO NOT MOTION CHAIN
     // swing for pin cone combo
     chassis.swingToHeading(180, lemlib::DriveSide::LEFT, 1250, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 70, .minSpeed = 60,}, false);
     // grab the pin cone combo
@@ -80,6 +211,7 @@ void elims() {
     // Left locked; right moves
     chassis.swingToHeading(-50, lemlib::DriveSide::LEFT, 1000, {.direction = lemlib::AngularDirection::CCW_COUNTERCLOCKWISE, .maxSpeed = 127, .minSpeed = 60}, false);
     chassis.swingToHeading(270, lemlib::DriveSide::RIGHT, 1000, {.direction = lemlib::AngularDirection::CCW_COUNTERCLOCKWISE, .maxSpeed = 127, .minSpeed = 50}, false);
+    // CAN BE MOTION CHAINED
     // move backwards to midpoint
     chassis.moveToPoint(12, -60, 1000, {.forwards = true, .maxSpeed = 127});
     // turn to neutral goal 
@@ -96,8 +228,9 @@ void elims() {
 
      // turn towards pin cone combo
     chassis.turnToHeading(70, 2000, {.minSpeed = 30, .pidSelector = 3});
-    // drive to the pin cone combo
+    // drive to the pin cone combo (must be accurate)
     chassis.moveToPoint(-13.5, -58.5, 1500, {.forwards = false, .maxSpeed = 127});
+    // VITAL DO NOT MOTION CHAIN
     // swing for pin cone combo
     chassis.swingToHeading(180, lemlib::DriveSide::RIGHT, 1250, {.direction = lemlib::AngularDirection::CCW_COUNTERCLOCKWISE, .maxSpeed = 70, .minSpeed = 60,}, false);
     // grab the pin cone combo
@@ -106,6 +239,7 @@ void elims() {
     // Left locked; right moves
     chassis.swingToHeading(50, lemlib::DriveSide::RIGHT, 1000, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 127, .minSpeed = 60}, false);
     chassis.swingToHeading(90, lemlib::DriveSide::LEFT, 1000, {.direction = lemlib::AngularDirection::CW_CLOCKWISE, .maxSpeed = 127, .minSpeed = 50}, false);
+    // CAN BE MOTION CHAINED
     // move backwards to midpoint
     chassis.moveToPoint(-12, -60, 1000, {.forwards = true, .maxSpeed = 127});
     // turn to neutral goal 
@@ -117,6 +251,8 @@ void elims() {
     pros::delay(500); // Wait 500 ms
     cascade_bringup::stop(); // Replace any still-running raise request.
    
+    */
+    
 
     // report final pose 
     const auto finalPose = chassis.getPose();
@@ -133,20 +269,9 @@ void swingBenchmark() {
 }
 
 void soloAWP() {
-    // TODO(route): measure the real starting pose against the field perimeter
-    chassis.setPose(0, 0, 0);
-    distanceOdom.syncToPods();
-
-    // Example of the new one-call wall reset (replaces resetPositionLeft/
-    // Right/Front x Always x Skills). Use whenever near-stationary with walls
-    // in view — e.g. right after backing into a Loader:
-    // wallloc::resetFromWalls();
-    // or only specific sensors:
-    // wallloc::resetFromWalls(wallloc::maskOf(cfg::DS_BACK) | wallloc::maskOf(cfg::DS_LEFT));
-
-    // TODO(route): score preload -> 7+ pins your side -> spread across 3 goals
-    // TODO(route): END CLEAR OF THE PERIMETER (SC8c) — finish with an inward
-    // move, e.g.: chassis.moveToPoint(<x>, <y>, 800, {.minSpeed = 40});
+    // The operator pasted b579803's AWP into Elims; share that exact route
+    // rather than maintaining a second copy with different tuning.
+    elims();
 }
 
 void leftQual() {
@@ -344,7 +469,8 @@ bool routineReady(int index) {
     // Elims opener and retained benchmarks only; legacy routes stay blocked.
     return index == 0 || ((index == DEFAULT_AUTON_INDEX || index == FORWARD_TEST_INDEX || index == TURN_90_TEST_INDEX ||
                           index == TURN_180_TEST_INDEX || index == ELIMS_OPENER_INDEX ||
-                          index == TURN_135_TEST_INDEX || index == SWING_TEST_INDEX) && robot::navigationReady());
+                          index == TURN_135_TEST_INDEX || index == SWING_TEST_INDEX ||
+                          index == SOLO_AWP_INDEX) && robot::navigationReady());
 }
 
 void cancelRoutine() {
@@ -367,7 +493,9 @@ void runRoutine(int index) {
     routeFault.store(false);
     routeActive.store(index != 0);
     if (index == ELIMS_OPENER_INDEX)
-        motiontest::runAuton("Elims Opener", {-6.75f,-63.75f,180}, AUTON_LIST[index].run);
+        motiontest::runAuton("Elims Opener", {-6.75f,-14.5f,180}, AUTON_LIST[index].run);
+    else if (index == SOLO_AWP_INDEX)
+        motiontest::runAuton("Solo AWP", {-6.75f,-14.5f,180}, AUTON_LIST[index].run);
     else if (index == SWING_TEST_INDEX)
         motiontest::runAuton("Swing Benchmark", {0,0,300}, AUTON_LIST[index].run);
     else AUTON_LIST[index].run();

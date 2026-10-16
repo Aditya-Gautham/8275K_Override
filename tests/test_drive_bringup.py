@@ -164,6 +164,7 @@ class DriveBringupTests(unittest.TestCase):
         self.assertEqual(set(changed.stdout.splitlines()), {
             "include/lemlib/chassis/chassis.hpp", "src/lemlib/chassis/chassis.cpp",
             "src/lemlib/chassis/motions/moveToPoint.cpp", "src/lemlib/chassis/motions/turnToHeading.cpp",
+            "src/lemlib/chassis/motions/turnToPoint.cpp",
             "src/lemlib/chassis/motions/moveToPose.cpp", "src/lemlib/chassis/motions/swingToHeading.cpp"},
             "Only the reviewed motion-lifecycle/selector integration may change LemLib")
         baseline = subprocess.run(["git", "show", "e205ee5:src/main.cpp"], cwd=ROOT,

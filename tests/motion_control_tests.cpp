@@ -41,6 +41,42 @@ bool writeOutput(float left,float right,float error,float heading) {
 }
 void stopOutput() { fixture::left=fixture::right=0; if(fixture::stopAckFailure) finish(Exit::ExecutionFault); }
 }
+void testPointFacingTurn(lemlib::Chassis& c) {
+    using motiontest::Exit;
+    for (const auto point : {lemlib::Pose{0,10,0}, lemlib::Pose{10,0,90},
+                             lemlib::Pose{0,-10,180}, lemlib::Pose{-10,0,270}}) {
+        for (bool forwards : {true,false}) {
+            fixture::reset(); fixture::directCall=true;
+            lemlib::TurnToPointParams p;
+            p.forwards=forwards; p.direction=lemlib::AngularDirection::CCW_COUNTERCLOCKWISE;
+            p.maxSpeed=70; p.minSpeed=10; p.earlyExitRange=3; p.pidSelector=3;
+            c.turnToPoint(point.x,point.y,650,p);
+            assert(fixture::intercepted==1 && fixture::writes==0 && !c.locked);
+            const auto& request=fixture::captured;
+            const float expected=std::fmod(point.theta+(forwards?0:180),360);
+            assert(std::fabs(request.target.heading-expected)<0.001f);
+            assert(request.kind==motiontest::Kind::Turn && request.timeoutMs==650);
+            assert(request.direction==2 && request.maxSpeed==70 && request.minSpeed==10);
+            assert(request.earlyExitRange==3 && request.pidSelector==3);
+        }
+    }
+    fixture::reset(); fixture::directCall=true; fixture::position={5,-14.5f,180};
+    c.turnToPoint(20,-2,1500,{.forwards=false});
+    assert(std::fabs(fixture::captured.target.heading-230.1944f)<0.001f);
+    fixture::reset(); fixture::directCall=true;
+    c.turnToPoint(0,10,1000,{.shortTurn=true,.pidSelector=3});
+    assert(fixture::captured.pidSelector==1);
+    fixture::reset(); c.turnToPoint(10,0,20,{},false);
+    assert(fixture::outcome==Exit::TimedOut && fixture::writes>0 && !c.locked);
+    fixture::reset(); fixture::cancelAt=30; c.turnToPoint(10,0,1000,{},false);
+    assert(fixture::outcome==Exit::Cancelled && fixture::left==0 && fixture::right==0 && !c.locked);
+    fixture::reset(); fixture::faultAt=30; c.turnToPoint(10,0,1000,{},false);
+    assert(fixture::outcome==Exit::SensorFault && fixture::left==0 && fixture::right==0);
+    fixture::reset(); fixture::enabled=false; c.turnToPoint(10,0,1000);
+    assert(fixture::writes==0);
+    fixture::reset(); c.turnToPoint(INFINITY,0,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked && fixture::left==0);
+}
 void testSwingMotion(lemlib::Chassis& c) {
     using motiontest::Exit;
     using lemlib::DriveSide;
@@ -175,7 +211,7 @@ int main() {
     assert(fixture::intercepted==2 && fixture::writes==0 && !c.locked);
     assert(fixture::captured.kind==motiontest::Kind::Turn && fixture::captured.target.heading==145.4915f);
     assert(fixture::captured.pidSelector==0 && fixture::captured.maxSpeed==127);
-    testClawGeometry(); testPoseMotion(c);
+    testPointFacingTurn(c); testClawGeometry(); testPoseMotion(c);
     fixture::reset(); fixture::stopAckFailure=true;c.turnToHeading(0,1000,{},false);
     assert(fixture::outcome==Exit::ExecutionFault && !c.locked);
     fixture::reset(); fixture::stopAckFailure=true;c.moveToPoint(0,24,100,{},false);

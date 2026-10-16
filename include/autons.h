@@ -22,6 +22,7 @@ inline constexpr int FORWARD_TEST_INDEX = 2; // Retained Forward 48 benchmark
 inline constexpr int TURN_90_TEST_INDEX = 3; // Retained visually accurate 90-degree test
 inline constexpr int TURN_180_TEST_INDEX = 4; // Retained angular180 benchmark
 inline constexpr int ELIMS_OPENER_INDEX = 5; // Replaces the deferred 45-degree selector slot.
+inline constexpr int SOLO_AWP_INDEX = 6; // Shares the imported AWP in the current Elims slot.
 
 /** Dispatch the enabled-autonomous test through the owned motion runner and evidence logger. */
 void runRoutine(int index);
