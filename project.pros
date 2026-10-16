@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "8275K Override",
+    "project_name": "jia sol",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -592,9 +592,9 @@
       }
     },
     "upload_options": {
-      "description": "leftSplit",
+      "description": "jia sol",
       "icon": "pizza",
-      "slot": 1,
+      "slot": 3,
       "after": "screen"
     },
     "use_early_access": false
