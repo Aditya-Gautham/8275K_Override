@@ -303,10 +303,13 @@ participants, dates or student conclusions have been fabricated.
 ## Imported AWP branch integration
 
 The operator's current `elims()` adapts the route from team commit `b579803`
-("three pin two goal kind of working"), with subsequent operator tuning retained.
+("three pin two goal kind of working"). After restoring the first Codex-compatible
+import, the operator coarse-tuned the current route. Earlier operator edits remain
+recoverable in commit `c85c723`. Route targets, speed floors, lift targets and
+timeouts are retained as authored; this label is not independent accuracy evidence.
 `soloAWP()` shares that body so the Solo
 AWP selector no longer invokes an empty placeholder. Both slots execute through
-the persistent autonomous worker, with log seed `(-6.75, -14.5, 180)` matching the
+the persistent autonomous worker, with log seed `(-6.375, -14.5, 180)` matching the
 route's explicit odometry reset. The default remains the existing Elims slot.
 The remote branch's setup-jig/ZERO behavior is not imported.
 
