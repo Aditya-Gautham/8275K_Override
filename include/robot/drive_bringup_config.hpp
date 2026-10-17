@@ -40,7 +40,7 @@ namespace pending {
 inline constexpr int imuPort = 2;
 inline constexpr int horizontalPodPort = 5;
 inline constexpr int verticalPodPort = 6;
-inline constexpr int cascadeRotationPort = 10;
+inline constexpr int cascadeRotationPort = 16;
 inline constexpr std::array<int, 3> cascadeMotorPorts {11, 12, 21};
 inline constexpr std::array<int, 3> cascadeCartridgeRpm {200, 100, 100};
 // Startup reversals are configured separately in subsystems/cascade_config.hpp.
