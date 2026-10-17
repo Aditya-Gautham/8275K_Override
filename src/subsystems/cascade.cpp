@@ -93,7 +93,7 @@ void sample() {
     const bool wasActive = autonomousHeight.state().active();
     if (request) {
         activeHeightEpoch = requestedHeightEpoch.load();
-        auto config = autonomousHeightConfig; // proportional: see cascade_config.hpp
+        auto config = autonomousHeightConfig; // raise 100% / lower 40%: see cascade_config.hpp
         config.targetHeightIn = requestedHeight.load(); config.timeoutMs = requestedTimeout.load();
         diagnostics.autonomousTargetIn = config.targetHeightIn;
         autonomousHeight = cascade_home::Controller(config);

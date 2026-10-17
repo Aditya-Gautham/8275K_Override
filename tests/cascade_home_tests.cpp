@@ -117,19 +117,21 @@ int main() {
     step(lift, 900, 6, true);
     step(lift, 10900, 6);
     assert(lift.state().phase == Phase::TimedOut && lift.state().commandMv == 0);
-    // Proportional autonomous mode: kP * error clamped to [minMv, travelMv].
-    auto pConfig = cascade_bringup::autonomousHeightConfig; pConfig.targetHeightIn = 20;
-    assert(pConfig.kP == 1000 && pConfig.minMv == 3600);
-    Controller prop(pConfig);
-    step(prop, 0, 5, true); // 15 in away: 15000 clamps to full
-    assert(prop.state().commandMv == 12000);
-    step(prop, 100, 12); // 8 in away: 8000
-    assert(prop.state().commandMv == 8000);
-    step(prop, 200, 19); // 1 in away: 1000 raised to the 30% floor
-    assert(prop.state().commandMv == 3600);
-    step(prop, 300, 19.6); // inside tolerance: done, zero
-    assert(prop.state().phase == Phase::Completed && prop.state().commandMv == 0);
-    step(prop, 400, 25, true); // from above: same shape, lowering
-    assert(prop.state().commandMv == -5000);
+    // Autonomous mode: raise at 100%, lower at 40%, no approach crawl.
+    auto aConfig = cascade_bringup::autonomousHeightConfig; aConfig.targetHeightIn = 20;
+    assert(aConfig.raiseMv == 12000 && aConfig.lowerMv == 4800 && aConfig.approachDistanceIn == 0);
+    Controller auton(aConfig);
+    step(auton, 0, 5, true); // far below: full
+    assert(auton.state().commandMv == 12000);
+    step(auton, 100, 19); // 1 in below: still full (no crawl zone)
+    assert(auton.state().commandMv == 12000);
+    step(auton, 200, 19.6); // inside tolerance: done, zero (HOLD keeps it)
+    assert(auton.state().phase == Phase::Completed && auton.state().commandMv == 0);
+    step(auton, 300, 30, true); // from above: 40% down
+    assert(auton.state().commandMv == -4800);
+    step(auton, 400, 21); // 1 in above: still 40%
+    assert(auton.state().commandMv == -4800);
+    step(auton, 500, 20.2);
+    assert(auton.state().phase == Phase::Completed && auton.state().commandMv == 0);
     std::puts("Cascade Y home: target, approach, manual/disable, timeout and feedback faults: PASS");
 }

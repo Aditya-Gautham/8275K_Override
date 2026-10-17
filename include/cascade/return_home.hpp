@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include "cascade/estimator.hpp"
@@ -15,11 +14,10 @@ struct Config {
     int approachMv = 3000;
     uint32_t timeoutMs = 10000;
     uint32_t maxFeedbackAgeMs = 100;
-    // Proportional mode (kP > 0): command = kP * |error| in mV, clamped to
-    // [minMv, travelMv]. Replaces the travel/approach step. kP = 0 keeps the
-    // two-speed behaviour above.
-    double kP = 0; // mV per inch of error
-    int minMv = 0; // floor so the lift never stalls short of the target
+    // Direction-specific travel voltage (0 = use travelMv). Lets a route
+    // raise at full speed and lower gently without a PID.
+    int raiseMv = 0;
+    int lowerMv = 0;
 };
 struct State {
     Phase phase = Phase::Idle;
@@ -54,13 +52,11 @@ class Controller {
             return;
         }
         if (error * direction_ <= 0) { state_.phase = Phase::Overshot; return; }
-        if (config_.kP > 0) {
-            const double mv = std::fabs(error) * config_.kP;
-            state_.commandMv = direction_ * int(std::min(double(config_.travelMv), std::max(double(config_.minMv), mv)));
-        } else {
-            state_.commandMv = direction_ * (std::fabs(error) <= config_.approachDistanceIn ?
-                                            config_.approachMv : config_.travelMv);
-        }
+        int travel = config_.travelMv;
+        if (direction_ > 0 && config_.raiseMv > 0) travel = config_.raiseMv;
+        if (direction_ < 0 && config_.lowerMv > 0) travel = config_.lowerMv;
+        state_.commandMv = direction_ * (std::fabs(error) <= config_.approachDistanceIn ?
+                                        config_.approachMv : travel);
     }
     void cancel() {
         if (state_.active()) state_.phase = Phase::Cancelled;

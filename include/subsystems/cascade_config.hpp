@@ -38,14 +38,14 @@ inline constexpr cascade_estimation::Config encoderConfig {-1, inchesPerInputRev
 // Driver Y macro: full speed, then a fixed crawl inside approachDistanceIn.
 inline constexpr cascade_home::Config returnHomeConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
                                                        12000, 3000, 10000, 100};
-// Autonomous height requests (startMoveToHeight): proportional. Command =
-// AUTON_LIFT_KP * inches of error, never below 30% of full, never above full.
-// 1000 mV/in = full speed beyond 12 in, the 30% floor inside 3.6 in. TUNE.
-inline constexpr double AUTON_LIFT_KP = 1000; // mV per inch
-inline constexpr int AUTON_LIFT_MIN_MV = 3600; // 30% of 12000
-inline constexpr cascade_home::Config autonomousHeightConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
+// Autonomous height requests (startMoveToHeight): constant speed, no
+// approach crawl. Raise at 100%, lower at 40%; HOLD brake mode (cascade.cpp)
+// keeps the height once inside tolerance.
+inline constexpr int AUTON_LIFT_RAISE_MV = 12000; // 100%
+inline constexpr int AUTON_LIFT_LOWER_MV = 4800; // 40%
+inline constexpr cascade_home::Config autonomousHeightConfig {encoderConfig.bottomHeightIn, 0.5, 0.0,
                                                              12000, 3000, 10000, 100,
-                                                             AUTON_LIFT_KP, AUTON_LIFT_MIN_MV};
+                                                             AUTON_LIFT_RAISE_MV, AUTON_LIFT_LOWER_MV};
 constexpr bool validPorts() {
     const std::array<int, 13> ports {
         drive_bringup::physicalPort(drive_bringup::leftPorts[0]),
