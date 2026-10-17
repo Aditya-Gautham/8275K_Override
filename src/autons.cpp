@@ -284,20 +284,20 @@ void swingBenchmark() {
 void soloAWP() {
     startPose(5, -14.5, 180);
     distanceOdom.syncToPods();
-    cascade_bringup::startMoveToHeight(11.5); // raise preload while driving
+    cascade_bringup::startMoveToHeight(10); // raise preload while driving
     chassis.moveToPoint(6, -10, 1500, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
     // backward to the first goal, score preload
     chassis.turnToPoint(20, -2, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
     chassis.moveToPoint(20, -2, 650, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(6);
+    cascade_bringup::startMoveToHeight(5.5);
     pros::delay(300);
     manualClaw.open();
     pros::delay(150); // score preload
     // move away, lower for the first pin-cone pickup
     chassis.moveToPoint(12, -7, 1500, {.minSpeed = 30, .earlyExitRange = 2});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(3.5);
+    cascade_bringup::startMoveToHeight(3);
     // backward to the first pin cone combo, swing onto it, grab
     chassis.turnToPoint(18, -13, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
     chassis.moveToPoint(18, -13, 1400, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
@@ -309,6 +309,8 @@ void soloAWP() {
     pros::delay(150);
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(18);
+    chassis.waitUntilDone();
+    distanceOdom.syncToPods();
     //chassis.turnToPoint(12, -8, 1500, {.minSpeed = 20, .earlyExitRange = 3});
     chassis.moveToPoint(12.5, -8.5, 1500, {.minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
     // backward to the first goal again, score the combo
@@ -325,8 +327,8 @@ void soloAWP() {
     chassis.moveToPoint(-12, -9, 1500, {.minSpeed = 15, .earlyExitRange = 4, .pidSelector = 1});
     cascade_bringup::startMoveToHeight(3.5);
     // backward to the second pin cone combo, swing onto it, grab
-    chassis.turnToPoint(-17.25, -13, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 3});
-    chassis.moveToPoint(-17.25, -13, 1400, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
+    chassis.turnToPoint(-17.75, -13, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 3});
+    chassis.moveToPoint(-17.75, -13, 1400, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
     chassis.swingToHeading(0, DriveSide::RIGHT, 450, {.minSpeed = 50});
     chassis.waitUntilDone();
     pros::delay(150);
