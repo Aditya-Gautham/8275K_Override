@@ -119,17 +119,17 @@ int main() {
     assert(lift.state().phase == Phase::TimedOut && lift.state().commandMv == 0);
     // Proportional autonomous mode: kP * error clamped to [minMv, travelMv].
     auto pConfig = cascade_bringup::autonomousHeightConfig; pConfig.targetHeightIn = 20;
-    assert(pConfig.kP == 2000 && pConfig.minMv == 4800);
+    assert(pConfig.kP == 1000 && pConfig.minMv == 3600);
     Controller prop(pConfig);
-    step(prop, 0, 10, true); // 10 in away: 20000 clamps to full
+    step(prop, 0, 5, true); // 15 in away: 15000 clamps to full
     assert(prop.state().commandMv == 12000);
-    step(prop, 100, 16); // 4 in away: 8000
+    step(prop, 100, 12); // 8 in away: 8000
     assert(prop.state().commandMv == 8000);
-    step(prop, 200, 19); // 1 in away: 2000 raised to the 40% floor
-    assert(prop.state().commandMv == 4800);
+    step(prop, 200, 19); // 1 in away: 1000 raised to the 30% floor
+    assert(prop.state().commandMv == 3600);
     step(prop, 300, 19.6); // inside tolerance: done, zero
     assert(prop.state().phase == Phase::Completed && prop.state().commandMv == 0);
     step(prop, 400, 25, true); // from above: same shape, lowering
-    assert(prop.state().commandMv == -10000);
+    assert(prop.state().commandMv == -5000);
     std::puts("Cascade Y home: target, approach, manual/disable, timeout and feedback faults: PASS");
 }

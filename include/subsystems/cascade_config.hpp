@@ -39,10 +39,10 @@ inline constexpr cascade_estimation::Config encoderConfig {-1, inchesPerInputRev
 inline constexpr cascade_home::Config returnHomeConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
                                                        12000, 3000, 10000, 100};
 // Autonomous height requests (startMoveToHeight): proportional. Command =
-// AUTON_LIFT_KP * inches of error, never below 40% of full, never above full.
-// 2000 mV/in = full speed beyond 6 in, the 40% floor inside 2.4 in. TUNE.
-inline constexpr double AUTON_LIFT_KP = 2000; // mV per inch
-inline constexpr int AUTON_LIFT_MIN_MV = 4800; // 40% of 12000
+// AUTON_LIFT_KP * inches of error, never below 30% of full, never above full.
+// 1000 mV/in = full speed beyond 12 in, the 30% floor inside 3.6 in. TUNE.
+inline constexpr double AUTON_LIFT_KP = 1000; // mV per inch
+inline constexpr int AUTON_LIFT_MIN_MV = 3600; // 30% of 12000
 inline constexpr cascade_home::Config autonomousHeightConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
                                                              12000, 3000, 10000, 100,
                                                              AUTON_LIFT_KP, AUTON_LIFT_MIN_MV};
