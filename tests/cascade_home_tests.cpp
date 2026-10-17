@@ -18,8 +18,13 @@ void step(Controller& c, uint32_t now, double height, bool request = false,
     c.update(now, enabled, manual, request, reading(now, height));
 }
 int main() {
-    const auto config = cascade_bringup::returnHomeConfig;
-    assert(config.targetHeightIn == 6 && config.toleranceIn == 0.5);
+    // The robot's home target is the measured bottom height; the controller
+    // logic below is exercised at the historical 6 in target so the step
+    // table reads the same as when it was written.
+    assert(cascade_bringup::returnHomeConfig.targetHeightIn == cascade_bringup::encoderConfig.bottomHeightIn);
+    auto config = cascade_bringup::returnHomeConfig;
+    config.targetHeightIn = 6;
+    assert(config.toleranceIn == 0.5 && config.approachDistanceIn == 3);
     Controller c(config);
     step(c, 0, 30, true);
     assert(c.state().active() && c.state().commandMv == -12000);

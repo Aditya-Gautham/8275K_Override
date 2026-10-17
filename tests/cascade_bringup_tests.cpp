@@ -65,12 +65,13 @@ void testEncoder() {
     assert(e.state().reference == cascade_estimation::ReferenceStatus::Pending);
     e.update({20, 900, true, true, false});
     assert(e.state().referenceValid && e.state().externalDegrees == 0);
+    const double sign = cb::encoderConfig.externalSign; // -1 on the rebuilt lift
     e.update({120, 1620, true, true, false});
-    assert(e.state().externalDegrees == 720);
-    assert(e.state().externalDegrees / cb::inputRevolutionsPerOutput == 360);
+    assert(e.state().externalDegrees == 720 * sign);
+    assert(e.state().externalDegrees / cb::inputRevolutionsPerOutput == 360 * sign);
     assert(e.state().geometryValid && e.state().heightValid && e.state().extensionValid);
     e.update({220, 540, true, true, false});
-    assert(e.state().externalDegrees == -360);
+    assert(e.state().externalDegrees == -360 * sign);
     e.update({230, 0, false, false, false});
     assert(e.state().reference == cascade_estimation::ReferenceStatus::Lost);
     e.update({240, 540, true, true, false});
