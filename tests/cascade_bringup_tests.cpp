@@ -13,39 +13,39 @@ void expect(const Controller& controller, std::array<int, 3> voltages) {
 }
 void testControl() {
     Controller c(cascade_bringup::initialReversals);
-    assert((c.state().reversed == std::array<bool, 3> {false, true, false}));
+    assert((c.state().reversed == std::array<bool, 3> {true, true, false}));
     DriverInputs i;
     i.enabled = i.positive = true;
     c.update(i);
-    expect(c, {12000, -12000, 12000});
+    expect(c, {-12000, -12000, 12000});
     i.positive = false; i.negative = true;
     c.update(i);
-    expect(c, {-12000, 12000, -12000});
+    expect(c, {12000, 12000, -12000});
     i.positive = true;
     c.update(i);
     expect(c, {0, 0, 0});
     c.update({true});
     expect(c, {0, 0, 0});
     c.update({true, true});
-    expect(c, {12000, -12000, 12000});
+    expect(c, {-12000, -12000, 12000});
     c.update({true, false, true});
-    expect(c, {-12000, 12000, -12000});
+    expect(c, {12000, 12000, -12000});
     c.stop();
     expect(c, {0, 0, 0});
     assert(!c.state().enabled);
     c.update({false, true});
     expect(c, {0, 0, 0});
     c.update({true, true});
-    expect(c, {12000, -12000, 12000});
+    expect(c, {-12000, -12000, 12000});
 }
 
 void testFixedDirections() {
     Controller c(cascade_bringup::initialReversals);
     for (int trial = 0; trial < 100; ++trial) {
         c.update({true, true});
-        expect(c, {12000, -12000, 12000});
+        expect(c, {-12000, -12000, 12000});
         c.update({true, false, true});
-        expect(c, {-12000, 12000, -12000});
+        expect(c, {12000, 12000, -12000});
         c.stop();
         expect(c, {0, 0, 0});
         assert(c.state().reversed == cascade_bringup::initialReversals);
@@ -83,7 +83,7 @@ void testEncoder() {
     // Encoder faults have no route into manual motor commands.
     Controller c(cb::initialReversals);
     c.update({true, true});
-    expect(c, {12000, -12000, 12000});
+    expect(c, {-12000, -12000, 12000});
 }
 
 void testMeasuredHeight() {

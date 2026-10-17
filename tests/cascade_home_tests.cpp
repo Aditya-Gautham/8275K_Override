@@ -80,9 +80,9 @@ int main() {
     assert(rollover.state().phase == Phase::TimedOut);
     cascade_manual::Controller motors(cascade_bringup::initialReversals);
     motors.setVoltage(-3000);
-    assert((motors.state().commandMv == std::array<int, 3>{-3000, 3000, -3000}));
+    assert((motors.state().commandMv == std::array<int, 3>{3000, 3000, -3000}));
     motors.setVoltage(15000);
-    assert((motors.state().commandMv == std::array<int, 3>{12000, -12000, 12000}));
+    assert((motors.state().commandMv == std::array<int, 3>{-12000, -12000, 12000}));
     motors.stop();
     assert((motors.state().commandMv == std::array<int, 3>{0, 0, 0}));
 
