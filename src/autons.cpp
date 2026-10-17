@@ -42,7 +42,7 @@ bool routeReady() {
 // Solo AWP (and the mirrored Elims) are written in a frame whose origin is
 // 48 in south of field center: field y = route y - 48. The wall localizer
 // works in the field frame, so a reset converts the pose, corrects it from
-// the walls, and converts it back. Takes ~200 ms (5 samples x 4 sensors);
+// the walls, and converts it back. Takes ~80 ms (3 samples x 10 ms x 4 sensors);
 // call it only while the robot is stationary.
 constexpr float ROUTE_FRAME_Y_OFFSET = -48; // field y = route y + this
 constexpr float WALL_RESET_MAX_CORRECTION = 6; // in; a bigger jump is a bad reading, not drift
@@ -60,7 +60,7 @@ int wallReset() {
     if (!motiontest::allowed()) return 0;
     const lemlib::Pose before = chassis.getPose();
     chassis.setPose(before.x, before.y + ROUTE_FRAME_Y_OFFSET, before.theta);
-    const int axes = wallloc::resetFromWalls(wallloc::ALL_SENSORS, ROUTE_RESET_MAX_INCIDENCE);
+    const int axes = wallloc::resetFromWalls(wallloc::ALL_SENSORS, ROUTE_RESET_MAX_INCIDENCE, 3, 10);
     lemlib::Pose after = chassis.getPose();
     after.y -= ROUTE_FRAME_Y_OFFSET;
     const float dx = after.x - before.x, dy = after.y - before.y;
@@ -304,7 +304,7 @@ void soloAWP() {
     chassis.swingToHeading(0, DriveSide::LEFT, 450, {.minSpeed = 60});
     chassis.waitUntilDone();
     pros::delay(100);
-    wallReset(); // ~200 ms: back sensor sees the south wall here
+    wallReset(); // ~80 ms: back sensor sees the south wall (Y), right sensor the east wall (X)
     manualClaw.close(); // grab the combo
     pros::delay(150);
     cascade_bringup::stop();
@@ -330,7 +330,7 @@ void soloAWP() {
     chassis.swingToHeading(0, DriveSide::RIGHT, 450, {.minSpeed = 50});
     chassis.waitUntilDone();
     pros::delay(150);
-    wallReset(); // ~200 ms, same wall
+    wallReset(); // ~80 ms: back sensor south wall (Y), left sensor west wall (X)
     manualClaw.close(); // grab the combo
     cascade_bringup::stop();
     pros::delay(100);
