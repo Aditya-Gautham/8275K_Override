@@ -38,6 +38,35 @@ bool waitAuton(unsigned durationMs) {
 bool routeReady() {
     return !routeFault.load() && robot::navigationReady() && robot::autonomousEnabled();
 }
+
+// Solo AWP (and the mirrored Elims) are written in a frame whose origin is
+// 48 in south of field center: field y = route y - 48. The wall localizer
+// works in the field frame, so a reset converts the pose, corrects it from
+// the walls, and converts it back. Takes ~200 ms (5 samples x 4 sensors);
+// call it only while the robot is stationary.
+constexpr float ROUTE_FRAME_Y_OFFSET = -48; // field y = route y + this
+constexpr float WALL_RESET_MAX_CORRECTION = 6; // in; a bigger jump is a bad reading, not drift
+
+/** Wall reset in the route frame. Returns axes corrected (0, 1 or 2); a
+ * correction larger than WALL_RESET_MAX_CORRECTION is rejected and the
+ * pose is left as it was. */
+int wallReset() {
+    if (!motiontest::allowed()) return 0;
+    const lemlib::Pose before = chassis.getPose();
+    chassis.setPose(before.x, before.y + ROUTE_FRAME_Y_OFFSET, before.theta);
+    const int axes = wallloc::resetFromWalls();
+    lemlib::Pose after = chassis.getPose();
+    after.y -= ROUTE_FRAME_Y_OFFSET;
+    const float dx = after.x - before.x, dy = after.y - before.y;
+    if (axes == 0 || std::hypot(dx, dy) > WALL_RESET_MAX_CORRECTION) {
+        chassis.setPose(before.x, before.y, before.theta);
+        std::printf("WALL RESET skipped: axes=%d dx=%.1f dy=%.1f\n", axes, dx, dy);
+        return 0;
+    }
+    chassis.setPose(after.x, after.y, after.theta);
+    std::printf("WALL RESET axes=%d dx=%.1f dy=%.1f\n", axes, dx, dy);
+    return axes;
+}
 }
 
 /**
@@ -267,7 +296,9 @@ void soloAWP() {
     chassis.turnToPoint(18, -13, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
     chassis.moveToPoint(18, -13, 1400, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
     chassis.swingToHeading(0, DriveSide::LEFT, 450, {.minSpeed = 60});
-    pros::delay(300);
+    chassis.waitUntilDone();
+    pros::delay(100);
+    wallReset(); // ~200 ms: back sensor sees the south wall here
     manualClaw.close(); // grab the combo
     pros::delay(150);
     cascade_bringup::stop();
@@ -291,7 +322,9 @@ void soloAWP() {
     chassis.turnToPoint(-17.25, -13, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 3});
     chassis.moveToPoint(-17.25, -13, 1400, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
     chassis.swingToHeading(0, DriveSide::RIGHT, 450, {.minSpeed = 50});
-    pros::delay(350);
+    chassis.waitUntilDone();
+    pros::delay(150);
+    wallReset(); // ~200 ms, same wall
     manualClaw.close(); // grab the combo
     cascade_bringup::stop();
     pros::delay(100);
