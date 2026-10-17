@@ -39,10 +39,10 @@ inline constexpr cascade_estimation::Config encoderConfig {-1, inchesPerInputRev
 inline constexpr cascade_home::Config returnHomeConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
                                                        12000, 3000, 10000, 100};
 // Autonomous height requests (startMoveToHeight): constant speed, no
-// approach crawl. Raise at 100%, lower at 40%; HOLD brake mode (cascade.cpp)
+// approach crawl. Raise at 70%, lower at 15%; HOLD brake mode (cascade.cpp)
 // keeps the height once inside tolerance.
-inline constexpr int AUTON_LIFT_RAISE_MV = 12000; // 100%
-inline constexpr int AUTON_LIFT_LOWER_MV = 4800; // 40%
+inline constexpr int AUTON_LIFT_RAISE_MV = 8400; // 70%
+inline constexpr int AUTON_LIFT_LOWER_MV = 1800; // 15%
 inline constexpr cascade_home::Config autonomousHeightConfig {encoderConfig.bottomHeightIn, 0.5, 0.0,
                                                              12000, 3000, 10000, 100,
                                                              AUTON_LIFT_RAISE_MV, AUTON_LIFT_LOWER_MV};

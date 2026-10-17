@@ -119,18 +119,18 @@ int main() {
     assert(lift.state().phase == Phase::TimedOut && lift.state().commandMv == 0);
     // Autonomous mode: raise at 100%, lower at 40%, no approach crawl.
     auto aConfig = cascade_bringup::autonomousHeightConfig; aConfig.targetHeightIn = 20;
-    assert(aConfig.raiseMv == 12000 && aConfig.lowerMv == 4800 && aConfig.approachDistanceIn == 0);
+    assert(aConfig.raiseMv == 8400 && aConfig.lowerMv == 1800 && aConfig.approachDistanceIn == 0);
     Controller auton(aConfig);
-    step(auton, 0, 5, true); // far below: full
-    assert(auton.state().commandMv == 12000);
-    step(auton, 100, 19); // 1 in below: still full (no crawl zone)
-    assert(auton.state().commandMv == 12000);
+    step(auton, 0, 5, true); // far below: 70%
+    assert(auton.state().commandMv == 8400);
+    step(auton, 100, 19); // 1 in below: still 70% (no crawl zone)
+    assert(auton.state().commandMv == 8400);
     step(auton, 200, 19.6); // inside tolerance: done, zero (HOLD keeps it)
     assert(auton.state().phase == Phase::Completed && auton.state().commandMv == 0);
-    step(auton, 300, 30, true); // from above: 40% down
-    assert(auton.state().commandMv == -4800);
-    step(auton, 400, 21); // 1 in above: still 40%
-    assert(auton.state().commandMv == -4800);
+    step(auton, 300, 30, true); // from above: 15% down
+    assert(auton.state().commandMv == -1800);
+    step(auton, 400, 21); // 1 in above: still 15%
+    assert(auton.state().commandMv == -1800);
     step(auton, 500, 20.2);
     assert(auton.state().phase == Phase::Completed && auton.state().commandMv == 0);
     std::puts("Cascade Y home: target, approach, manual/disable, timeout and feedback faults: PASS");
