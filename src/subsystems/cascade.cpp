@@ -45,7 +45,12 @@ bool startupPositionZeroed = false; // one successful device reset per program r
 bool autonomousEnabled() { return robot::autonomousEnabled(); } // field or SELECT-tab test run
 
 void apply(const cascade_manual::State& state) {
-    for (unsigned i = 0; i < 3; ++i) motors[i].move_voltage(state.commandMv[i]);
+    // Zero command = hold position (brake mode is HOLD): the lift stays where
+    // the last move or macro left it instead of sagging under the load.
+    for (unsigned i = 0; i < 3; ++i) {
+        if (state.commandMv[i] == 0) motors[i].brake();
+        else motors[i].move_voltage(state.commandMv[i]);
+    }
 }
 
 void sample() {
@@ -142,7 +147,7 @@ void initialize() {
     static bool initialized = false;
     if (initialized) return;
     initialized = true;
-    for (auto& motor : motors) motor.set_brake_mode(pros::MotorBrake::coast);
+    for (auto& motor : motors) motor.set_brake_mode(pros::MotorBrake::hold); // hold height at zero command
     stop();
     estimator.initializeAtBottom(); // start fully down; sampler resets P10 once before referencing
     sample();
