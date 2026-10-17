@@ -327,6 +327,12 @@ MotionResult runMotion(const MotionRequest& request) {
     if (row.exit == Exit::Running) row.exit = Exit::ExecutionFault;
     row.positionError = !angularOnly(request.kind) ? std::hypot(request.target.x - row.end.x, request.target.y - row.end.y) : NAN;
     row.headingError = wrappedError(request.kind != Kind::Point ? request.target.heading : row.start.heading, row.end.heading);
+    // One human-readable line per motion over USB (`pros terminal`): what it
+    // aimed at, where it ended (route frame), the errors and how it exited.
+    std::printf("MOTION %02d %-5s target (%.1f, %.1f, %.0f)  end (%.1f, %.1f, %.0f)  err %.1f in %+.1f deg  %s %ums\n",
+                request.id, kindName(request.kind), request.target.x, request.target.y, request.target.heading,
+                row.end.x, row.end.y, row.end.heading, row.positionError, row.headingError,
+                exitName(row.exit), row.elapsedMs);
     if (request.kind == Kind::Pose) {
         auton_geometry::reportClaw(row);
     }
