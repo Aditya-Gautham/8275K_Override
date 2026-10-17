@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <atomic>
 
 #include "main.h"
@@ -64,13 +65,24 @@ int wallReset() {
     lemlib::Pose after = chassis.getPose();
     after.y -= ROUTE_FRAME_Y_OFFSET;
     const float dx = after.x - before.x, dy = after.y - before.y;
+    // one status per sensor (F B L R) so a skipped or one-axis reset says why:
+    // OK, --=disabled, N/A=no reading, RNG, CONF, ANG=too oblique, TOG=toggle,
+    // OBS=loader, GOAL=goal shadow, OFF=raycast missed the field
+    char why[64] = "";
+    for (int i = 0; i < cfg::DS_COUNT; i++) {
+        const wallloc::Observation o = wallloc::observe(cfg::DISTANCE_SENSORS[i], robot::distanceSensor(i),
+                                                        before.x, before.y + ROUTE_FRAME_Y_OFFSET, before.theta,
+                                                        ROUTE_RESET_MAX_INCIDENCE);
+        std::snprintf(why + std::strlen(why), sizeof(why) - std::strlen(why), " %s=%s/%.0f",
+                      cfg::DISTANCE_SENSOR_NAMES[i], wallloc::statusLabel(o.status), o.measured);
+    }
     if (axes == 0 || std::hypot(dx, dy) > WALL_RESET_MAX_CORRECTION) {
         chassis.setPose(before.x, before.y, before.theta);
-        std::printf("WALL RESET skipped: axes=%d dx=%.1f dy=%.1f\n", axes, dx, dy);
+        std::printf("WALL RESET skipped: axes=%d dx=%.1f dy=%.1f hdg=%.0f%s\n", axes, dx, dy, before.theta, why);
         return 0;
     }
     chassis.setPose(after.x, after.y, after.theta);
-    std::printf("WALL RESET axes=%d dx=%.1f dy=%.1f\n", axes, dx, dy);
+    std::printf("WALL RESET axes=%d dx=%.1f dy=%.1f hdg=%.0f%s\n", axes, dx, dy, before.theta, why);
     return axes;
 }
 }
