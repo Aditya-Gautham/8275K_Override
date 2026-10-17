@@ -715,8 +715,8 @@ void drawCascade() {
               cascade_bringup::referenceName(lift.encoder.reference), lift.encoder.speedIps);
     else label(8, 191, COL_WARN, "Reference: %s | speed: UNKNOWN",
                cascade_bringup::referenceName(lift.encoder.reference));
-    label(8, 207, COL_TEXT, "Y: %s | target 6.0 +/-0.5 in",
-          cascade_home::phaseName(lift.returnHome.phase));
+    label(8, 207, COL_TEXT, "Y: %s | target %.1f +/-%.1f in", cascade_home::phaseName(lift.returnHome.phase),
+          cascade_bringup::returnHomeConfig.targetHeightIn, cascade_bringup::returnHomeConfig.toleranceIn);
     if (robot::autonomousEnabled() && lift.autonomousStartRejected)
         label(8, 223, COL_BAD, "Auton lift: START REJECTED (drive independent)");
     else if (robot::autonomousEnabled() && lift.autonomousHeight.phase != cascade_home::Phase::Idle)

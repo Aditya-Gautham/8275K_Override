@@ -88,25 +88,26 @@ void testEncoder() {
 
 void testMeasuredHeight() {
     namespace cb = cascade_bringup;
+    // 2026-10-17 calibration: P10 counts negative while rising.
+    const double b0 = cb::bottomHeightIn;
     cascade_estimation::Estimator e(cb::encoderConfig);
     e.initializeAtBottom();
-    e.update({10, 255.8, true, true, false});
+    e.update({10, 0, true, true, false});
     assert(e.state().externalDegrees == 0);
-    assert(e.state().extensionIn == 0 && e.state().heightIn == 6);
-    e.update({110, 1598.4, true, true, false});
-    assert(std::fabs(e.state().externalDegrees - 1342.6) < 1e-9);
-    assert(std::fabs(e.state().extensionIn - 30) < 1e-9);
-    assert(std::fabs(e.state().heightIn - 36) < 1e-9);
+    assert(e.state().extensionIn == 0 && e.state().heightIn == b0);
+    e.update({110, -cb::topInputDegrees, true, true, false});
+    assert(std::fabs(e.state().externalDegrees - cb::topInputDegrees) < 1e-9);
+    assert(std::fabs(e.state().heightIn - cb::topHeightIn) < 1e-6);
     assert(e.state().speedValid);
-    e.update({210, 255.8 + 1342.6 / 2, true, true, false});
-    assert(std::fabs(e.state().heightIn - 20) < 1e-9); // compensated prediction, not measured
-    e.update({310, 255.8, true, true, false});
-    assert(std::fabs(e.state().heightIn - 6) < 1e-9);
+    e.update({210, -cb::midInputDegrees, true, true, false});
+    assert(std::fabs(e.state().heightIn - cb::midHeightIn) < 1e-6); // the mid point is exact by construction
+    e.update({310, 0, true, true, false});
+    assert(std::fabs(e.state().heightIn - b0) < 1e-9);
     e.initializeAtBottom();
     e.update({320, 7000, true, true, false});
-    assert(e.state().heightIn == 6); // a different raw startup reading still zeros extension
-    e.update({420, 7000 - 100, true, true, false});
-    assert(e.state().extensionIn < 0 && e.state().heightIn < 6);
+    assert(e.state().heightIn == b0); // a different raw startup reading still zeros extension
+    e.update({420, 7000 + 100, true, true, false}); // raw up = carriage down
+    assert(e.state().extensionIn < 0 && e.state().heightIn < b0);
     e.update({430, 0, false, false, false});
     assert(!e.state().heightValid && !std::isfinite(e.state().heightIn));
     e.update({440, 7000, true, true, false});
@@ -119,28 +120,29 @@ void testMeasuredHeight() {
 
 void testSlackCompensation() {
     namespace cb = cascade_bringup;
-    assert(cb::encoderConfig.extensionCompensationIn == 2.0);
+    const double b0 = cb::bottomHeightIn, comp = cb::encoderConfig.extensionCompensationIn;
+    assert(comp > 1.0 && comp < 1.5); // ~1.22 in implied by the mid point
     cascade_estimation::Estimator e(cb::encoderConfig);
     e.initializeAtBottom();
     e.update({10, 0, true, true, false});
-    const double degreesPerIn = 360 / cb::inchesPerInputRevolution;
-    e.update({110, degreesPerIn, true, true, false});
-    assert(e.state().heightIn == 6); // first inch still inside allowance
-    e.update({210, 2 * degreesPerIn, true, true, false});
-    assert(std::fabs(e.state().heightIn - 6) < 1e-9);
-    e.update({310, 3 * degreesPerIn, true, true, false});
-    assert(std::fabs(e.state().heightIn - 7) < 1e-9);
-    e.update({410, 2.5 * degreesPerIn, true, true, false});
-    assert(std::fabs(e.state().heightIn - 6.5) < 1e-9); // no fresh reverse dead zone
+    const double degreesPerIn = 360 / cb::inchesPerInputRevolution; // raw goes negative while rising
+    e.update({110, -1 * degreesPerIn, true, true, false});
+    assert(e.state().heightIn == b0); // first inch still inside allowance
+    e.update({210, -2 * degreesPerIn, true, true, false});
+    assert(std::fabs(e.state().heightIn - (b0 + 2 - comp)) < 1e-9);
+    e.update({310, -3 * degreesPerIn, true, true, false});
+    assert(std::fabs(e.state().heightIn - (b0 + 3 - comp)) < 1e-9);
+    e.update({410, -2.5 * degreesPerIn, true, true, false});
+    assert(std::fabs(e.state().heightIn - (b0 + 2.5 - comp)) < 1e-9); // no fresh reverse dead zone
     e.update({510, 0, true, true, false});
-    assert(std::fabs(e.state().heightIn - 6) < 1e-9);
+    assert(std::fabs(e.state().heightIn - b0) < 1e-9);
     auto noComp = cb::encoderConfig;
     noComp.extensionCompensationIn = 0;
     cascade_estimation::Estimator original(noComp);
     original.initializeAtBottom();
     original.update({10, 0, true, true, false});
-    original.update({110, cb::calibrationInputDeltaDegrees, true, true, false});
-    assert(std::fabs(original.state().heightIn - 38) < 1e-9);
+    original.update({110, -cb::calibrationInputDeltaDegrees, true, true, false});
+    assert(std::fabs(original.state().heightIn - (b0 + cb::calibrationHeightDeltaIn)) < 1e-9);
 }
 } // namespace
 

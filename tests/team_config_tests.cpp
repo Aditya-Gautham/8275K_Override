@@ -16,5 +16,5 @@ int main() {
     assert(cascade_bringup::validPorts());
     assert((cascade_bringup::initialReversals == std::array<bool, 3>{true, true, false}));
     assert(cascade_bringup::encoderConfig.inchesPerExternalRevolution > 0);
-    assert(cascade_bringup::encoderConfig.bottomHeightIn == 6);
+    assert(cascade_bringup::encoderConfig.bottomHeightIn == 3.8);
 }

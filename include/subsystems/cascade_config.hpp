@@ -15,19 +15,25 @@ inline constexpr std::array<bool, 3> initialReversals {true, true, false};
 inline constexpr int inputGearTeeth = 24;
 inline constexpr int outputGearTeeth = 48;
 inline constexpr double inputRevolutionsPerOutput = double(outputGearTeeth) / inputGearTeeth;
-// Operator's two-point measurement: P10 255.8 -> 1598.4 deg, height 6 -> 38 in.
-// Only the difference sets scale; absolute sensor readings are never startup offsets.
-inline constexpr double calibrationInputDeltaDegrees = 1598.4 - 255.8;
-inline constexpr double calibrationHeightDeltaIn = 38.0 - 6.0;
+// Operator's three-point measurement 2026-10-17 on the rebuilt cascade
+// (startup = fully down): 3.8 in at 0 deg, 16.9 in at -887.2 deg, 38 in at
+// -2194.6 deg. P10 counts NEGATIVE while rising (externalSign = -1).
+// The scale comes from the two upper points, because the bottom one sits
+// inside the string-slack dead zone; the slack allowance is then whatever
+// makes the mid point exact, and the bottom point lands on it too.
+inline constexpr double bottomHeightIn = 3.8;
+inline constexpr double midHeightIn = 16.9, midInputDegrees = 887.2;
+inline constexpr double topHeightIn = 38.0, topInputDegrees = 2194.6;
+inline constexpr double calibrationInputDeltaDegrees = topInputDegrees - midInputDegrees;
+inline constexpr double calibrationHeightDeltaIn = topHeightIn - midHeightIn;
 inline constexpr double inchesPerInputRevolution =
-    calibrationHeightDeltaIn * 360.0 / calibrationInputDeltaDegrees;
-// P10 increased while rising. No modeled reversal backlash.
-// Retained default: 2-inch string-slack/cascade-play allowance. The operator
-// reported estimates about 2 inches high and confirmed this correction worked.
-// Combined empirical allowance; individual sources of lost travel were not measured.
-inline constexpr double extensionCompensationIn = 2.0;
+    calibrationHeightDeltaIn * 360.0 / calibrationInputDeltaDegrees; // 5.81 in/rev
+// Slack/play allowance implied by the mid point: ~1.22 in of sensor travel
+// before the carriage reads as moving.
+inline constexpr double extensionCompensationIn =
+    midInputDegrees / 360.0 * inchesPerInputRevolution - (midHeightIn - bottomHeightIn);
 // Empirical P10-to-height scale already includes the gearing: do NOT divide by 2.
-inline constexpr cascade_estimation::Config encoderConfig {1, inchesPerInputRevolution, 6.0,
+inline constexpr cascade_estimation::Config encoderConfig {-1, inchesPerInputRevolution, bottomHeightIn,
                                                           36000, 0, true, extensionCompensationIn};
 // Provisional macro voltages; physical coast-down accuracy must be tested.
 inline constexpr cascade_home::Config returnHomeConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
