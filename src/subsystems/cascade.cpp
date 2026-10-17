@@ -21,7 +21,7 @@ pros::Rotation rotation(rotationPort);
 pros::Mutex mutex;
 cascade_manual::Controller control(initialReversals);
 cascade_home::Controller returnHome(returnHomeConfig);
-cascade_home::Controller autonomousHeight(returnHomeConfig);
+cascade_home::Controller autonomousHeight(autonomousHeightConfig);
 // One autonomous-callback producer, one persistent sampler consumer. Callbacks
 // publish values, never hold a mutex while waiting for lift travel.
 std::atomic<unsigned> heightEpoch{1}, requestedHeightEpoch{0};
@@ -93,7 +93,7 @@ void sample() {
     const bool wasActive = autonomousHeight.state().active();
     if (request) {
         activeHeightEpoch = requestedHeightEpoch.load();
-        auto config = returnHomeConfig; // Preserve the tested tolerance/approach policy.
+        auto config = autonomousHeightConfig; // proportional: see cascade_config.hpp
         config.targetHeightIn = requestedHeight.load(); config.timeoutMs = requestedTimeout.load();
         diagnostics.autonomousTargetIn = config.targetHeightIn;
         autonomousHeight = cascade_home::Controller(config);

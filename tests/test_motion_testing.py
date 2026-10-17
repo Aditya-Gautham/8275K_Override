@@ -88,7 +88,7 @@ class MotionTests(unittest.TestCase):
         for forbidden in ("mutex.take", "move_voltage", "apply(", "rotation.reset_position", "estimator.initializeAtBottom"):
             self.assertNotIn(forbidden,wait)
         sample=adapter[adapter.index("void sample()"):adapter.index("void sampleTask()")]
-        self.assertIn("auto config = returnHomeConfig",sample)
+        self.assertIn("auto config = autonomousHeightConfig",sample)
         self.assertIn("config.targetHeightIn = requestedHeight.load()",sample)
         self.assertIn("autonomousEnabled() && activeHeightEpoch == heightEpoch.load()",sample)
         self.assertLess(sample.index("apply(diagnostics.control)"),sample.index("heightPhase.store"))

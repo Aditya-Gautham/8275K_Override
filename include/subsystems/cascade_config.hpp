@@ -35,9 +35,17 @@ inline constexpr double extensionCompensationIn =
 // Empirical P10-to-height scale already includes the gearing: do NOT divide by 2.
 inline constexpr cascade_estimation::Config encoderConfig {-1, inchesPerInputRevolution, bottomHeightIn,
                                                           36000, 0, true, extensionCompensationIn};
-// Provisional macro voltages; physical coast-down accuracy must be tested.
+// Driver Y macro: full speed, then a fixed crawl inside approachDistanceIn.
 inline constexpr cascade_home::Config returnHomeConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
                                                        12000, 3000, 10000, 100};
+// Autonomous height requests (startMoveToHeight): proportional. Command =
+// AUTON_LIFT_KP * inches of error, never below 40% of full, never above full.
+// 2000 mV/in = full speed beyond 6 in, the 40% floor inside 2.4 in. TUNE.
+inline constexpr double AUTON_LIFT_KP = 2000; // mV per inch
+inline constexpr int AUTON_LIFT_MIN_MV = 4800; // 40% of 12000
+inline constexpr cascade_home::Config autonomousHeightConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
+                                                             12000, 3000, 10000, 100,
+                                                             AUTON_LIFT_KP, AUTON_LIFT_MIN_MV};
 constexpr bool validPorts() {
     const std::array<int, 13> ports {
         drive_bringup::physicalPort(drive_bringup::leftPorts[0]),
