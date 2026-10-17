@@ -46,6 +46,12 @@ bool routeReady() {
 // call it only while the robot is stationary.
 constexpr float ROUTE_FRAME_Y_OFFSET = -48; // field y = route y + this
 constexpr float WALL_RESET_MAX_CORRECTION = 6; // in; a bigger jump is a bad reading, not drift
+// The localizer ray-casts from the sensor at the real heading, so a crooked
+// robot is handled geometrically (not just a cosine). What limits it is the
+// incidence gate: the default 10 deg would reject a robot 25 deg off after a
+// chained swing, so route resets accept up to 30 deg. Noise grows with the
+// angle (cfg::R_PER_DEG), and the 6 in guard above catches anything silly.
+constexpr float ROUTE_RESET_MAX_INCIDENCE = 30; // deg
 
 /** Wall reset in the route frame. Returns axes corrected (0, 1 or 2); a
  * correction larger than WALL_RESET_MAX_CORRECTION is rejected and the
@@ -54,7 +60,7 @@ int wallReset() {
     if (!motiontest::allowed()) return 0;
     const lemlib::Pose before = chassis.getPose();
     chassis.setPose(before.x, before.y + ROUTE_FRAME_Y_OFFSET, before.theta);
-    const int axes = wallloc::resetFromWalls();
+    const int axes = wallloc::resetFromWalls(wallloc::ALL_SENSORS, ROUTE_RESET_MAX_INCIDENCE);
     lemlib::Pose after = chassis.getPose();
     after.y -= ROUTE_FRAME_Y_OFFSET;
     const float dx = after.x - before.x, dy = after.y - before.y;
