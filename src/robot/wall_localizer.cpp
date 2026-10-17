@@ -213,7 +213,7 @@ Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* senso
     return good;
 }
 
-int resetFromWalls(uint8_t mask, float maxIncidenceDeg) {
+int resetFromWalls(uint8_t mask, float maxIncidenceDeg, int samples, int periodMs) {
     if (!robot::navigationReady() || !robot::wallResetsConfigured()) return 0;
     const lemlib::Pose pose = chassis.getPose();
 
@@ -223,7 +223,7 @@ int resetFromWalls(uint8_t mask, float maxIncidenceDeg) {
     for (int i = 0; i < cfg::DS_COUNT; i++) {
         if (!(mask & maskOf(i))) continue;
         Observation o = observeMedian(cfg::DISTANCE_SENSORS[i], robot::distanceSensor(i), pose.x,
-                                      pose.y, pose.theta, maxIncidenceDeg);
+                                      pose.y, pose.theta, maxIncidenceDeg, samples, periodMs);
         if (!o.ok()) continue;
         const float w = 1.0f / (o.sigma * o.sigma);
         const int axis = o.isX ? 0 : 1;

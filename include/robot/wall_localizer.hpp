@@ -88,9 +88,12 @@ inline constexpr uint8_t ALL_SENSORS = 0xFF;
  * axis-isolated (heading is never touched; that belongs to the IMU).
  *
  * @param mask which sensors to use, e.g. maskOf(cfg::DS_LEFT) | maskOf(cfg::DS_BACK)
+ * @param samples / periodMs median window per sensor (5 x 12 ms by default;
+ *        routes use 3 x 10 ms to keep the pause short)
  * @return number of axes actually corrected (0, 1 or 2)
  */
 int resetFromWalls(uint8_t mask = ALL_SENSORS,
-                   float maxIncidenceDeg = cfg::RESET_MAX_INCIDENCE);
+                   float maxIncidenceDeg = cfg::RESET_MAX_INCIDENCE,
+                   int samples = 5, int periodMs = 12);
 
 } // namespace wallloc
