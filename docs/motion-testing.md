@@ -299,3 +299,39 @@ controller-wireless transfer/backfill. No automatic flash/commit/push.
 Existing LemLib/team license/source credits remain. This test framework and
 outside suggestions require student understanding/adaptation; no physical trials,
 participants, dates or student conclusions have been fabricated.
+
+## Imported AWP branch integration
+
+The operator's current `elims()` adapts the route from team commit `b579803`
+("three pin two goal kind of working"). After restoring the first Codex-compatible
+import, the operator coarse-tuned the current route. Earlier operator edits remain
+recoverable in commit `c85c723`. Route targets, speed floors, lift targets and
+timeouts are retained as authored; this label is not independent accuracy evidence.
+`soloAWP()` shares that body so the Solo
+AWP selector no longer invokes an empty placeholder. Both slots execute through
+the persistent autonomous worker, with log seed `(-6.375, -14.5, 180)` matching the
+route's explicit odometry reset. The default remains the existing Elims slot.
+The remote branch's setup-jig/ZERO behavior is not imported.
+
+`turnToPoint()` uses the team's adapter from that commit: calculate the bearing
+from current odometry, add 180 degrees for a reverse approach, then delegate to
+the owned `turnToHeading()` controller. This removes the old competing direct
+motor writer and temporary asynchronous task. Direction, PID selector, command
+limits, timeout and early-exit range pass through; existing PID gains are unchanged.
+The adapter uses a fixed bearing during each in-place turn, as on the source branch.
+
+Host regressions verify that the log seed matches the current route and exercise
+cardinal/reverse bearings, selector forwarding, timeout,
+cancellation, invalid feedback and output ownership. No distance reset, secondary
+distance odometry, setup UI, driver behavior or mechanism calibration is enabled
+or changed by this adaptation. Physical route accuracy/clearance and match-time
+completion remain unverified on this branch; compilation is not physical acceptance.
+
+Route waits retain their nominal durations but check autonomous ownership every
+10 ms; pneumatic writes also check ownership so disable/cancellation cannot leave
+a delayed claw action executing in driver control. This is not physical jaw feedback.
+The operator explicitly confirmed keeping the imported 3.5-inch pickup targets,
+despite our configured 6-inch bottom reference. They are intentional commands,
+not new calibration measurements; no physical clearance validation is claimed.
+Timeout budgets are not predicted physical durations: motions can exit sooner,
+but completion within match autonomous remains unverified on this branch.

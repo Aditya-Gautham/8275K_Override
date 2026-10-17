@@ -150,6 +150,7 @@ class MotionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output=Path(directory)/"motion-tests"
             files=["tests/motion_control_tests.cpp","src/lemlib/chassis/motions/moveToPoint.cpp",
+                   "src/lemlib/chassis/motions/turnToPoint.cpp",
                    "src/lemlib/chassis/motions/turnToHeading.cpp","src/lemlib/chassis/motions/swingToHeading.cpp","src/lemlib/chassis/motions/moveToPose.cpp","src/lemlib/pid.cpp","src/lemlib/util.cpp",
                    "src/lemlib/pose.cpp","src/lemlib/exitcondition.cpp","src/lemlib/timer.cpp"]
             subprocess.run(["clang++","-std=c++20","-Wall","-Wextra","-Werror","-Wno-unused-variable","-Wno-unused-but-set-variable",

@@ -41,6 +41,42 @@ bool writeOutput(float left,float right,float error,float heading) {
 }
 void stopOutput() { fixture::left=fixture::right=0; if(fixture::stopAckFailure) finish(Exit::ExecutionFault); }
 }
+void testPointFacingTurn(lemlib::Chassis& c) {
+    using motiontest::Exit;
+    for (const auto point : {lemlib::Pose{0,10,0}, lemlib::Pose{10,0,90},
+                             lemlib::Pose{0,-10,180}, lemlib::Pose{-10,0,270}}) {
+        for (bool forwards : {true,false}) {
+            fixture::reset(); fixture::directCall=true;
+            lemlib::TurnToPointParams p;
+            p.forwards=forwards; p.direction=lemlib::AngularDirection::CCW_COUNTERCLOCKWISE;
+            p.maxSpeed=70; p.minSpeed=10; p.earlyExitRange=3; p.pidSelector=3;
+            c.turnToPoint(point.x,point.y,650,p);
+            assert(fixture::intercepted==1 && fixture::writes==0 && !c.locked);
+            const auto& request=fixture::captured;
+            const float expected=std::fmod(point.theta+(forwards?0:180),360);
+            assert(std::fabs(request.target.heading-expected)<0.001f);
+            assert(request.kind==motiontest::Kind::Turn && request.timeoutMs==650);
+            assert(request.direction==2 && request.maxSpeed==70 && request.minSpeed==10);
+            assert(request.earlyExitRange==3 && request.pidSelector==3);
+        }
+    }
+    fixture::reset(); fixture::directCall=true; fixture::position={5,-14.5f,180};
+    c.turnToPoint(20,-2,1500,{.forwards=false});
+    assert(std::fabs(fixture::captured.target.heading-230.1944f)<0.001f);
+    fixture::reset(); fixture::directCall=true;
+    c.turnToPoint(0,10,1000,{.shortTurn=true,.pidSelector=3});
+    assert(fixture::captured.pidSelector==1);
+    fixture::reset(); c.turnToPoint(10,0,20,{},false);
+    assert(fixture::outcome==Exit::TimedOut && fixture::writes>0 && !c.locked);
+    fixture::reset(); fixture::cancelAt=30; c.turnToPoint(10,0,1000,{},false);
+    assert(fixture::outcome==Exit::Cancelled && fixture::left==0 && fixture::right==0 && !c.locked);
+    fixture::reset(); fixture::faultAt=30; c.turnToPoint(10,0,1000,{},false);
+    assert(fixture::outcome==Exit::SensorFault && fixture::left==0 && fixture::right==0);
+    fixture::reset(); fixture::enabled=false; c.turnToPoint(10,0,1000);
+    assert(fixture::writes==0);
+    fixture::reset(); c.turnToPoint(INFINITY,0,1000,{},false);
+    assert(fixture::outcome==Exit::ExecutionFault && !c.locked && fixture::left==0);
+}
 void testSwingMotion(lemlib::Chassis& c) {
     using motiontest::Exit;
     using lemlib::DriveSide;
@@ -87,7 +123,8 @@ void testPoseMotion(lemlib::Chassis& c) {
     fixture::reset();c.moveToPose(0,0.6f,1.5f,1000,{},false);
     assert(fixture::outcome==Exit::LargeSettle && fixture::now==500);
     // Cross-track error cannot disappear merely because its forward projection is zero.
-    fixture::reset();fixture::position.x=1;c.moveToPose(0,0,0,600,{},false);
+    // 4 in sits outside the team's 3 in large-settle band (motion_config::linear).
+    fixture::reset();fixture::position.x=4;c.moveToPose(0,0,0,600,{},false);
     assert(fixture::outcome==Exit::TimedOut);
     fixture::reset();c.moveToPose(0,0,90,20,{},false);
     assert(fixture::outcome==Exit::TimedOut && fixture::firstLeft>0 && fixture::firstRight<0);
@@ -112,11 +149,11 @@ void testPoseMotion(lemlib::Chassis& c) {
     assert(fixture::firstLeft>0 && fixture::firstRight>0 && fixture::outcome==Exit::TimedOut);
     // Leave a previously satisfied position window before heading arrives.
     fixture::reset();fixture::position.theta=10;
-    fixture::poseAt=[](unsigned t) { if(t>=150) fixture::position={2,0,0}; if(t>=350) fixture::position={0,0,0}; };
+    fixture::poseAt=[](unsigned t) { if(t>=150) fixture::position={4,0,0}; if(t>=350) fixture::position={0,0,0}; }; // 4 in: outside the 3 in band
     c.moveToPose(0,0,0,1000,{},false);
     assert(fixture::outcome==Exit::SmallSettle && fixture::now==450);
     // Likewise, a previously satisfied heading window must be reacquired.
-    fixture::reset();fixture::position.x=2;
+    fixture::reset();fixture::position.x=4;
     fixture::poseAt=[](unsigned t) { if(t>=150) fixture::position={0,0,10}; if(t>=350) fixture::position={0,0,0}; };
     c.moveToPose(0,0,0,1000,{},false);
     assert(fixture::outcome==Exit::SmallSettle && fixture::now==450);
@@ -175,7 +212,7 @@ int main() {
     assert(fixture::intercepted==2 && fixture::writes==0 && !c.locked);
     assert(fixture::captured.kind==motiontest::Kind::Turn && fixture::captured.target.heading==145.4915f);
     assert(fixture::captured.pidSelector==0 && fixture::captured.maxSpeed==127);
-    testClawGeometry(); testPoseMotion(c);
+    testPointFacingTurn(c); testClawGeometry(); testPoseMotion(c);
     fixture::reset(); fixture::stopAckFailure=true;c.turnToHeading(0,1000,{},false);
     assert(fixture::outcome==Exit::ExecutionFault && !c.locked);
     fixture::reset(); fixture::stopAckFailure=true;c.moveToPoint(0,24,100,{},false);
@@ -186,8 +223,9 @@ int main() {
     fixture::reset(); lemlib::TurnToHeadingParams p;p.minSpeed=5;p.earlyExitRange=10;
     c.turnToHeading(5,1000,p,false);assert(fixture::outcome==Exit::EarlyExit);
     fixture::reset(); c.moveToPoint(0,0,1000,{},false);assert(fixture::outcome==Exit::SmallSettle);
-    fixture::reset(); c.moveToPoint(0,0.6f,1000,{},false);assert(fixture::outcome==Exit::LargeSettle);
-    fixture::reset(); c.moveToPoint(0,0.9f,1000,{},false);assert(fixture::outcome==Exit::TimedOut);
+    // team bands: small 1 in, large 3 in (motion_config::linear)
+    fixture::reset(); c.moveToPoint(0,2.0f,1000,{},false);assert(fixture::outcome==Exit::LargeSettle);
+    fixture::reset(); c.moveToPoint(0,4.0f,1000,{},false);assert(fixture::outcome==Exit::TimedOut);
     fixture::reset(); c.moveToPoint(0,24,100,{},false);assert(fixture::outcome==Exit::TimedOut);
     fixture::reset(); fixture::cancelAt=30;c.turnToHeading(90,1000,{},false);
     assert(fixture::outcome==Exit::Cancelled && !c.locked && fixture::left==0 && fixture::writes==3);

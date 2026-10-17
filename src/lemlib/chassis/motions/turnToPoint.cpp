@@ -1,27 +1,26 @@
 #include <cmath>
 #include "lemlib/chassis/chassis.hpp"
 #include "lemlib/util.hpp"
-#include "robot/telemetry.hpp"
 
-/**
- * turnToPoint is an in-place turn, so the bearing to the point is fixed for
- * the whole motion. Compute it once and delegate to turnToHeading, which is
- * the motion the motion runner owns (worker thread, output ownership, RESULTS
- * row). The old standalone loop wrote the drive motors directly and was zeroed
- * every 5 ms by the runner's output task, so it never moved the robot.
- */
+// Adapted from the team's b579803 turnToPoint adapter. Preserve LemLib's
+// clockwise-positive bearing and reverse-facing convention, but delegate to
+// the owned turn controller: no competing motor writer or temporary async task.
 void lemlib::Chassis::turnToPoint(float x, float y, int timeout, TurnToPointParams params, bool async) {
-    tlm::target(x, y, NAN); // telemetry: what this motion is aiming at
     const Pose pose = getPose();
-    float target = radToDeg(float(M_PI_2) - std::atan2(y - pose.y, x - pose.x));
-    if (!params.forwards) target += 180; // back of the robot faces the point
-    target = std::fmod(std::fmod(target, 360.0f) + 360.0f, 360.0f);
+    float target = NAN;
+    if (std::isfinite(x) && std::isfinite(y) && std::isfinite(pose.x) && std::isfinite(pose.y)) {
+        target = radToDeg(float(M_PI_2) - std::atan2(y - pose.y, x - pose.x));
+        if (!params.forwards) target += 180; // Rear of the robot faces the point.
+        target = std::fmod(std::fmod(target, 360.0f) + 360.0f, 360.0f);
+    }
 
     TurnToHeadingParams heading;
     heading.direction = params.direction;
     heading.maxSpeed = params.maxSpeed;
     heading.minSpeed = params.minSpeed;
     heading.earlyExitRange = params.earlyExitRange;
-    heading.pidSelector = params.shortTurn ? 1 : params.pidSelector; // shortTurn: backward compatibility
+    heading.pidSelector = params.shortTurn ? 1 : params.pidSelector;
+    // Inside an autonomous script this is synchronous, with a RESULTS row,
+    // bounded lock ownership, sensor checks and disable/cancellation handling.
     turnToHeading(target, timeout, heading, async);
 }
