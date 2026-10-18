@@ -83,8 +83,14 @@ inline constexpr int VERTICAL_POD_PORT = drive_bringup::pending::verticalPodPort
 inline constexpr int HORIZONTAL_POD_PORT = -drive_bringup::pending::horizontalPodPort; // P5 reversed: rightward travel is positive
 
 inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
-inline constexpr float VERTICAL_POD_OFFSET = -0.95; // in, left of tracking center = negative
-inline constexpr float HORIZONTAL_POD_OFFSET = -0.8; // in, behind tracking center = negative
+// Offsets are from the drive's CENTER OF ROTATION (midpoint of the wheelbase,
+// midway between the left and right wheel rows), not the frame's center.
+// 2026-10-18: fitted from the in-place turns in a Solo AWP trace (the pose
+// was drifting 2-6 in per turn with the pre-rebuild -0.95 / -0.8). Verify
+// with the Turn 180 CW benchmark: its MOTION line should end near (0, 0);
+// if it ends at (x, y), subtract x/2 from VERTICAL and y/2 from HORIZONTAL.
+inline constexpr float VERTICAL_POD_OFFSET = -0.5; // in, left of tracking center = negative
+inline constexpr float HORIZONTAL_POD_OFFSET = -3.3; // in, behind tracking center = negative
 
 // Operator accepted the pod configuration for initial autonomous PID testing.
 // This does not establish tuned motion-control accuracy or wall-sensor geometry.
