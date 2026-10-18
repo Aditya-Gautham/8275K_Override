@@ -57,7 +57,7 @@ void testEncoder() {
     assert(cb::validPorts());
     assert((cb::motorPorts == std::array<int, 3> {11, 12, 21}));
     assert((cb::cartridgeRpm == std::array<int, 3> {200, 100, 100}));
-    assert(cb::rotationPort == 10 && cb::inputRevolutionsPerOutput == 2);
+    assert(cb::rotationPort == 16 && cb::inputRevolutionsPerOutput == 2);
     assert(cb::encoderConfig.slackDegrees == 0 && cb::encoderConfig.inchesPerExternalRevolution > 0);
     cascade_estimation::Estimator e(cb::encoderConfig);
     e.initializeAtBottom();
