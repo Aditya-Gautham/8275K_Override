@@ -10,6 +10,10 @@ int main(int argc,char**) {
     assert(!std::strcmp(row.status,"--"));
     r.request.kind=Kind::Turn;row=format(r);assert(!std::strcmp(row.target,"145 deg"));
     r.request.target.heading=-30;assert(!std::strcmp(format(r).target,"-30 deg"));
+    r.request.aimAtPoint=true;r.request.target={20,-2,233};r.request.aimForwards=false;
+    assert(!std::strcmp(format(r).target,"back to (20, -2)"));
+    r.request.aimForwards=true;assert(!std::strcmp(format(r).target,"to (20, -2)"));
+    r.request.aimAtPoint=false;
     r.request.kind=Kind::Swing;
     for(int side=0;side<2;++side) {r.request.lockedSide=side;assert(!std::strcmp(format(r).target,side?"RIGHT":"LEFT"));}
     for(auto e:{Exit::SmallSettle,Exit::LargeSettle,Exit::EarlyExit}) {

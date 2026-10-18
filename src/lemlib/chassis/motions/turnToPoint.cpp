@@ -20,6 +20,13 @@ void lemlib::Chassis::turnToPoint(float x, float y, int timeout, TurnToPointPara
     heading.minSpeed = params.minSpeed;
     heading.earlyExitRange = params.earlyExitRange;
     heading.pidSelector = params.shortTurn ? 1 : params.pidSelector;
+    // Keep aiming at the point while turning: a chained turn starts with the
+    // robot still rolling, and a bearing fixed at the start would be stale by
+    // the end. `target` above is only the starting bearing (logged/validated).
+    heading.aimAtPoint = true;
+    heading.aimX = x;
+    heading.aimY = y;
+    heading.aimForwards = params.forwards;
     // Inside an autonomous script this is synchronous, with a RESULTS row,
     // bounded lock ownership, sensor checks and disable/cancellation handling.
     turnToHeading(target, timeout, heading, async);

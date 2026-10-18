@@ -46,6 +46,7 @@ struct MotionRequest {
     bool forwards = true, chasePoint = true, clampDistance = true;
     int direction = 0; // 0 shortest, 1 clockwise, 2 counterclockwise
     int lockedSide = 0; // Swing only: 0 left, 1 right.
+    bool aimAtPoint = false, aimForwards = true; // Turn only: re-aim at target.x/y every loop (turnToPoint).
     float lead = 0.6f, horizontalDrift = 0; // Pose only; zero drift uses chassis configuration.
 };
 struct MotionResult {

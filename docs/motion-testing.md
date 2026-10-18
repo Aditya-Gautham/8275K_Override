@@ -318,7 +318,11 @@ from current odometry, add 180 degrees for a reverse approach, then delegate to
 the owned `turnToHeading()` controller. This removes the old competing direct
 motor writer and temporary asynchronous task. Direction, PID selector, command
 limits, timeout and early-exit range pass through; existing PID gains are unchanged.
-The adapter uses a fixed bearing during each in-place turn, as on the source branch.
+The adapter re-aims: `turnToHeading()` recomputes the bearing to the point from
+the live pose every loop (`TurnToHeadingParams::aimAtPoint`), so a chained turn
+that starts while the robot is still rolling ends facing the point, not where
+the point was at the start. The starting bearing is what the request/RESULTS
+row records; aimed rows read `TURN to (x, y)` / `back to (x, y)`.
 
 Host regressions verify that the log seed matches the current route and exercise
 cardinal/reverse bearings, selector forwarding, timeout,

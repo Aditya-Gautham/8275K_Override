@@ -8,11 +8,25 @@
 #include "robot/motion_runner.hpp"
 #include "main.h"
 
+namespace {
+/** Bearing (deg, CW from +y) from `pose` to (x, y); +180 when the back of the
+ * robot should face the point. NaN when anything is non-finite, so the caller
+ * can fall back to the fixed heading (and fault the same way it did before). */
+float bearingTo(const lemlib::Pose& pose, float x, float y, bool forwards) {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(pose.x) || !std::isfinite(pose.y)) return NAN;
+    float target = lemlib::radToDeg(float(M_PI_2) - std::atan2(y - pose.y, x - pose.x));
+    if (!forwards) target += 180;
+    return std::fmod(std::fmod(target, 360.0f) + 360.0f, 360.0f);
+}
+} // namespace
+
 void lemlib::Chassis::turnToHeading(float theta, int timeout, TurnToHeadingParams params, bool async) {
     params.minSpeed = std::abs(params.minSpeed);
     if (motiontest::directScriptCall()) {
         motiontest::MotionRequest request;
-        request.kind = motiontest::Kind::Turn; request.target = {0,0,theta}; request.timeoutMs = timeout;
+        request.kind = motiontest::Kind::Turn; request.timeoutMs = timeout;
+        request.target = {params.aimAtPoint ? params.aimX : 0, params.aimAtPoint ? params.aimY : 0, theta};
+        request.aimAtPoint = params.aimAtPoint; request.aimForwards = params.aimForwards;
         request.maxSpeed = params.maxSpeed; request.minSpeed = params.minSpeed;
         request.earlyExitRange = params.earlyExitRange; request.pidSelector = params.pidSelector;
         request.direction = params.direction == AngularDirection::CW_CLOCKWISE ? 1 :
@@ -50,7 +64,13 @@ void lemlib::Chassis::turnToHeading(float theta, int timeout, TurnToHeadingParam
         // update completion vars
         distTraveled = fabs(angleError(pose.theta, startTheta, false));
 
+        // re-aim at the point from the live pose; fall back to the fixed
+        // heading if the geometry is degenerate
         targetTheta = theta;
+        if (params.aimAtPoint) {
+            const float aimed = bearingTo(pose, params.aimX, params.aimY, params.aimForwards);
+            if (std::isfinite(aimed)) targetTheta = aimed;
+        }
 
         // check if settling
         const float rawDeltaTheta = angleError(targetTheta, pose.theta, false);

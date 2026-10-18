@@ -210,6 +210,14 @@ struct TurnToHeadingParams {
         float earlyExitRange = 0;
         /** PID selector: 0 for normal PID values, 1 for extra PID values. 0 by default */
         int pidSelector = 0;
+        /** Re-aim every loop at the point (aimX, aimY) from the live pose,
+         * +180 when !aimForwards, instead of holding a fixed heading. Set by
+         * turnToPoint; `theta` is then only the bearing at the start. This is
+         * what keeps a chained turn honest when the robot is still rolling. */
+        bool aimAtPoint = false;
+        float aimX = 0;
+        float aimY = 0;
+        bool aimForwards = true;
 };
 
 /**

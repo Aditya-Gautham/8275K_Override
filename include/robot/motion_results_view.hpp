@@ -50,6 +50,9 @@ inline Row format(const motiontest::MotionResult& result) {
     if(request.kind==motiontest::Kind::Swing) {
         std::strcpy(row.motion,"SWING");
         std::strcpy(row.target,request.lockedSide==0?"LEFT":request.lockedSide==1?"RIGHT":"?");
+    } else if(request.kind==motiontest::Kind::Turn && request.aimAtPoint) {
+        std::strcpy(row.motion,"TURN");char x[12],y[12];number(x,request.target.x);number(y,request.target.y);
+        std::snprintf(row.target,sizeof(row.target),"%s (%s, %s)",request.aimForwards?"to":"back to",x,y);
     } else if(request.kind==motiontest::Kind::Turn) {
         std::strcpy(row.motion,"TURN");char heading[12];number(heading,request.target.heading);
         std::snprintf(row.target,sizeof(row.target),"%s deg",heading);

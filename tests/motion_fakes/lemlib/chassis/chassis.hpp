@@ -20,7 +20,8 @@ inline ControllerSettings convert(motion_config::Gains g) {
 }
 struct MoveToPointParams { bool forwards=true; float maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0; bool clampDistance=true,chasePoint=true; };
 struct MoveToPoseParams { bool forwards=true; float horizontalDrift=0,lead=0.6f,maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0; };
-struct TurnToHeadingParams { AngularDirection direction=AngularDirection::AUTO; float maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0; };
+struct TurnToHeadingParams { AngularDirection direction=AngularDirection::AUTO; float maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0;
+    bool aimAtPoint=false; float aimX=0,aimY=0; bool aimForwards=true; };
 struct TurnToPointParams {
     bool forwards=true; AngularDirection direction=AngularDirection::AUTO;
     int maxSpeed=127,minSpeed=0; float earlyExitRange=0;

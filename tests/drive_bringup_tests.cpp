@@ -13,7 +13,7 @@ int main() {
     assert(cfg::throttleDeadband == 7 && cfg::updateMs == 10);
     assert(cfg::pending::imuPort == 2);
     assert(cfg::pending::horizontalPodPort == 5 && cfg::pending::verticalPodPort == 6);
-    assert(cfg::pending::cascadeRotationPort == 10);
+    assert(cfg::pending::cascadeRotationPort == 16);
     assert((cfg::pending::cascadeMotorPorts == std::array<int, 3> {11, 12, 21}));
     assert((cfg::pending::cascadeCartridgeRpm == std::array<int, 3> {200, 100, 100}));
 

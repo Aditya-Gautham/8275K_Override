@@ -319,6 +319,8 @@ MotionResult runMotion(const MotionRequest& request) {
         p.earlyExitRange = request.earlyExitRange; p.pidSelector = request.pidSelector;
         p.direction = request.direction == 1 ? lemlib::AngularDirection::CW_CLOCKWISE :
             request.direction == 2 ? lemlib::AngularDirection::CCW_COUNTERCLOCKWISE : lemlib::AngularDirection::AUTO;
+        p.aimAtPoint = request.aimAtPoint; p.aimX = request.target.x; p.aimY = request.target.y;
+        p.aimForwards = request.aimForwards;
         chassis.turnToHeading(request.target.heading, request.timeoutMs, p, false);
     }
     stopOutput();

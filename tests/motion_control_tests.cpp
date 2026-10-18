@@ -76,6 +76,28 @@ void testPointFacingTurn(lemlib::Chassis& c) {
     assert(fixture::writes==0);
     fixture::reset(); c.turnToPoint(INFINITY,0,1000,{},false);
     assert(fixture::outcome==Exit::ExecutionFault && !c.locked && fixture::left==0);
+    // Re-aim: the target follows the point as the pose moves during the turn.
+    // Facing (10,0) from (0,0) at heading 90 is already on target. If the
+    // robot is displaced to (10,10) mid-turn the bearing becomes 180: a fixed
+    // heading would still settle, the aimed turn must keep working and time out.
+    fixture::reset(); fixture::position={0,0,90};
+    fixture::poseAt=[](unsigned t){ if(t>=50) fixture::position={10,10,90}; };
+    c.turnToPoint(10,0,400,{},false);
+    assert(fixture::outcome==Exit::TimedOut && fixture::writes>0);
+    fixture::reset(); fixture::position={0,0,90};
+    fixture::poseAt=[](unsigned t){ if(t>=50) fixture::position={10,10,90}; };
+    c.turnToHeading(90,400,{},false);
+    assert(fixture::outcome==Exit::SmallSettle);
+    // ...and it settles as soon as the robot actually faces the moved bearing.
+    fixture::reset(); fixture::position={0,0,90};
+    fixture::poseAt=[](unsigned t){ if(t>=50) fixture::position={10,10,180}; };
+    c.turnToPoint(10,0,1000,{},false);
+    assert(fixture::outcome==Exit::SmallSettle);
+    // The worker request carries the point so runMotion can re-aim too.
+    fixture::reset(); fixture::directCall=true;
+    c.turnToPoint(20,-2,1500,{.forwards=false});
+    assert(fixture::captured.aimAtPoint && !fixture::captured.aimForwards);
+    assert(fixture::captured.target.x==20 && fixture::captured.target.y==-2);
 }
 void testSwingMotion(lemlib::Chassis& c) {
     using motiontest::Exit;
