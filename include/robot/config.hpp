@@ -89,8 +89,10 @@ inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 // was drifting 2-6 in per turn with the pre-rebuild -0.95 / -0.8). Verify
 // with the Turn 180 CW benchmark: its MOTION line should end near (0, 0);
 // if it ends at (x, y), subtract x/2 from VERTICAL and y/2 from HORIZONTAL.
-inline constexpr float VERTICAL_POD_OFFSET = -0.5; // in, left of tracking center = negative
-inline constexpr float HORIZONTAL_POD_OFFSET = -3.3; // in, behind tracking center = negative
+// 2026-10-18 Turn 180 CW x3 ended at mean (-0.6, -2.7) with the -0.5 / -3.3
+// guess, so: vertical -0.5 - (-0.6/2) = -0.2, horizontal -3.3 - (-2.7/2) = -1.95.
+inline constexpr float VERTICAL_POD_OFFSET = -0.2; // in, left of tracking center = negative
+inline constexpr float HORIZONTAL_POD_OFFSET = -1.95; // in, behind tracking center = negative
 
 // Operator accepted the pod configuration for initial autonomous PID testing.
 // This does not establish tuned motion-control accuracy or wall-sensor geometry.
@@ -129,7 +131,7 @@ inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
     {19, 0.0, 6.0, 0, 0}, // FRONT — lens 6.0" ahead of tracking center
     {18, 0.0, -1.6, 180, 0}, // BACK  — lens 1.6" behind tracking center
     {13, -6.2, 0.0, 270, 0}, // LEFT  — lens 6.2" left of tracking center
-    {17, 4.3, 0.0, 90, 0}, // RIGHT — lens 6.2" right of tracking center
+    {17, 6.2, 0.0, 90, 0}, // RIGHT — lens 6.2" right of tracking center
 };
 
 inline constexpr const char* DISTANCE_SENSOR_NAMES[DS_COUNT] = {"F", "B", "L", "R"};

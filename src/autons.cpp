@@ -304,9 +304,7 @@ void swingBenchmark() {
 }
 
 void soloAWP() {
-    startPose(-23.25,0,90);
-    wallReset();
-   /* startPose(5, -14.5, 180);
+    startPose(5, -14.5, 180);
     distanceOdom.syncToPods();
     cascade_bringup::startMoveToHeight(8); // raise preload while driving
     chassis.moveToPoint(5, -10, 1500, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
@@ -370,7 +368,7 @@ void soloAWP() {
     //chassis.moveToPoint(-20, -2, 300, {.forwards = false, .minSpeed = 65, .earlyExitRange = 2});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(8);
-    wallReset();
+    //wallReset(); // re-enable once its log line shows the implied x/y match the pose
     pros::delay(225);
     manualClaw.open(); // score the combo
     pros::delay(75);
