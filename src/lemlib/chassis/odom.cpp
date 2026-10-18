@@ -1,3 +1,4 @@
+#include <cmath>
 #include <math.h>
 #include "pros/rtos.hpp"
 #include "lemlib/util.hpp"
@@ -82,7 +83,15 @@ void lemlib::update() {
     if (odomSensors.horizontal2 != nullptr) horizontal2Raw = odomSensors.horizontal2->getDistanceTraveled();
     // cfg::IMU_SCALE: the IMU's measured over/under-count, corrected here so every
     // motion that uses getPose() heading is covered
-    if (odomSensors.imu != nullptr) imuRaw = degToRad(odomSensors.imu->get_rotation() * cfg::IMU_SCALE);
+    if (odomSensors.imu != nullptr) {
+        const double rotation = odomSensors.imu->get_rotation();
+        // A disconnected or glitching IMU returns PROS_ERR_F / PROS_ERR. Feeding
+        // that into the delta below would throw the heading by millions of
+        // degrees and leave the robot chasing a target it can never reach
+        // (spinning in place). Hold the previous reading for that sample instead.
+        if (std::isfinite(rotation) && rotation != double(PROS_ERR)) imuRaw = degToRad(rotation * cfg::IMU_SCALE);
+        else imuRaw = prevImu;
+    }
 
     // calculate the change in sensor values
     float deltaVertical1 = vertical1Raw - prevVertical1;
