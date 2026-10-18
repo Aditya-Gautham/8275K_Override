@@ -306,7 +306,10 @@ void swingBenchmark() {
 void soloAWP() {
     startPose(5, -14.5, 180);
     distanceOdom.syncToPods();
-    cascade_bringup::startMoveToHeight(8); // raise preload while driving
+    cascade_bringup::startRaiseFullSpeed(17); // 12 V up until 20 in off the ground, then hold
+    pros::delay(550);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(8);
     chassis.moveToPoint(5, -10, 1500, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
     // backward to the first goal, score preload
     chassis.turnToPoint(18, -2, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
@@ -358,33 +361,33 @@ void soloAWP() {
     cascade_bringup::stop();
     pros::delay(100);
     cascade_bringup::startMoveToHeight(16); // raise for the goal
-    chassis.moveToPoint(-8, -1, 1500, {.minSpeed = 30, .earlyExitRange = 2, .pidSelector = 1});
+    chassis.moveToPoint(-8, 1, 1500, {.minSpeed = 30, .earlyExitRange = 2, .pidSelector = 1});
     // backward to the second goal, score the combo
-    chassis.turnToPoint(-20, 0, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 1});
-    chassis.moveToPoint(-20, 0, 550, {.forwards = false, .minSpeed = 45, .earlyExitRange = 2});
+    chassis.turnToPoint(-18, 1, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 1});
+    chassis.moveToPoint(-18, 1, 550, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
     //chassis.moveToPoint(-12.5, -8.5, 1500, {.minSpeed = 60, .earlyExitRange = 3, .pidSelector = 1});
     // backward to the second goal, score the combo
    // chassis.turnToPoint(-20, -2, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 1});
     //chassis.moveToPoint(-20, -2, 300, {.forwards = false, .minSpeed = 65, .earlyExitRange = 2});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(8);
-    //wallReset(); // re-enable once its log line shows the implied x/y match the pose
+    wallReset(); // re-enable once its log line shows the implied x/y match the pose
     pros::delay(225);
     manualClaw.open(); // score the combo
     pros::delay(75);
     cascade_bringup::stop();
-    chassis.moveToPoint(-12, -6.5, 1500, {.minSpeed = 40, .earlyExitRange = 2});
+    chassis.moveToPoint(-7, -3, 1500, {.minSpeed = 40, .earlyExitRange = 2});
     cascade_bringup::startMoveToHeight(3);
-    chassis.turnToPoint(19.5, 18, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
+    chassis.turnToPoint(19.5, 21.5, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
     //chassis.moveToPoint(11, 19, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
-    chassis.moveToPoint(19.5, 18, 1500, {.forwards = false, .maxSpeed = 75, .minSpeed = 5, .earlyExitRange = 2});
-    pros::delay(50);
+    chassis.moveToPoint(19.5, 21.5, 1500, {.forwards = false, .maxSpeed = 75, .minSpeed = 5, .earlyExitRange = 2});
+    pros::delay(25);
     manualClaw.close();
     pros::delay(150);
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(19);
+    cascade_bringup::startMoveToHeight(18);
     //chassis.turnToPoint(-20, 21, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
-    chassis.moveToPoint(22, 5, 1500, {.forwards = false, .minSpeed = 35, .pidSelector = 1});
+    chassis.moveToPoint(24, 6, 1500, {.forwards = false, .minSpeed = 35, .pidSelector = 1});
     pros::delay(200);
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(13);
