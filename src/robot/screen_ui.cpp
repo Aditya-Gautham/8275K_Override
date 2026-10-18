@@ -203,8 +203,8 @@ void drawSelect() {
     } else {
         label(ACT_X1, POSE_Y, COL_WARN, "NO ODOM");
     }
-    label(GRID_X, STATUS_Y, running ? COL_WARN : COL_DIM, running ? "RUNNING" : "SELECTED");
-    label(GRID_X + 80, STATUS_Y, COL_TEXT, "%s  -  %s%s", AUTON_LIST[autonIndex].name,
+    label(GRID_X, STATUS_Y, running ? COL_WARN : COL_DIM, "8275K");
+    label(GRID_X + 80, STATUS_Y, COL_TEXT, "%s%s  -  %s%s", running ? "RUN " : "", AUTON_LIST[autonIndex].name,
           allianceRed ? "RED" : "BLUE", armed ? "  |  start: tracked pose" : "");
 }
 
@@ -692,7 +692,7 @@ void touchCompare(int x, int y) {
 // Read-only calibration panel; the cascade adapter is the only motor owner.
 void drawCascade() {
     const auto lift = cascade_bringup::status();
-    label(8, 40, COL_TEXT, "CASCADE | Claw H cmd: %s (B)",
+    label(8, 40, COL_TEXT, "8275K | Claw H cmd: %s (B)",
           manualClaw.position() == robot::subsystems::ClawPosition::Open ? "OPEN" : "CLOSED");
     for (unsigned i = 0; i < 3; ++i)
         label(8, 62 + i * 18, lift.motorConnected[i] ? COL_GOOD : COL_BAD,

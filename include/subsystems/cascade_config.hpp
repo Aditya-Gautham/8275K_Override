@@ -9,8 +9,7 @@ namespace cascade_bringup {
 inline constexpr auto motorPorts = drive_bringup::pending::cascadeMotorPorts;
 inline constexpr auto cartridgeRpm = drive_bringup::pending::cascadeCartridgeRpm;
 inline constexpr int rotationPort = drive_bringup::pending::cascadeRotationPort;
-// Operator supplied 2026-10-17: P11 and P12 reversed, P21 forward (P11 was
-// re-mounted and now runs the other way).
+// Match latest main: P11/P12 reversed; P21 forward.
 inline constexpr std::array<bool, 3> initialReversals {true, true, false};
 inline constexpr int inputGearTeeth = 24;
 inline constexpr int outputGearTeeth = 48;

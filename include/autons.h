@@ -37,6 +37,7 @@ void rightQual();
 
 // skills
 void skills();
+void progSkills();
 
 // test / diagnostic routines
 void forward48();
