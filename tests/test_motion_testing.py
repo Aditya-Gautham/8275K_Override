@@ -81,6 +81,7 @@ class MotionTests(unittest.TestCase):
     def test_autonomous_cascade_lift_ownership(self):
         adapter=(ROOT/"src/subsystems/cascade.cpp").read_text()
         wait=adapter[adapter.index("bool startMoveToHeight("):adapter.index("void stop()")]
+        start=adapter[adapter.index("bool startMoveToHeight("):adapter.index("bool heightMotionHealthy()")]
         self.assertIn("!autonomousEnabled()",wait)
         self.assertIn("heightEpoch.load() == token",wait)
         self.assertIn("cascade_home::Phase::Completed",wait)
@@ -90,6 +91,9 @@ class MotionTests(unittest.TestCase):
         sample=adapter[adapter.index("void sample()"):adapter.index("void sampleTask()")]
         self.assertIn("auto config = autonomousHeightConfig",sample)
         self.assertIn("config.targetHeightIn = requestedHeight.load()",sample)
+        self.assertIn("raiseMv > 0) config.raiseMv = raiseMv",sample)
+        self.assertIn("raiseMv < 0 || raiseMv > 12000",start)
+        self.assertIn("return startMoveToHeight(floorHeightIn, timeoutMs, 12000);",start)
         self.assertIn("autonomousEnabled() && activeHeightEpoch == heightEpoch.load()",sample)
         self.assertLess(sample.index("apply(diagnostics.control)"),sample.index("heightPhase.store"))
         stop=adapter[adapter.index("void stop()"):adapter.index("Diagnostics status()")]
@@ -105,7 +109,6 @@ class MotionTests(unittest.TestCase):
                         sample.index("heightPending.exchange(false)"))
         main=(ROOT/"src/main.cpp").read_text()
         self.assertNotIn("cascade_bringup::status()",main[main.index("void opcontrol() {"):])
-        start=adapter[adapter.index("bool startMoveToHeight("):adapter.index("bool heightMotionHealthy()")]
         self.assertNotIn("pros::delay",start)
         self.assertIn("heightFeedbackHealthy.load()",wait)
         self.assertIn("pros::millis() - heightFeedbackAt.load()",wait)

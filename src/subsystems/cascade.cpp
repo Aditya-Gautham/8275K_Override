@@ -29,6 +29,7 @@ std::atomic<bool> heightPending{false};
 std::atomic<bool> heightStartRejected{false};
 std::atomic<float> requestedHeight{10};
 std::atomic<uint32_t> requestedTimeout{10000};
+std::atomic<int> requestedRaiseMv{0}; // 0 = autonomousHeightConfig raise speed
 std::atomic<uint32_t> requestedStarted{0};
 std::atomic<bool> heightFeedbackHealthy{false};
 std::atomic<uint32_t> heightFeedbackAt{0};
@@ -93,8 +94,9 @@ void sample() {
     const bool wasActive = autonomousHeight.state().active();
     if (request) {
         activeHeightEpoch = requestedHeightEpoch.load();
-        auto config = autonomousHeightConfig; // raise 100% / lower 40%: see cascade_config.hpp
+        auto config = autonomousHeightConfig; // raise 70% / lower 15%: see cascade_config.hpp
         config.targetHeightIn = requestedHeight.load(); config.timeoutMs = requestedTimeout.load();
+        if (const int raiseMv = requestedRaiseMv.load(); raiseMv > 0) config.raiseMv = raiseMv;
         diagnostics.autonomousTargetIn = config.targetHeightIn;
         autonomousHeight = cascade_home::Controller(config);
         returnHome.cancel();
@@ -163,9 +165,9 @@ void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnH
 }
 bool returnHomeActive() { return homeActive.load(); }
 
-bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs) {
+bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs, int raiseMv) {
     if (!autonomousEnabled() || !std::isfinite(floorHeightIn) || !std::isfinite(static_cast<float>(floorHeightIn)) ||
-        timeoutMs == 0 || timeoutMs > 10000 ||
+        timeoutMs == 0 || timeoutMs > 10000 || raiseMv < 0 || raiseMv > 12000 ||
         heightPending.load() || heightPhase.load() == cascade_home::Phase::Running) {
         heightStartRejected.store(true);
         return false;
@@ -173,11 +175,16 @@ bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs) {
     heightStartRejected.store(false);
     const unsigned token = heightEpoch.load();
     requestedHeight.store(static_cast<float>(floorHeightIn)); requestedTimeout.store(timeoutMs);
+    requestedRaiseMv.store(raiseMv);
     requestedStarted.store(pros::millis());
     requestedHeightEpoch.store(token);
     heightPhase.store(cascade_home::Phase::Running);
     heightPending.store(true);
     return autonomousEnabled() && heightEpoch.load() == token;
+}
+
+bool startRaiseFullSpeed(double floorHeightIn, uint32_t timeoutMs) {
+    return startMoveToHeight(floorHeightIn, timeoutMs, 12000);
 }
 
 bool heightMotionHealthy() {

@@ -26,7 +26,13 @@ void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnH
 bool returnHomeActive(); // Atomic driver snapshot; no callback-owned mutex.
 // Enabled-autonomous only. Nonblocking start for parallel lift/drive, followed
 // by waitForHeight() before release. The persistent sampler owns motor outputs.
-bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs = 10000);
+// raiseMv > 0 overrides the config's raise speed for this request only
+// (lowering keeps AUTON_LIFT_LOWER_MV). Rejected outside 0..12000.
+bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs = 10000, int raiseMv = 0);
+// Same request at 100% raise speed: e.g. startRaiseFullSpeed(20) runs the
+// lift up at 12 V until the estimator reads 20 in off the ground, then holds.
+// Expect an inch or so of coast past the target at this speed.
+bool startRaiseFullSpeed(double floorHeightIn, uint32_t timeoutMs = 10000);
 bool heightMotionHealthy(); // Pending/running/completed, same request generation.
 bool waitForHeight(); // False on timeout/fault/cancel/mode change; never re-starts.
 // Blocking convenience retained for sequential routines.
