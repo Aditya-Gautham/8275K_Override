@@ -204,7 +204,8 @@ void drawSelect() {
         label(ACT_X1, POSE_Y, COL_WARN, "NO ODOM");
     }
     label(GRID_X, STATUS_Y, running ? COL_WARN : COL_DIM, "8275K");
-    label(GRID_X + 80, STATUS_Y, COL_TEXT, "%s%s  -  %s%s", running ? "RUN " : "", AUTON_LIST[autonIndex].name,
+    label(GRID_X + 80, STATUS_Y, COL_TEXT, "%s%s%s  -  %s%s", running ? "RUN " : "",
+          COMP_LOCK_AUTON ? "LOCKED " : "", AUTON_LIST[autonIndex].name,
           allianceRed ? "RED" : "BLUE", armed ? "  |  start: tracked pose" : "");
 }
 
@@ -222,7 +223,7 @@ void touchSelect(int x, int y) {
         int x1, y1, x2, y2;
         autonButtonRect(i, x1, y1, x2, y2);
         if (inRect(x, y, x1, y1, x2, y2)) {
-            autonIndex = i;
+            if (!COMP_LOCK_AUTON) autonIndex = i; // locked: taps do nothing (robot/competition.hpp)
             return;
         }
     }
@@ -947,7 +948,7 @@ void clearAutonPoseReport() {
     uiMutex.give();
 }
 
-int selectedAutonIndex() { return autonIndex; }
+int selectedAutonIndex() { return COMP_LOCK_AUTON ? defaultAutonIndex() : autonIndex; }
 
 bool setupPoseArmed() { return setupArmed.load(); }
 
