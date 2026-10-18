@@ -20,7 +20,10 @@ struct AutonRoutine {
 
 extern const AutonRoutine AUTON_LIST[];
 extern const int AUTON_COUNT;
-inline constexpr int DEFAULT_AUTON_INDEX = 6; // Solo AWP (selector slot 6); Elims Opener is slot 5.
+// The selector starts on this routine, found by name so reordering or
+// removing entries in AUTON_LIST never silently changes the default.
+inline constexpr const char* DEFAULT_AUTON_NAME = "Solo AWP";
+int defaultAutonIndex(); // index of DEFAULT_AUTON_NAME in AUTON_LIST, 0 (None) if missing
 
 /** Dispatch the enabled-autonomous test through the owned motion runner and evidence logger. */
 void runRoutine(int index);

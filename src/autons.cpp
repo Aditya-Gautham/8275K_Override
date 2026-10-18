@@ -594,6 +594,12 @@ const AutonRoutine AUTON_LIST[] = {
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);
 
+int defaultAutonIndex() {
+    for (int i = 0; i < AUTON_COUNT; i++)
+        if (std::strcmp(AUTON_LIST[i].name, DEFAULT_AUTON_NAME) == 0) return i;
+    return 0;
+}
+
 void cancelRoutine() {
     motiontest::cancel();
     routeActive.store(false);

@@ -61,7 +61,7 @@ constexpr uint32_t COL_BLUE = 0x2c6fd0;
 // state
 // ---------------------------------------------------------------------------
 Tab activeTab = TAB_SELECT;
-int autonIndex = DEFAULT_AUTON_INDEX;
+int autonIndex = defaultAutonIndex(); // AUTON_LIST is constant-initialized, so this is safe at static init
 bool allianceRed = true;
 std::atomic<bool> setupArmed {false}; // ZERO pressed; next routine keeps the tracked pose
 bool autonPoseReport = false;
