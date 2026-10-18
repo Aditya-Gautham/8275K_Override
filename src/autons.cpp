@@ -381,10 +381,9 @@ void soloAWP() {
     cascade_bringup::stop();
     chassis.moveToPoint(-7, -3, 1500, {.minSpeed = 40, .earlyExitRange = 2});
     cascade_bringup::startMoveToHeight(3);
-    chassis.turnToPoint(19.5, 21.5, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
+    chassis.turnToPoint(19.25, 22.25, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
     //chassis.moveToPoint(11, 19, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
-    chassis.moveToPoint(19.5, 21.5, 1500, {.forwards = false, .maxSpeed = 75, .minSpeed = 5, .earlyExitRange = 2});
-    pros::delay(25);
+    chassis.moveToPoint(19.25, 22.25, 1500, {.forwards = false, .maxSpeed = 70, .minSpeed = 5, .earlyExitRange = 2});
     manualClaw.close();
     pros::delay(150);
     cascade_bringup::stop();
