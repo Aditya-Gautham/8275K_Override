@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "jia sol",
+    "project_name": "8275K Elims",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -592,9 +592,9 @@
       }
     },
     "upload_options": {
-      "description": "jia sol",
+      "description": "8275K Elims",
       "icon": "pizza",
-      "slot": 3,
+      "slot": 1,
       "after": "screen"
     },
     "use_early_access": false

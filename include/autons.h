@@ -20,7 +20,7 @@ struct AutonRoutine {
 
 extern const AutonRoutine AUTON_LIST[];
 extern const int AUTON_COUNT;
-inline constexpr int DEFAULT_AUTON_INDEX = 6; // Solo AWP (selector slot 6); Elims Opener is slot 5.
+inline constexpr int DEFAULT_AUTON_INDEX = 13; // Prog Skills (selector slot 13).
 
 /** Dispatch the enabled-autonomous test through the owned motion runner and evidence logger. */
 void runRoutine(int index);
@@ -34,6 +34,7 @@ void rightQual();
 
 // skills
 void skills();
+void progSkills();
 
 // test / diagnostic routines
 void forward48();
