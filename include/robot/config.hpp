@@ -89,8 +89,10 @@ inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 // was drifting 2-6 in per turn with the pre-rebuild -0.95 / -0.8). Verify
 // with the Turn 180 CW benchmark: its MOTION line should end near (0, 0);
 // if it ends at (x, y), subtract x/2 from VERTICAL and y/2 from HORIZONTAL.
-inline constexpr float VERTICAL_POD_OFFSET = -0.5; // in, left of tracking center = negative
-inline constexpr float HORIZONTAL_POD_OFFSET = -3.3; // in, behind tracking center = negative
+// 2026-10-18 Turn 180 CW x3 ended at mean (-0.6, -2.7) with the -0.5 / -3.3
+// guess, so: vertical -0.5 - (-0.6/2) = -0.2, horizontal -3.3 - (-2.7/2) = -1.95.
+inline constexpr float VERTICAL_POD_OFFSET = -0.2; // in, left of tracking center = negative
+inline constexpr float HORIZONTAL_POD_OFFSET = -1.95; // in, behind tracking center = negative
 
 // Operator accepted the pod configuration for initial autonomous PID testing.
 // This does not establish tuned motion-control accuracy or wall-sensor geometry.
