@@ -299,71 +299,81 @@ void soloAWP() {
     cascade_bringup::startMoveToHeight(8); // raise preload while driving
     chassis.moveToPoint(5, -10, 1500, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
     // backward to the first goal, score preload
-    chassis.turnToPoint(20, -2, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
-    chassis.moveToPoint(20, -2, 650, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
+    chassis.turnToPoint(18, -2, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(18, -2, 400, {.forwards = false, .minSpeed = 65, .earlyExitRange = 2});
     //chassis.moveToPoint(20, -2, 850, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2, .pidSelector = 1});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(5);
-    pros::delay(300);
+    pros::delay(200);
     manualClaw.open();
     pros::delay(150); // score preload
     // move away, lower for the first pin-cone pickup
-    chassis.moveToPoint(11, -8, 1500, {.minSpeed = 30, .earlyExitRange = 2});
+    chassis.moveToPoint(11, -8, 1500, {.minSpeed = 45, .earlyExitRange = 2});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(3);
     // backward to the first pin cone combo, swing onto it, grab
-    chassis.turnToPoint(17, -11.5, 1500, {.forwards = false, .maxSpeed = 90, .minSpeed = 1, .earlyExitRange = 1});
-    chassis.moveToPoint(17, -11.5, 1400, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
-    chassis.swingToHeading(0, DriveSide::LEFT, 750, {.minSpeed = 70, .earlyExitRange = 5});
+    chassis.turnToPoint(14.5, -11.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(14.5, -11.5, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
+    chassis.swingToHeading(0, DriveSide::LEFT, 650, {.minSpeed = 70, .earlyExitRange = 5});
     chassis.waitUntilDone();
     //wallReset();
     manualClaw.close();
-    pros::delay(150);
     cascade_bringup::stop();
+    pros::delay(100);
     cascade_bringup::startMoveToHeight(12);
     //chassis.turnToPoint(12, -8, 1500, {.minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(14, -9, 1500, {.maxSpeed = 90, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
+    chassis.moveToPoint(12.5, -9.5, 1500, {.minSpeed = 60, .earlyExitRange = 4, .pidSelector = 1});
     // backward to the first goal again, score the combo
-    chassis.turnToPoint(20, -2, 1500, {.forwards = false, .maxSpeed = 100, .minSpeed = 1, .earlyExitRange = 3, .pidSelector = 1});
-    chassis.moveToPoint(20, -2, 700, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
+    chassis.turnToPoint(20, -2, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 4, .pidSelector = 1});
+    chassis.moveToPoint(20, -2, 450, {.forwards = false, .minSpeed = 75, .earlyExitRange = 2});
     //chassis.moveToPoint(21, -1, 1500, {.forwards = false, .maxSpeed = 80, .minSpeed = 35, .earlyExitRange = 2, .pidSelector = 1});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(7);
-    pros::delay(550);
+    pros::delay(325);
     manualClaw.open(); // score the combo
-    pros::delay(150);
+    pros::delay(125);
     cascade_bringup::stop();
     // cross to the other side, lower for the second pickup
     //chassis.turnToPoint(-12, -7, 1500, {.minSpeed = 25, .earlyExitRange = 2});
-    chassis.moveToPoint(-12, -9, 1500, {.minSpeed = 15, .earlyExitRange = 4, .pidSelector = 1});
+    chassis.moveToPoint(5, -5, 1500, {.minSpeed = 120, .earlyExitRange = 5});
+    chassis.moveToPoint(-12, -9, 1500, {.minSpeed = 40, .earlyExitRange = 4, .pidSelector = 1});
     cascade_bringup::startMoveToHeight(3);
     // backward to the second pin cone combo, swing onto it, grab
-    chassis.turnToPoint(-16, -13, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 5, .earlyExitRange = 3});
-    chassis.moveToPoint(-16, -13, 1400, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
-    chassis.swingToHeading(0, DriveSide::RIGHT, 700, {.minSpeed = 60, .earlyExitRange = 5});
+    chassis.turnToPoint(-17.5, -13, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 10, .earlyExitRange = 3});
+    chassis.moveToPoint(-17.5, -13, 1400, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
+    chassis.swingToHeading(0, DriveSide::RIGHT, 650, {.minSpeed = 60, .earlyExitRange = 5});
     chassis.waitUntilDone();
     //wallReset(); // ~80 ms: back sensor south wall (Y), left sensor west wall (X)
     manualClaw.close(); // grab the combo
     cascade_bringup::stop();
-    pros::delay(150);
-    cascade_bringup::startMoveToHeight(18); // raise for the goal
-    chassis.moveToPoint(-12.5, -8.5, 1500, {.maxSpeed = 90, .minSpeed = 30, .earlyExitRange = 2, .pidSelector = 1});
+    pros::delay(100);
+    cascade_bringup::startMoveToHeight(16); // raise for the goal
+    chassis.moveToPoint(-12.5, -8.5, 1500, {.minSpeed = 60, .earlyExitRange = 3, .pidSelector = 1});
     // backward to the second goal, score the combo
-    chassis.turnToPoint(-20, -2, 1500, {.forwards = false, .maxSpeed = 100, .minSpeed = 1, .earlyExitRange = 3, .pidSelector = 1});
-    chassis.moveToPoint(-20, -2, 600, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
+    chassis.turnToPoint(-20, -2, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 1});
+    chassis.moveToPoint(-20, -2, 300, {.forwards = false, .minSpeed = 65, .earlyExitRange = 2});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(8);
-    pros::delay(450);
+    pros::delay(225);
     manualClaw.open(); // score the combo
-    pros::delay(150);
+    pros::delay(75);
     cascade_bringup::stop();
-    chassis.moveToPoint(-13, -6, 1500, {.minSpeed = 40, .earlyExitRange = 2});
+    chassis.moveToPoint(-12, -6.5, 1500, {.minSpeed = 40, .earlyExitRange = 2});
     cascade_bringup::startMoveToHeight(3);
-    chassis.turnToPoint(20, 21, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
-    chassis.moveToPoint(20, 21, 1500, {.forwards = false});
+    chassis.turnToPoint(18, 23, 1500, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
+    chassis.moveToPoint(11, 17, 1500, {.forwards = false, .minSpeed = 5, .earlyExitRange = 2});
+    chassis.moveToPoint(19, 22, 1500, {.forwards = false, .maxSpeed = 50, .minSpeed = 5, .earlyExitRange = 1});
     chassis.waitUntilDone();
     manualClaw.close();
-    //pros::delay(150);
+    pros::delay(100);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(17);
+    //chassis.turnToPoint(-20, 21, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
+    chassis.moveToPoint(21, 4, 1500, {.forwards = false, .minSpeed = 35, .pidSelector = 1});
+    pros::delay(350);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(13);
+    //manualClaw.open();
 
 /*
     // Example of the new one-call wall reset (replaces resetPositionLeft/

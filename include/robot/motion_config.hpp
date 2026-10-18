@@ -15,7 +15,7 @@ inline constexpr Gains linear{4.1f, 0, 4, 0, 1, 100, 3, 300, 15};
 inline constexpr Gains angular{1.09f, 0, 4, 5, 1, 100, 3, 200, 20};
 inline constexpr Gains heading{1, 0, 30, 0, 1, 100, 2, 500, 0};
 inline constexpr Gains linearCurve{4, 0, 4, 0, 1, 100, 3, 300, 15};
-inline constexpr Gains angularShort{1.3f, 0, 4, 5, 1, 100, 3, 200, 20};
+inline constexpr Gains angularShort{1.32f, 0, 4, 5, 1, 100, 3, 200, 20};
 inline constexpr Gains angular135{1, 0, 11, 0, 2, 200, 4, 250, 20};
 inline constexpr Gains angular180{1, 0, 4, 5, 1, 100, 3, 200, 20};
 inline constexpr Gains headingCurve{5, 0, 30, 0, 1, 100, 2, 500, 0};
