@@ -212,6 +212,6 @@ inline constexpr int JOYSTICK_DEADBAND = 7; // out of 127, applied to throttle
 
 // SELECT-tab RUN/STOP: run the selected routine without a field (see
 // robot/mode.hpp). OFF for now; flip to true to show the button again.
-inline constexpr bool SCREEN_RUN_ENABLED = false;
+inline constexpr bool SCREEN_RUN_ENABLED = true;
 
 } // namespace cfg
