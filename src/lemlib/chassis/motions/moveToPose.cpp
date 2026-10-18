@@ -13,7 +13,7 @@ void lemlib::Chassis::moveToPose(float x, float y, float theta, int timeout, Mov
     if (!requestMotionStartBounded()) { motiontest::finish(motiontest::Exit::ExecutionFault); return; }
     auto release = motiontest::onExit([this] {
         motiontest::stopOutput();
-        distTraveled = -1;
+        motiontest::clearHook(); distTraveled = -1;
         endMotion();
     });
     if (!motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
@@ -67,6 +67,7 @@ void lemlib::Chassis::moveToPose(float x, float y, float theta, int timeout, Mov
         distTraveled += pose.distance(lastPose);
         lastPose = pose;
         const float distance = pose.distance(target);
+        motiontest::reportRemaining(distance); // one-shot mid-motion action (whenWithin)
         if (distance < 7.5f) close = true;
 
         // Reverse travel flips the movement frame, not the public nose target.
@@ -138,4 +139,5 @@ void lemlib::Chassis::moveToPose(float x, float y, float theta, int timeout, Mov
     if (!motiontest::allowed() || !motionRunning) {
         motiontest::finish(robot::navigationReady() ? motiontest::Exit::Cancelled : motiontest::Exit::SensorFault);
     } else if (timer.isDone()) motiontest::finish(motiontest::Exit::TimedOut);
+    motiontest::clearHook(); // an un-fired whenWithin never leaks into the next motion
 }

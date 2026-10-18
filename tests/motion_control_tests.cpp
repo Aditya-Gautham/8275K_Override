@@ -1,5 +1,7 @@
 // Executes the REAL instrumented Point/Turn/Pose, PID, timer and exit
 // sources against a fake clock/pose/output adapter. Not a physical robot model.
+#include <algorithm>
+#include <cmath>
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -12,6 +14,7 @@
 #include "robot/motion_protocol.hpp"
 #include "robot/auton_geometry.hpp"
 namespace fixture {
+unsigned hookFired=0;
 unsigned now=0, cancelAt=0, faultAt=0, writes=0;
 bool enabled=true,healthy=true,acquisitionFailure=false,cancelAfterAcquire=false,stopAckFailure=false;
 bool directCall=false;
@@ -249,6 +252,19 @@ int main() {
     fixture::reset(); c.moveToPoint(0,2.0f,1000,{},false);assert(fixture::outcome==Exit::LargeSettle);
     fixture::reset(); c.moveToPoint(0,4.0f,1000,{},false);assert(fixture::outcome==Exit::TimedOut);
     fixture::reset(); c.moveToPoint(0,24,100,{},false);assert(fixture::outcome==Exit::TimedOut);
+    // whenWithin: one-shot hook fires once the live distance to target is <= N, before the motion ends, then clears
+    fixture::reset(); fixture::hookFired=0;
+    fixture::poseAt=[](unsigned t){ fixture::position={0,std::min(24.0f,t*0.2f),0}; };
+    motiontest::whenWithin(4,[]{ fixture::hookFired=fixture::writes; });
+    c.moveToPoint(0,24,2000,{},false);
+    assert(fixture::hookFired>0 && fixture::hookFired<fixture::writes && motiontest::hookAction.load()==nullptr);
+    fixture::reset(); fixture::hookFired=0; fixture::poseAt=[](unsigned t){ fixture::position={0,std::min(24.0f,t*0.2f),0}; };
+    motiontest::whenWithin(4,[]{ fixture::hookFired=999; });
+    c.moveToPoint(0,24,60,{},false); // times out 12 in short: never fires, still cleared
+    assert(fixture::hookFired==0 && motiontest::hookAction.load()==nullptr && fixture::outcome==Exit::TimedOut);
+    motiontest::whenWithin(1,[]{ fixture::hookFired=5; }); motiontest::reportRemaining(2); assert(fixture::hookFired==0);
+    motiontest::reportRemaining(1); assert(fixture::hookFired==5 && motiontest::hookAction.load()==nullptr);
+    motiontest::reportRemaining(0); assert(fixture::hookFired==5); // one-shot
     fixture::reset(); fixture::cancelAt=30;c.turnToHeading(90,1000,{},false);
     assert(fixture::outcome==Exit::Cancelled && !c.locked && fixture::left==0 && fixture::writes==3);
     fixture::reset();c.turnToHeading(0,1000,{},false);assert(fixture::outcome==Exit::SmallSettle); // restart not required

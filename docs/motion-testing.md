@@ -339,3 +339,22 @@ despite our configured 6-inch bottom reference. They are intentional commands,
 not new calibration measurements; no physical clearance validation is claimed.
 Timeout budgets are not predicted physical durations: motions can exit sooner,
 but completion within match autonomous remains unverified on this branch.
+
+## Mid-motion actions (`motiontest::whenWithin`)
+
+Route calls block until the motion ends, so a claw or lift command written
+after `moveToPoint` runs only after the robot has settled. To act *during*
+the approach, arm a one-shot hook right before the move:
+
+```cpp
+motiontest::whenWithin(3, [] { manualClaw.close(); }); // fires once remaining distance <= 3 in
+chassis.moveToPoint(19.25, 22.25, 1500, {.forwards = false, .minSpeed = 5, .earlyExitRange = 2});
+```
+
+`moveToPoint` and `moveToPose` report the live distance to target every loop;
+the first time it is within the armed distance the action runs on the motion
+worker and the hook clears. It also clears when the motion ends and at the
+start of every routine, so an un-fired hook never carries over. Only the most
+recent `whenWithin` counts, and the action must be a capture-less lambda or a
+plain function that returns quickly (claw, `startMoveToHeight`), never a
+blocking motion. Covered by `tests/motion_control_tests.cpp`.

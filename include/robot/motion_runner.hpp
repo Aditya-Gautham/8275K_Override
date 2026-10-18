@@ -1,5 +1,6 @@
 #pragma once
 #include "robot/motion_types.hpp"
+#include "robot/motion_hooks.hpp"
 
 namespace motiontest {
 // Passive tasks only; initialization cannot launch a motion.

@@ -68,6 +68,7 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
 
         // calculate distance to the target point
         const float distTarget = pose.distance(target);
+        motiontest::reportRemaining(distTarget); // one-shot mid-motion action (whenWithin)
 
         // check if the robot is close enough to the target to start settling
         if (distTarget < 7.5 && close == false) {
@@ -171,6 +172,7 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
     else if (localLateralSmallExit.getExit()) motiontest::finish(motiontest::Exit::SmallSettle);
     else if (localLateralLargeExit.getExit()) motiontest::finish(motiontest::Exit::LargeSettle);
     motiontest::stopOutput();
+    motiontest::clearHook(); // an un-fired whenWithin never leaks into the next motion
     // set distTraveled to -1 to indicate that the function has finished
     distTraveled = -1;
 }

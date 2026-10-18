@@ -722,6 +722,7 @@ void runRoutine(int index) {
     if (!robot::autonomousEnabled()) return;
     if (index < 0 || index >= AUTON_COUNT) return;
     cascade_bringup::stop();
+    motiontest::clearHook(); // no stale whenWithin from a previous run
     routeFault.store(false);
     routeActive.store(index != 0);
     const AutonRoutine& routine = AUTON_LIST[index];
