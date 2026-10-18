@@ -54,35 +54,45 @@ constexpr float WALL_RESET_MAX_CORRECTION = 6; // in; a bigger jump is a bad rea
 // angle (cfg::R_PER_DEG), and the 6 in guard above catches anything silly.
 constexpr float ROUTE_RESET_MAX_INCIDENCE = 30; // deg
 
-/** Wall reset in the route frame. Returns axes corrected (0, 1 or 2); a
- * correction larger than WALL_RESET_MAX_CORRECTION is rejected and the
- * pose is left as it was. */
+/** Wall reset in the route frame. Each axis is accepted on its own: a
+ * correction larger than WALL_RESET_MAX_CORRECTION on one axis is a bad
+ * reading on that axis and is dropped, while the other axis still applies.
+ * Returns the number of axes actually corrected (0, 1 or 2). */
 int wallReset() {
     if (!motiontest::allowed()) return 0;
     const lemlib::Pose before = chassis.getPose();
     chassis.setPose(before.x, before.y + ROUTE_FRAME_Y_OFFSET, before.theta);
-    const int axes = wallloc::resetFromWalls(wallloc::ALL_SENSORS, ROUTE_RESET_MAX_INCIDENCE, 3, 10);
+    const int measured = wallloc::resetFromWalls(wallloc::ALL_SENSORS, ROUTE_RESET_MAX_INCIDENCE, 3, 10);
     lemlib::Pose after = chassis.getPose();
     after.y -= ROUTE_FRAME_Y_OFFSET;
     const float dx = after.x - before.x, dy = after.y - before.y;
+    const bool useX = measured > 0 && std::fabs(dx) > 1e-3f && std::fabs(dx) <= WALL_RESET_MAX_CORRECTION;
+    const bool useY = measured > 0 && std::fabs(dy) > 1e-3f && std::fabs(dy) <= WALL_RESET_MAX_CORRECTION;
     // one status per sensor (F B L R) so a skipped or one-axis reset says why:
-    // OK, --=disabled, N/A=no reading, RNG, CONF, ANG=too oblique, TOG=toggle,
-    // OBS=loader, GOAL=goal shadow, OFF=raycast missed the field
-    char why[64] = "";
+    // OK, --=disabled, N/A=no reading, RNG, CONF=sensor confidence too low,
+    // ANG=too oblique, TOG=toggle, OBS=loader, GOAL=goal shadow, OFF=raycast
+    // missed the field. An OK sensor also prints the route-frame coordinate
+    // it implies (x=.. or y=..) so it can be compared against the pose.
+    char why[112] = "";
     for (int i = 0; i < cfg::DS_COUNT; i++) {
         const wallloc::Observation o = wallloc::observe(cfg::DISTANCE_SENSORS[i], robot::distanceSensor(i),
                                                         before.x, before.y + ROUTE_FRAME_Y_OFFSET, before.theta,
                                                         ROUTE_RESET_MAX_INCIDENCE);
-        std::snprintf(why + std::strlen(why), sizeof(why) - std::strlen(why), " %s=%s/%.0f",
-                      cfg::DISTANCE_SENSOR_NAMES[i], wallloc::statusLabel(o.status), o.measured);
+        const size_t used = std::strlen(why);
+        if (o.ok()) {
+            std::snprintf(why + used, sizeof(why) - used, " %s=OK/%.0f %c=%.1f", cfg::DISTANCE_SENSOR_NAMES[i],
+                          o.measured, o.isX ? 'x' : 'y', o.isX ? o.value : o.value - ROUTE_FRAME_Y_OFFSET);
+        } else {
+            std::snprintf(why + used, sizeof(why) - used, " %s=%s/%.0f", cfg::DISTANCE_SENSOR_NAMES[i],
+                          wallloc::statusLabel(o.status), o.measured);
+        }
     }
-    if (axes == 0 || std::hypot(dx, dy) > WALL_RESET_MAX_CORRECTION) {
-        chassis.setPose(before.x, before.y, before.theta);
-        std::printf("WALL RESET skipped: axes=%d dx=%.1f dy=%.1f hdg=%.0f%s\n", axes, dx, dy, before.theta, why);
-        return 0;
-    }
-    chassis.setPose(after.x, after.y, after.theta);
-    std::printf("WALL RESET axes=%d dx=%.1f dy=%.1f hdg=%.0f%s\n", axes, dx, dy, before.theta, why);
+    const float newX = useX ? after.x : before.x, newY = useY ? after.y : before.y;
+    chassis.setPose(newX, newY, before.theta);
+    const int axes = int(useX) + int(useY);
+    std::printf("WALL RESET %s pose (%.1f, %.1f) hdg=%.0f dx=%.1f%s dy=%.1f%s%s\n",
+                axes == 0 ? "skipped:" : axes == 1 ? "1 axis:" : "2 axes:", before.x, before.y, before.theta,
+                dx, useX ? "" : "(no)", dy, useY ? "" : "(no)", why);
     return axes;
 }
 }
