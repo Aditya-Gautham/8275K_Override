@@ -24,6 +24,9 @@ static_assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE,
 
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
 robot::subsystems::Claw manualClaw;
+robot::subsystems::TogglePistons togglePistons;
+static_assert(robot::subsystems::TogglePistonsConfig{}.port != robot::subsystems::ClawConfig{}.port,
+              "Toggle and claw valves must use separate three-wire ports");
 
 pros::MotorGroup leftMotors(
     std::vector<std::int8_t>(std::begin(cfg::LEFT_MOTOR_PORTS), std::end(cfg::LEFT_MOTOR_PORTS)),
@@ -154,6 +157,7 @@ DistanceOdom distanceOdom(&imu, &leftTracking, &rightTracking, kDistanceSensors)
 // ===========================================================================
 
 void initialize() {
+    togglePistons.initialize(); // UP before IMU calibration; both pistons share G.
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     cascade_bringup::initialize();
     manualClaw.initialize(); // H retracted/closed for preload once at program startup
@@ -182,8 +186,14 @@ void disabled() {
     // and moved off the field after a match, whatever a motion left behind
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
 }
-void competition_initialize() { stopAll(); ui::setTab(ui::TAB_SELECT); }
+void competition_initialize() {
+    togglePistons.raise(); // UP for pre-match setup, independent of the last driver state.
+    stopAll();
+    ui::setTab(ui::TAB_SELECT);
+}
 void autonomous() {
+    if (!robot::autonomousEnabled()) return;
+    togglePistons.deploy(); // Release air; bands lower both toggles before the route.
     cancelRoutine();
     stopAll();
     runRoutine(ui::selectedAutonIndex()); // only this autonomous callback dispatches a route
@@ -199,17 +209,20 @@ void opcontrol() {
     chassis.cancelAllMotions(); // no previous autonomous motion may own driver outputs
     const bool motionIdle = motiontest::prepareDriver();
     manualClaw.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
-    bool yWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y) == 1;
+    togglePistons.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
+    bool homeWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     std::uint32_t wake = pros::millis();
     while (driverEnabled() && motionIdle) {
-        const bool yHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y) == 1;
-        const bool yPressed = yHeld && !yWasHeld;
-        yWasHeld = yHeld; // ignored/held presses are never queued
+        const bool homeHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
+        const bool homePressed = homeHeld && !homeWasHeld;
+        homeWasHeld = homeHeld; // ignored/held presses are never queued
         const bool homeWasActive = cascade_bringup::returnHomeActive();
-        // Consume B edges during Y, without allowing the claw to close in transit.
-        manualClaw.updateDriverInput(driverEnabled() && !homeWasActive && !yPressed,
+        // Consume B edges during R1 return, without allowing the claw to close in transit.
+        manualClaw.updateDriverInput(driverEnabled() && !homeWasActive && !homePressed,
             controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
+        togglePistons.updateDriverInput(driverEnabled(),
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
         int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
         const int steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
         if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
@@ -218,10 +231,10 @@ void opcontrol() {
         const bool liftUp = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) == 1;
         const bool liftDown = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2) == 1;
         // Open before issuing macro lift voltage; no piston-arrival feedback exists.
-        if (!liftUp && !liftDown && (yPressed || homeWasActive) &&
+        if (!liftUp && !liftDown && (homePressed || homeWasActive) &&
             manualClaw.position() != robot::subsystems::ClawPosition::Open)
             manualClaw.open();
-        cascade_bringup::updateDriverInputs({driverEnabled(), liftUp, liftDown}, yPressed);
+        cascade_bringup::updateDriverInputs({driverEnabled(), liftUp, liftDown}, homePressed);
         // No intake/wrist devices, old macros or diagnostic hotkeys.
         pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }

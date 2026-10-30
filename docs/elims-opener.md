@@ -1,5 +1,64 @@
 # Elims opener — reverse rear-claw approach
 
+## Current driver method: R1 cascade return
+
+This driver-only method is separate from the historical autonomous route below.
+A fresh R1 press replaces the former Y return binding. It opens the claw before
+requesting lift motion, then uses `cascade_home::PidController` from
+`include/cascade/home_pid.hpp` to approach the estimated floor height of 3.8 in.
+Holding R1 does not restart the request; a button held on driver entry is consumed.
+B presses during return are consumed without closing the claw or queuing a toggle.
+L1/L2 manual input cancels the return. The existing persistent 10-ms sampler remains
+the sole lift-output writer; disable, cancellation, stale inputs or invalid height
+feedback stop the request. Autonomous height requests retain the separate existing
+`cascade_home::Controller` and their voltage settings; this change does not tune them.
+
+The rationale is to reduce return drive as the lift nears bottom and oppose its
+measured velocity, instead of the former fixed travel/crawl zones. For height error
+`e = target - estimated height`, the command is `P*e + I*integral(e dt) - D*velocity`.
+The tunables are in `returnHomeConfig` in `include/subsystems/cascade_config.hpp`:
+
+- P = 700 mV/in; I = 0 mV/(in·s), so integral action is disabled; D =
+  200 mV/(in/s). These are provisional, physically unvalidated gains.
+- Output is capped at ±12000 mV (a voltage command, not a physical-speed limit).
+  Nonzero drive toward the target has a 2000-mV minimum, reduced from 4000 mV
+  after the operator reported rapid direction changes near the end. This is a
+  tuning change, not a verified resolution of that behavior. Opposing damping and
+  exact zero are not boosted; every exit still commands zero. This floor reduces
+  the available slowdown near bottom and requires a fresh physical impact check.
+  Velocity uses a 50-ms first-order filter and elapsed time in seconds. The
+  800-mV integral-contribution limit matters only if I is later enabled.
+- Target tolerance is ±0.5 in, timeout is 10 s, and maximum feedback age is
+  100 ms. The first tolerance entry completes the request; crossing beyond the
+  target outside tolerance stops it as OVERSHOT. There is no automatic hunting
+  or restart. An estimate below target can command raising, and D can command
+  upward braking during descent before arrival.
+
+While the R1 return is active, the sampler snapshots each motor's previous brake
+mode once and selects COAST. Releasing R1 does not change this: the return is a
+one-press action. On completion, crossing, cancellation, timeout, feedback fault
+or mode change, the previous modes are restored before the next motor output
+(normally all HOLD). Manual takeover and autonomous requests also restore them.
+A failed brake-mode read uses the last known snapshot, initially HOLD.
+COAST affects zero-output behavior only; PID damping can still command opposing
+voltage. COAST selection itself does not change PID gains, targets, voltage limits
+or manual/autonomous speeds.
+
+Completion/fault/cancellation requests zero motion output and the restored
+brake behavior, not continued height-PID regulation. Neither HOLD nor the estimated
+tolerance proves physical clearance or guarantees no bottom impact. With I disabled,
+friction can also leave the lift short of tolerance until timeout. No bottom-limit
+switch or new physical endpoint measurement is added.
+
+Before accepting the method, test from several measured heights and loads with a
+clear mechanism and a reliable stop available. Measure bottom impact, overshoot,
+settled physical height and holding behavior; verify R1 held/re-press behavior,
+B/claw timing, L1/L2 takeover, disable/re-enable, sensor loss and timeout. Check that
+the claw actually opens before descent; there is no jaw-arrival feedback. Host tests
+cannot establish these physical outcomes. Tune only from recorded measurements.
+
+## Historical autonomous implementation
+
 > Historical Jerry (72) implementation record. Superseded by
 > [Jerry (73): direct point moves and turns](elims-path73.md).
 > The current Elims routine no longer uses moveToPose or the curve-speed setting below.

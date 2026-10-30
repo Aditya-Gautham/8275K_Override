@@ -22,7 +22,7 @@ int main() {
     // logic below is exercised at the historical 6 in target so the step
     // table reads the same as when it was written.
     assert(cascade_bringup::returnHomeConfig.targetHeightIn == cascade_bringup::encoderConfig.bottomHeightIn);
-    auto config = cascade_bringup::returnHomeConfig;
+    cascade_home::Config config; // Legacy fixed-speed controller remains autonomous-only.
     config.targetHeightIn = 6;
     assert(config.toleranceIn == 0.5 && config.approachDistanceIn == 3);
     Controller c(config);
@@ -133,5 +133,58 @@ int main() {
     assert(auton.state().commandMv == -1800);
     step(auton, 500, 20.2);
     assert(auton.state().phase == Phase::Completed && auton.state().commandMv == 0);
-    std::puts("Cascade Y home: target, approach, manual/disable, timeout and feedback faults: PASS");
+    // Per-move magnitude limits affect both directions, not stopping criteria.
+    auto limitedConfig = aConfig;
+    limitedConfig.minVoltageMv = 2000; limitedConfig.maxVoltageMv = 6000;
+    Controller limited(limitedConfig);
+    step(limited, 0, 5, true);
+    assert(limited.state().commandMv == 6000);
+    step(limited, 10, 19.6);
+    assert(limited.state().phase == Phase::Completed && limited.state().commandMv == 0);
+    step(limited, 20, 30, true);
+    assert(limited.state().commandMv == -2000);
+    step(limited, 30, 20.2);
+    assert(limited.state().phase == Phase::Completed && limited.state().commandMv == 0);
+    auto constantConfig = limitedConfig;
+    constantConfig.minVoltageMv = constantConfig.maxVoltageMv = 3000;
+    Controller constant(constantConfig);
+    step(constant, 0, 5, true);
+    assert(constant.state().commandMv == 3000);
+    constant.cancel();
+    step(constant, 10, 30, true);
+    assert(constant.state().commandMv == -3000);
+    auto zeroConfig = aConfig;
+    zeroConfig.maxVoltageMv = 0;
+    Controller zero(zeroConfig);
+    step(zero, 0, 5, true);
+    assert(zero.state().active() && zero.state().commandMv == 0);
+    step(zero, 10000, 5);
+    assert(zero.state().phase == Phase::TimedOut && zero.state().commandMv == 0);
+
+    // A positive minimum must never override any exit's zero output.
+    for (int exit = 0; exit < 6; ++exit) {
+        Controller c(limitedConfig);
+        step(c, 0, 5, true);
+        assert(c.state().commandMv == 6000);
+        if (exit == 0) step(c, 10, 19.6); // tolerance
+        if (exit == 1) step(c, 10, 21); // crossing
+        if (exit == 2) step(c, 10000, 5); // timeout
+        if (exit == 3) step(c, 10, 5, false, false); // disable
+        if (exit == 4) step(c, 10, 5, false, true, true); // manual cancel
+        if (exit == 5) {
+            auto bad = reading(10, 5); bad.referenceValid = false;
+            c.update(10, true, false, false, bad);
+        }
+        assert(!c.state().active() && c.state().commandMv == 0);
+        step(c, 10010, 5, true); // subsequent request works without a program reset
+        assert(c.state().active() && c.state().commandMv == 6000);
+        c.cancel();
+        assert(c.state().commandMv == 0);
+    }
+    auto invalidLimits = aConfig;
+    invalidLimits.minVoltageMv = 7000; invalidLimits.maxVoltageMv = 6000;
+    Controller invalidBounds(invalidLimits);
+    step(invalidBounds, 0, 5, true);
+    assert(invalidBounds.state().phase == Phase::SensorFault && invalidBounds.state().commandMv == 0);
+    std::puts("Cascade fixed-voltage height controller: limits, exits, manual/disable, timeout and faults: PASS");
 }

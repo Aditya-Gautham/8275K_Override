@@ -39,6 +39,7 @@ void opcontrol(void);
 #ifdef __cplusplus
 #include "robot/config.hpp"
 #include "robot/mode.hpp"
+#include "subsystems/toggle_pistons.hpp"
 
 class DistanceOdom;
 namespace robot::subsystems { class Claw; }
@@ -53,6 +54,7 @@ extern pros::MotorGroup leftMotors;
 extern pros::MotorGroup rightMotors;
 extern DistanceOdom distanceOdom;
 extern robot::subsystems::Claw manualClaw;
+extern robot::subsystems::TogglePistons togglePistons;
 
 namespace robot {
 bool odometryReady(); // live tracking, possibly provisional/calibration-only

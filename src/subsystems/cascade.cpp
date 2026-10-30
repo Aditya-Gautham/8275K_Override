@@ -20,7 +20,7 @@ pros::Motor motors[3] {{motorPorts[0], pros::MotorGears::green},
 pros::Rotation rotation(rotationPort);
 pros::Mutex mutex;
 cascade_manual::Controller control(initialReversals);
-cascade_home::Controller returnHome(returnHomeConfig);
+cascade_home::PidController returnHome(returnHomeConfig);
 cascade_home::Controller autonomousHeight(autonomousHeightConfig);
 // One autonomous-callback producer, one persistent sampler consumer. Callbacks
 // publish values, never hold a mutex while waiting for lift travel.
@@ -30,6 +30,7 @@ std::atomic<bool> heightStartRejected{false};
 std::atomic<float> requestedHeight{10};
 std::atomic<uint32_t> requestedTimeout{10000};
 std::atomic<int> requestedRaiseMv{0}; // 0 = autonomousHeightConfig raise speed
+std::atomic<int> requestedMinVoltageMv{0}, requestedMaxVoltageMv{12000};
 std::atomic<uint32_t> requestedStarted{0};
 std::atomic<bool> heightFeedbackHealthy{false};
 std::atomic<uint32_t> heightFeedbackAt{0};
@@ -42,12 +43,30 @@ std::atomic<unsigned> manualEpoch{0};
 cascade_estimation::Estimator estimator(encoderConfig);
 Diagnostics diagnostics;
 bool startupPositionZeroed = false; // one successful device reset per program run
+bool returnCoastActive = false; // Sampler-owned, not tied to whether R1 is held.
+std::array<pros::MotorBrake, 3> previousBrakeModes {
+    pros::MotorBrake::hold, pros::MotorBrake::hold, pros::MotorBrake::hold};
 
 bool autonomousEnabled() { return robot::autonomousEnabled(); } // field or SELECT-tab test run
 
 void apply(const cascade_manual::State& state) {
-    // Zero command = hold position (brake mode is HOLD): the lift stays where
-    // the last move or macro left it instead of sagging under the load.
+    // Snapshot once at R1 return entry; restore before applying any exit/manual/
+    // autonomous command. Every exit passes here through the sole output owner.
+    const bool returning = returnHome.state().active();
+    if (returning != returnCoastActive) {
+        for (unsigned i = 0; i < 3; ++i) {
+            if (returning) {
+                const auto previous = motors[i].get_brake_mode();
+                // A missing motor cannot supply a previous mode; retain the
+                // last known snapshot (startup fallback is HOLD), not INVALID.
+                if (previous != pros::MotorBrake::invalid) previousBrakeModes[i] = previous;
+            }
+            motors[i].set_brake_mode(returning ? pros::MotorBrake::coast : previousBrakeModes[i]);
+        }
+        returnCoastActive = returning;
+    }
+    // Zero command uses COAST during R1, otherwise the restored mode (normally HOLD).
+    // Nonzero PID commands, including opposing voltage for damping, are unchanged.
     for (unsigned i = 0; i < 3; ++i) {
         if (state.commandMv[i] == 0) motors[i].brake();
         else motors[i].move_voltage(state.commandMv[i]);
@@ -97,6 +116,8 @@ void sample() {
         auto config = autonomousHeightConfig; // raise 70% / lower 15%: see cascade_config.hpp
         config.targetHeightIn = requestedHeight.load(); config.timeoutMs = requestedTimeout.load();
         if (const int raiseMv = requestedRaiseMv.load(); raiseMv > 0) config.raiseMv = raiseMv;
+        config.minVoltageMv = requestedMinVoltageMv.load();
+        config.maxVoltageMv = requestedMaxVoltageMv.load();
         diagnostics.autonomousTargetIn = config.targetHeightIn;
         autonomousHeight = cascade_home::Controller(config);
         returnHome.cancel();
@@ -165,9 +186,12 @@ void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnH
 }
 bool returnHomeActive() { return homeActive.load(); }
 
-bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs, int raiseMv) {
+namespace {
+bool startHeightRequest(double floorHeightIn, uint32_t timeoutMs, int raiseMv,
+                        int minVoltageMv, int maxVoltageMv) {
     if (!autonomousEnabled() || !std::isfinite(floorHeightIn) || !std::isfinite(static_cast<float>(floorHeightIn)) ||
         timeoutMs == 0 || timeoutMs > 10000 || raiseMv < 0 || raiseMv > 12000 ||
+        minVoltageMv < 0 || minVoltageMv > maxVoltageMv || maxVoltageMv > 12000 ||
         heightPending.load() || heightPhase.load() == cascade_home::Phase::Running) {
         heightStartRejected.store(true);
         return false;
@@ -176,11 +200,29 @@ bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs, int raiseMv) {
     const unsigned token = heightEpoch.load();
     requestedHeight.store(static_cast<float>(floorHeightIn)); requestedTimeout.store(timeoutMs);
     requestedRaiseMv.store(raiseMv);
+    requestedMinVoltageMv.store(minVoltageMv); requestedMaxVoltageMv.store(maxVoltageMv);
     requestedStarted.store(pros::millis());
     requestedHeightEpoch.store(token);
     heightPhase.store(cascade_home::Phase::Running);
     heightPending.store(true);
     return autonomousEnabled() && heightEpoch.load() == token;
+}
+} // namespace
+
+bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs, int raiseMv) {
+    return startHeightRequest(floorHeightIn, timeoutMs, raiseMv, 0, 12000);
+}
+
+bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptions options) {
+    if (!std::isfinite(options.minVoltage) || !std::isfinite(options.maxVoltage) ||
+        options.minVoltage < 0 || options.minVoltage > options.maxVoltage || options.maxVoltage > 12) {
+        heightStartRejected.store(true);
+        return false;
+    }
+    // Validate volts before converting; publish one owned millivolt snapshot.
+    return startHeightRequest(floorHeightIn, timeoutMs, 0,
+                             int(std::lround(options.minVoltage * 1000)),
+                             int(std::lround(options.maxVoltage * 1000)));
 }
 
 bool startRaiseFullSpeed(double floorHeightIn, uint32_t timeoutMs) {
@@ -210,8 +252,8 @@ bool waitForHeight() {
     return completed;
 }
 
-bool moveToHeight(double floorHeightIn, uint32_t timeoutMs) {
-    return startMoveToHeight(floorHeightIn, timeoutMs) && waitForHeight();
+bool moveToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptions options) {
+    return startMoveToHeight(floorHeightIn, timeoutMs, options) && waitForHeight();
 }
 
 void stop() {

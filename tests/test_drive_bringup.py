@@ -39,7 +39,7 @@ class DriveBringupTests(unittest.TestCase):
     def test_controller_button_assignments(self):
         source = (ROOT / "src/main.cpp").read_text()
         buttons = re.findall(r"get_digital(?:_new_press)?\s*\(\s*(?:pros::)?E_CONTROLLER_DIGITAL_(\w+)", source)
-        self.assertEqual(set(buttons), {"B", "Y", "L1", "L2"})
+        self.assertEqual(set(buttons), {"B", "R1", "R2", "L1", "L2"})
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         self.assertNotIn("captureTask", adapter)
         self.assertNotIn("lift-capture", adapter)
@@ -53,11 +53,13 @@ class DriveBringupTests(unittest.TestCase):
         self.assertIn(Path("src/autons.cpp"), sources)
         self.assertIn(Path("src/subsystems/cascade.cpp"), sources)
         self.assertIn(Path("src/subsystems/claw.cpp"), sources)
+        self.assertIn(Path("src/subsystems/toggle_pistons.cpp"), sources)
         self.assertIn(Path("src/cascade/estimator.cpp"), sources)
         self.assertIn(Path("src/lemlib/chassis/opcontrol.cpp"), sources)
         self.assertIn(Path("src/lemlib/driveCurve.cpp"), sources)
         allowed = {Path(p) for p in (
             "src/main.cpp", "src/autons.cpp", "src/subsystems/cascade.cpp", "src/subsystems/claw.cpp",
+            "src/subsystems/toggle_pistons.cpp",
             "src/cascade/estimator.cpp",
             "src/robot/distance_odom.cpp", "src/robot/wall_localizer.cpp",
             "src/robot/screen_ui.cpp", "src/robot/telemetry.cpp",
@@ -102,6 +104,7 @@ class DriveBringupTests(unittest.TestCase):
                              f"Legacy symbol family present: {forbidden}")
         self.assertIn("cascade_bringup::updateDriverInputs", symbols)
         self.assertIn("robot::subsystems::Claw::updateDriverInput", symbols)
+        self.assertIn("robot::subsystems::TogglePistons::updateDriverInput", symbols)
         self.assertIn("cascade_estimation::Estimator::update", symbols)
         self.assertIn("robot::navigationReady", symbols)
         self.assertIn("ui::start", symbols)
@@ -144,18 +147,43 @@ class DriveBringupTests(unittest.TestCase):
                             "-o", str(executable)], cwd=ROOT, check=True)
             subprocess.run([str(executable)], check=True)
 
-    def test_y_macro_integration(self):
+    def test_r1_macro_integration(self):
         source = (ROOT / "src/main.cpp").read_text()
         self.assertNotIn("E_CONTROLLER_DIGITAL_DOWN", source)
-        self.assertIn("bool yWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y)", source)
-        self.assertIn("yHeld && !yWasHeld", source)
-        self.assertIn("!homeWasActive && !yPressed", source)
+        self.assertNotIn("E_CONTROLLER_DIGITAL_Y", source)
+        self.assertIn("bool homeWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1)", source)
+        self.assertIn("homeHeld && !homeWasHeld", source)
+        self.assertIn("!homeWasActive && !homePressed", source)
         driver = source[source.index("void opcontrol() {"):]
         self.assertLess(driver.index("manualClaw.open()"), driver.index("cascade_bringup::updateDriverInputs"))
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         self.assertIn("returnHome.cancel()", adapter)
         self.assertIn("gated.positive || gated.negative", adapter)
         self.assertIn("control.setVoltage(returnHome.state().commandMv)", adapter)
+        self.assertIn("cascade_home::PidController returnHome(returnHomeConfig)", adapter)
+        self.assertIn("cascade_home::Controller autonomousHeight(autonomousHeightConfig)", adapter)
+
+    def test_cascade_home_pid(self):
+        with tempfile.TemporaryDirectory(prefix="8275k-home-pid-test-") as directory:
+            executable = Path(directory) / "home-pid-test"
+            subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "include"), str(ROOT / "tests/cascade_home_pid_tests.cpp"),
+                            "-o", str(executable)], cwd=ROOT, check=True)
+            subprocess.run([str(executable)], check=True)
+
+    def test_r1_brake_mode_restore(self):
+        # Compile the actual output-owner function against fake motors, not a
+        # second implementation of the transition logic.
+        adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
+        actual = adapter[adapter.index("void apply("):adapter.index("void sample()")]
+        harness = (ROOT / "tests/cascade_brake_mode_tests.cpp").read_text()
+        source = harness.replace("// ACTUAL_APPLY_IMPLEMENTATION", actual)
+        with tempfile.TemporaryDirectory(prefix="8275k-brake-test-") as directory:
+            executable = Path(directory) / "brake-test"
+            subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "include"), "-x", "c++", "-", "-o", str(executable)],
+                           cwd=ROOT, input=source, text=True, check=True)
+            subprocess.run([str(executable)], check=True)
 
     def test_navigation_and_hardware_configuration(self):
         with tempfile.TemporaryDirectory(prefix="8275k-config-test-") as directory:

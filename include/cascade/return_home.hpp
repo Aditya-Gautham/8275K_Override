@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include "cascade/estimator.hpp"
@@ -18,6 +19,8 @@ struct Config {
     // raise at full speed and lower gently without a PID.
     int raiseMv = 0;
     int lowerMv = 0;
+    int minVoltageMv = 0;
+    int maxVoltageMv = 12000;
 };
 struct State {
     Phase phase = Phase::Idle;
@@ -55,8 +58,8 @@ class Controller {
         int travel = config_.travelMv;
         if (direction_ > 0 && config_.raiseMv > 0) travel = config_.raiseMv;
         if (direction_ < 0 && config_.lowerMv > 0) travel = config_.lowerMv;
-        state_.commandMv = direction_ * (std::fabs(error) <= config_.approachDistanceIn ?
-                                        config_.approachMv : travel);
+        const int magnitude = std::fabs(error) <= config_.approachDistanceIn ? config_.approachMv : travel;
+        state_.commandMv = direction_ * std::clamp(magnitude, config_.minVoltageMv, config_.maxVoltageMv);
     }
     void cancel() {
         if (state_.active()) state_.phase = Phase::Cancelled;
@@ -66,7 +69,9 @@ class Controller {
 
   private:
     bool valid(uint32_t now, const cascade_estimation::CascadeState& f) const {
-        return f.referenceValid && f.heightValid && f.externalConnected &&
+        return config_.minVoltageMv >= 0 && config_.maxVoltageMv <= 12000 &&
+               config_.minVoltageMv <= config_.maxVoltageMv &&
+               f.referenceValid && f.heightValid && f.externalConnected &&
                std::isfinite(f.heightIn) && uint32_t(now - f.timestampMs) <= config_.maxFeedbackAgeMs;
     }
     Config config_;

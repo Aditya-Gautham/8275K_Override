@@ -2,6 +2,7 @@
 
 #include "cascade/estimator.hpp"
 #include "cascade/return_home.hpp"
+#include "cascade/home_pid.hpp"
 #include "robot/drive_bringup_config.hpp"
 
 // Configuration for the active cascade subsystem.
@@ -34,9 +35,11 @@ inline constexpr double extensionCompensationIn =
 // Empirical P10-to-height scale already includes the gearing: do NOT divide by 2.
 inline constexpr cascade_estimation::Config encoderConfig {-1, inchesPerInputRevolution, bottomHeightIn,
                                                           36000, 0, true, extensionCompensationIn};
-// Driver Y macro: full speed, then a fixed crawl inside approachDistanceIn.
-inline constexpr cascade_home::Config returnHomeConfig {encoderConfig.bottomHeightIn, 0.5, 3.0,
-                                                       12000, 3000, 10000, 100};
+// Driver R1 return only: provisional PID (I disabled), 2 V minimum drive / 12 V maximum.
+// P reduces drive near bottom; D opposes motion so descent slows earlier.
+// These gains require physical testing; autonomous height speeds below are unchanged.
+inline constexpr cascade_home::PidConfig returnHomeConfig {encoderConfig.bottomHeightIn, 0.5,
+                                                          700, 0, 200, 800, 12000, 50, 10000, 100, 2000};
 // Autonomous height requests (startMoveToHeight): constant speed, no
 // approach crawl. Raise at 70%, lower at 15%; HOLD brake mode (cascade.cpp)
 // keeps the height once inside tolerance.

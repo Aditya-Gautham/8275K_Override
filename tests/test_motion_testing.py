@@ -80,8 +80,8 @@ class MotionTests(unittest.TestCase):
 
     def test_autonomous_cascade_lift_ownership(self):
         adapter=(ROOT/"src/subsystems/cascade.cpp").read_text()
-        wait=adapter[adapter.index("bool startMoveToHeight("):adapter.index("void stop()")]
-        start=adapter[adapter.index("bool startMoveToHeight("):adapter.index("bool heightMotionHealthy()")]
+        wait=adapter[adapter.index("bool startHeightRequest("):adapter.index("void stop()")]
+        start=adapter[adapter.index("bool startHeightRequest("):adapter.index("bool heightMotionHealthy()")]
         self.assertIn("!autonomousEnabled()",wait)
         self.assertIn("heightEpoch.load() == token",wait)
         self.assertIn("cascade_home::Phase::Completed",wait)
