@@ -29,8 +29,9 @@ class ProgSkillsTests(unittest.TestCase):
         self.assertIn("void progSkills();", header)
         self.assertIn("DEFAULT_AUTON_NAME = COMP_AUTON", header) # chosen by name in robot/competition.hpp
         comp = (ROOT / "include/robot/competition.hpp").read_text()
-        self.assertIn('COMP_AUTON = "Solo AWP"', comp)
+        self.assertIn('COMP_AUTON = "Elims Opener"', comp)
         self.assertIn("COMP_LOCK_AUTON", comp)
+        self.assertEqual(entries[5], ("Elims Opener", "elims"))
         self.assertEqual(entries[13], ("Prog Skills", "progSkills"))
         main = (ROOT / "src/main.cpp").read_text()
         self.assertNotIn("progSkills(", main)

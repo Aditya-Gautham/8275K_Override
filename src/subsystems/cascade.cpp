@@ -153,6 +153,7 @@ void sample() {
         apply(diagnostics.control);
     }
     homeActive.store(returnHome.state().active());
+    diagnostics.returnHomeQuick = returnHome.stage() == cascade_home::PidStage::Quick;
     mutex.give();
 }
 

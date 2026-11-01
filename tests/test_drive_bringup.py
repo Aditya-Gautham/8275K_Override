@@ -185,6 +185,18 @@ class DriveBringupTests(unittest.TestCase):
                            cwd=ROOT, input=source, text=True, check=True)
             subprocess.run([str(executable)], check=True)
 
+    def test_cascade_two_stage_pid(self):
+        with tempfile.TemporaryDirectory(prefix="8275k-two-stage-test-") as directory:
+            executable = Path(directory) / "two-stage-test"
+            subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "include"), str(ROOT / "tests/cascade_two_stage_tests.cpp"),
+                            "-o", str(executable)], cwd=ROOT, check=True)
+            subprocess.run([str(executable)], check=True)
+        adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
+        ui = (ROOT / "src/robot/screen_ui.cpp").read_text()
+        self.assertIn("diagnostics.returnHomeQuick = returnHome.stage() == cascade_home::PidStage::Quick", adapter)
+        self.assertIn('lift.returnHomeQuick ? "QUICK" : "FULL"', ui)
+
     def test_navigation_and_hardware_configuration(self):
         with tempfile.TemporaryDirectory(prefix="8275k-config-test-") as directory:
             executable = Path(directory) / "config-test"

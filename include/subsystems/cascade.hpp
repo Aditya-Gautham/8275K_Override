@@ -17,6 +17,7 @@ struct Diagnostics {
     double relativeOutputDegrees = cascade_estimation::unavailable;
     bool rawInputValid = false;
     cascade_home::State returnHome;
+    bool returnHomeQuick = false; // Read-only phase label; not a second motion request.
     cascade_home::State autonomousHeight;
     double autonomousTargetIn = cascade_estimation::unavailable;
     bool autonomousStartRejected = false;

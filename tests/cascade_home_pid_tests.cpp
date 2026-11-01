@@ -21,17 +21,21 @@ int main() {
     auto config = cascade_bringup::returnHomeConfig;
     assert(config.targetHeightIn == cascade_bringup::encoderConfig.bottomHeightIn);
     assert(config.maxVoltageMv == 12000 && config.kI == 0 && config.kD > 0);
-    assert(config.minVoltageMv == 2000);
+    assert(config.coarseVoltageMv == 12000 && config.quickMinVoltageMv == 2000);
+    assert(config.quickDistanceIn == 5 && config.quickGains.kP == 800 && config.quickGains.kD == 240);
+    config.quickDistanceIn = 0; // Single-stage arithmetic regression; handoff has dedicated tests.
+    config.coarseVoltageMv = 0;
+    config.minVoltageMv = 6000; // Exercise the generic PID floor independently of FULL.
     config.targetHeightIn = 6; // Simple host-test coordinates, not robot calibration.
     PidController floor(config);
     step(floor, 0, 8, true);
-    assert(floor.state().commandMv == -2000);
+    assert(floor.state().commandMv == -6000);
     step(floor, 10, 6.5);
     assert(floor.state().phase == Phase::Completed && floor.state().commandMv == 0);
     PidController opposing(config);
     step(opposing, 0, 10, true);
     step(opposing, 10, 9.1); // Rapid descent makes D request light upward braking.
-    assert(opposing.state().commandMv == 830); // Not increased to +2000.
+    assert(opposing.state().commandMv == 830); // Not increased to +6000.
     auto zeroGains = config;
     zeroGains.kP = zeroGains.kI = zeroGains.kD = 0;
     PidController zeroOutput(zeroGains);
@@ -40,7 +44,7 @@ int main() {
     for (int exit = 0; exit < 6; ++exit) {
         PidController c(config);
         step(c, 0, 8, true);
-        assert(c.state().commandMv == -2000);
+        assert(c.state().commandMv == -6000);
         if (exit == 0) step(c, 10, 6.5);
         if (exit == 1) step(c, 10, 5.4);
         if (exit == 2) step(c, config.timeoutMs, 8);

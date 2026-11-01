@@ -13,26 +13,48 @@ the sole lift-output writer; disable, cancellation, stale inputs or invalid heig
 feedback stop the request. Autonomous height requests retain the separate existing
 `cascade_home::Controller` and their voltage settings; this change does not tune them.
 
-The rationale is to reduce return drive as the lift nears bottom and oppose its
-measured velocity, instead of the former fixed travel/crawl zones. For height error
-`e = target - estimated height`, the command is `P*e + I*integral(e dt) - D*velocity`.
+The method uses constant voltage followed by QUICK PID within one continuous
+return request. Above 5 in of remaining estimated distance, FULL commands 12000 mV
+toward the same final 3.8-in target: normally downward from a raised lift. It does
+not run the far PID or derivative braking. FULL means powered movement, not a
+stationary brake HOLD or a measured physical speed. When `abs(target - height)`
+is at most 5 in it switches once to QUICK, unless a stop condition already applies. On a
+descent this threshold is an estimated height of 8.8 in, not 5 in above the floor.
+Starting within 5 in selects QUICK immediately, skipping FULL.
+The stage stays QUICK even if the remaining distance subsequently grows; a fresh
+request selects its starting stage again. `quickDistanceIn=0` disables the handoff
+in the generic configuration; the active driver configuration sets it to 5.
+Both stages always calculate error to the same final 3.8-in target; the handoff
+height is not a separate target, and stopping tolerance remains +/-0.5 in, not 5 in.
+
+Handoff clears the integral but preserves filtered measured velocity, previous
+height/sample time, direction and the original timeout. It adds no intermediate
+target, stop, brake-mode transition or second request. This is continuous control,
+not guaranteed perfectly continuous voltage: switching from fixed drive to PID can
+step or reverse the command, and QUICK zero/opposing outputs remain possible.
+QUICK names a gain set, not a verified faster or non-oscillating physical response.
 The tunables are in `returnHomeConfig` in `include/subsystems/cascade_config.hpp`:
 
-- P = 700 mV/in; I = 0 mV/(in·s), so integral action is disabled; D =
-  200 mV/(in/s). These are provisional, physically unvalidated gains.
-- Output is capped at ±12000 mV (a voltage command, not a physical-speed limit).
-  Nonzero drive toward the target has a 2000-mV minimum, reduced from 4000 mV
-  after the operator reported rapid direction changes near the end. This is a
-  tuning change, not a verified resolution of that behavior. Opposing damping and
-  exact zero are not boosted; every exit still commands zero. This floor reduces
-  the available slowdown near bottom and requires a fresh physical impact check.
-  Velocity uses a 50-ms first-order filter and elapsed time in seconds. The
-  800-mV integral-contribution limit matters only if I is later enabled.
-- Target tolerance is ±0.5 in, timeout is 10 s, and maximum feedback age is
-  100 ms. The first tolerance entry completes the request; crossing beyond the
-  target outside tolerance stops it as OVERSHOT. There is no automatic hunting
-  or restart. An estimate below target can command raising, and D can command
-  upward braking during descent before arrival.
+- FULL uses `coarseVoltageMv=12000`, not the retained coarse P/I/D fields
+  (700/0/200). Setting this field to zero selects generic coarse PID; it does not
+  mean a zero-voltage stop. The current FULL stage applies no PID slowdown.
+- QUICK P/I/D = 800/0/240, using `e = target - estimated height` and
+  `P*e + I*integral(e dt) - D*velocity`. Units are mV/in for P, mV/(in·s) for I
+  and mV/(in/s) for D. I is disabled. These gains are provisional and physically
+  unvalidated, not evidence that rapid direction changes or oscillation are fixed.
+  Filtered velocity continues updating during FULL and across the switch, with
+  a 50-ms filter and elapsed time in seconds. The 800-mV integral-contribution
+  limit matters only if I is later enabled.
+- Both stages have a 12000-mV cap. QUICK's nonzero target-directed drive has a
+  2000-mV minimum; opposing damping and exact zero are not boosted. FULL uses its
+  fixed command instead of a PID floor. Every exit still commands zero. These
+  are voltage commands, not physical-speed or stopping-distance guarantees.
+- Both stages retain target 3.8 in, tolerance ±0.5 in, one original 10-s timeout,
+  and maximum feedback age 100 ms. The handoff does not restart the deadline.
+  The first tolerance entry completes the request; crossing beyond the
+  target outside tolerance stops it as OVERSHOT. An exited request does not
+  automatically restart or hunt back to target. An estimate below target can
+  command raising, and QUICK's D can command upward braking during descent.
 
 While the R1 return is active, the sampler snapshots each motor's previous brake
 mode once and selects COAST. Releasing R1 does not change this: the return is a
@@ -42,7 +64,8 @@ or mode change, the previous modes are restored before the next motor output
 A failed brake-mode read uses the last known snapshot, initially HOLD.
 COAST affects zero-output behavior only; PID damping can still command opposing
 voltage. COAST selection itself does not change PID gains, targets, voltage limits
-or manual/autonomous speeds.
+or manual/autonomous speeds. The Brain R1 line shows FULL/QUICK alongside the
+request status; this is the current/last gain stage, not a second motion request.
 
 Completion/fault/cancellation requests zero motion output and the restored
 brake behavior, not continued height-PID regulation. Neither HOLD nor the estimated
@@ -52,10 +75,15 @@ switch or new physical endpoint measurement is added.
 
 Before accepting the method, test from several measured heights and loads with a
 clear mechanism and a reliable stop available. Measure bottom impact, overshoot,
-settled physical height and holding behavior; verify R1 held/re-press behavior,
-B/claw timing, L1/L2 takeover, disable/re-enable, sensor loss and timeout. Check that
-the claw actually opens before descent; there is no jaw-arrival feedback. Host tests
-cannot establish these physical outcomes. Tune only from recorded measurements.
+settled physical height, direction changes and holding behavior. Check both a
+FULL-to-QUICK descent and a direct QUICK start, the threshold transition and
+original deadline. In particular, verify that the remaining 5 in is sufficient
+to arrest the loaded descent without bottom impact; no such stopping-distance
+or no-oscillation result is established. Do not infer a smooth handoff from host
+tests. Verify R1 held/re-press behavior, B/claw timing, L1/L2 takeover,
+disable/re-enable, sensor loss and timeout. Check that the claw actually opens
+before descent; there is no jaw-arrival feedback. Host tests cannot establish
+these physical outcomes. Tune only from recorded measurements.
 
 ## Historical autonomous implementation
 

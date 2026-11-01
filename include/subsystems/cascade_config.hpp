@@ -35,11 +35,13 @@ inline constexpr double extensionCompensationIn =
 // Empirical P10-to-height scale already includes the gearing: do NOT divide by 2.
 inline constexpr cascade_estimation::Config encoderConfig {-1, inchesPerInputRevolution, bottomHeightIn,
                                                           36000, 0, true, extensionCompensationIn};
-// Driver R1 return only: provisional PID (I disabled), 2 V minimum drive / 12 V maximum.
-// P reduces drive near bottom; D opposes motion so descent slows earlier.
-// These gains require physical testing; autonomous height speeds below are unchanged.
+// Driver R1 only: constant 12 V toward the final target, then QUICK PID at <=5 in remaining.
+// Coarse PID fields are retained for generic tests/fallback, but bypassed by coarseVoltageMv=12000.
+// QUICK P/I/D = 800/0/240; 2 V target-drive floor / 12 V cap. Physical tuning still required.
+// Both stages aim at the same final height; autonomous settings below are unchanged.
 inline constexpr cascade_home::PidConfig returnHomeConfig {encoderConfig.bottomHeightIn, 0.5,
-                                                          700, 0, 200, 800, 12000, 50, 10000, 100, 2000};
+                                                          700, 0, 200, 800, 12000, 50, 10000, 100, 0,
+                                                          5.0, {800, 0, 240}, 2000, 12000};
 // Autonomous height requests (startMoveToHeight): constant speed, no
 // approach crawl. Raise at 70%, lower at 15%; HOLD brake mode (cascade.cpp)
 // keeps the height once inside tolerance.
