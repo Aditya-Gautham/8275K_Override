@@ -594,7 +594,7 @@
     "upload_options": {
       "description": "8275K Elims",
       "icon": "pizza",
-      "slot": 1,
+      "slot": 5,
       "after": "screen"
     },
     "use_early_access": false

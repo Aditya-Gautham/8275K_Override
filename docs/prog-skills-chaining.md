@@ -13,14 +13,15 @@ The one-shot marker is consumed even if the motion is skipped or rejected.
 Retention is restricted to direct-script jobs; `runSequence()` always stops
 between its test steps, even if a request's public `chainToNext` field is set.
 
-The current route opts in at these four transitions:
+The 1+5 route contains an opener followed by five explicit pickup/scoring cycles.
+Its eight current opt-in markers cover:
 
-- Loader approach -> docking turn.
-- Docking turn -> reverse pickup approach.
-- Departure from loader -> goal-facing turn.
-- Goal-facing turn -> reverse scoring approach.
+- Opening loader approach -> docking turn.
+- Docking turn -> reverse pickup approach, in the opener and all five cycles.
+- Opening goal-facing turn -> reverse scoring approach.
 
-The first and third transitions contain the existing nonblocking cascade
+Departures from the loader and the later goal turns are not marked for chaining.
+The first transition contains the existing nonblocking cascade
 stop/start requests before the next drivetrain controller. Those calls only
 publish lift requests; the drivetrain deliberately retains its command through
 that brief work. They share the same 50 ms handoff budget, not an extra allowance.

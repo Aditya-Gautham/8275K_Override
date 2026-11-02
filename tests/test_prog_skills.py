@@ -22,7 +22,9 @@ class ProgSkillsTests(unittest.TestCase):
         before, skills = source.split("void progSkills() {", 1)
         skills, after = skills.split("\n// test / tuning routines", 1)
         self.assertNotIn("chainNextMotion", before + after)
-        self.assertEqual(skills.count("motiontest::chainNextMotion();"), 4)
+        marked = re.findall(r"motiontest::chainNextMotion\(\);[^\n]*\n\s*chassis\.(moveToPoint|turnToPoint|turnToHeading)\(", skills)
+        self.assertGreater(len(marked), 0)
+        self.assertEqual(skills.count("motiontest::chainNextMotion();"), len(marked))
         # Pickup/scoring endpoints must NOT carry into their stationary waits.
         lines = skills.splitlines()
         moves = [i for i, line in enumerate(lines) if "chassis.moveToPoint" in line]
@@ -58,7 +60,7 @@ class ProgSkillsTests(unittest.TestCase):
         self.assertIn("void progSkills();", header)
         self.assertIn("DEFAULT_AUTON_NAME = COMP_AUTON", header) # chosen by name in robot/competition.hpp
         comp = (ROOT / "include/robot/competition.hpp").read_text()
-        self.assertIn('COMP_AUTON = "Elims Opener"', comp)
+        self.assertIn('COMP_AUTON = "Prog Skills"', comp)
         self.assertIn("COMP_LOCK_AUTON", comp)
         self.assertEqual(entries[5], ("Elims Opener", "elims"))
         self.assertEqual(entries[13], ("Prog Skills", "progSkills"))

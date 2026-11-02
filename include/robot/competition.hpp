@@ -10,7 +10,7 @@
 //   "Solo AWP"   "Elims Opener"   "Left Qual"   "Right Qual"
 //   "Skills"     "Prog Skills"    "None"
 //
-inline constexpr const char* COMP_AUTON = "Elims Opener";
+inline constexpr const char* COMP_AUTON = "Prog Skills";
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.

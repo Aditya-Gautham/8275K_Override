@@ -448,23 +448,175 @@ void progSkills() {
     manualClaw.close();
     pros::delay(150);
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(6);
+    cascade_bringup::startMoveToHeight(4);
     // move away towards goal
-    motiontest::chainNextMotion(); // Departure -> goal-facing turn.
-    chassis.moveToPoint(59, 0, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(32.5);
     // move towards alliance goal
     motiontest::chainNextMotion(); // Turn -> reverse goal approach; stop before scoring.
-    chassis.turnToPoint(31.5, 0, 750, {.forwards = false, .minSpeed = 10});
-    chassis.moveToPoint(31.5, 0, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    chassis.turnToPoint(31.5, -2, 750, {.forwards = false, .minSpeed = 10});
+    chassis.moveToPoint(31.5, 0, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
     cascade_bringup::stop();
-    pros::delay(100);
     cascade_bringup::startMoveToHeight(26.5);
     pros::delay(500);
     manualClaw.open();
     cascade_bringup::startMoveToHeight(6);
-    pros::delay(750);
+    // --------------------------------------------
+    // CYCLE 1
+     // --------------------------------------------
+    // move to docking point
+    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+    //move into matchloader
+    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
+    chassis.turnToPoint(59.5, -14, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(59.5, -14, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    pros::delay(200);
+    manualClaw.close();
+    pros::delay(150);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(4);
+    // move away towards goal
+    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(10);
+    // move to other alliance goal
+    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
+    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+    pros::delay(500);
+    manualClaw.open();
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+
+    // --------------------------------------------
+    // CYCLE 2
+    // --------------------------------------------
+
+    // move to docking point
+    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+    //move into matchloader
+    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
+    chassis.turnToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    pros::delay(200);
+    manualClaw.close();
+    pros::delay(150);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(4);
+    // move away towards goal
+    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(16);
+    // move to other alliance goal
+    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
+    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(10);
+    pros::delay(500);
+    manualClaw.open();
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+
+    // --------------------------------------------
+    // CYCLE 3
+    // --------------------------------------------
+
+    // move to docking point
+    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+    //move into matchloader
+    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
+    chassis.turnToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    pros::delay(200);
+    manualClaw.close();
+    pros::delay(150);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(4);
+    // move away towards goal
+    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(22.5);
+    // move to other alliance goal
+    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
+    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(16.5);
+    pros::delay(500);
+    manualClaw.open();
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+
+    // --------------------------------------------
+    // CYCLE 4
+    // --------------------------------------------
+
+    // move to docking point
+    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+    //move into matchloader
+    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
+    chassis.turnToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    pros::delay(200);
+    manualClaw.close();
+    pros::delay(150);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(4);
+    // move away towards goal
+    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(29);
+    // move to other alliance goal
+    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
+    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(23);
+    pros::delay(500);
+    manualClaw.open();
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+
+    // --------------------------------------------
+    // CYCLE 5
+    // --------------------------------------------
+
+    // move to docking point
+    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+    //move into matchloader
+    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
+    chassis.turnToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    pros::delay(200);
+    manualClaw.close();
+    pros::delay(150);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(4);
+    // move away towards goal
+    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(35.5);
+    // move to other alliance goal
+    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
+    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(29.5);
+    pros::delay(500);
+    manualClaw.open();
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+
+
 
 }
 
