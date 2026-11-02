@@ -16,3 +16,8 @@ inline constexpr const char* COMP_AUTON = "Elims Opener";
 //         does nothing, so nobody can change it by accident in the queue.
 // false = the SELECT tab chooses, starting on COMP_AUTON.
 inline constexpr bool COMP_LOCK_AUTON = true;
+
+// Setup session: open ALIGN in normal driver control and ignore both joysticks.
+// Mechanism buttons remain active. Set false before normal driver competition use.
+// Field autonomous selection above is unchanged; screen RUN is blocked in this mode.
+inline constexpr bool DRIVER_SETUP_ALIGNMENT = true;

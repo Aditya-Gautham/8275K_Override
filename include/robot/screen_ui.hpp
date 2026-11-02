@@ -1,4 +1,5 @@
 #pragma once
+#include "robot/setup_alignment.hpp"
 
 /**
  * @file screen_ui.hpp
@@ -22,6 +23,9 @@
  *   RANGE   — distance-sensor mount check: raw reading, the distance from the
  *             tracking center to the wall that the mount offsets imply, and
  *             (when odometry is up) the wall observation vs the current pose.
+ *   ALIGN   — R5 setup target checks, automatically opened in driver while
+ *             DRIVER_SETUP_ALIGNMENT is true. Joysticks and screen RUN/ZERO
+ *             are disabled in that mode; existing mechanism buttons remain live.
  *
  * Controller LCD shows cascade height, continuous degrees and raw odometry X/Y/heading.
  * No controller selector/run shortcuts are active. Only L1/L2 control the cascade;
@@ -34,7 +38,10 @@
 
 namespace ui {
 
-enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE, TAB_CASCADE, TAB_RESULTS, TAB_RANGE };
+enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE, TAB_CASCADE, TAB_RESULTS, TAB_RANGE, TAB_ALIGN };
+
+// Read-only snapshot from the driver tick; rendering never resets pose or commands motors.
+void updateAlignment(const setup_recorder::AlignmentState& state, bool referenceValid, bool referenceLost);
 
 /** Result of the "Drive Diag" auton — shown on the MOTORS tab. */
 struct DriveDiagResult {
