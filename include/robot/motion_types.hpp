@@ -48,6 +48,7 @@ struct MotionRequest {
     int lockedSide = 0; // Swing only: 0 left, 1 right.
     bool aimAtPoint = false, aimForwards = true; // Turn only: re-aim at target.x/y every loop (turnToPoint).
     float lead = 0.6f, horizontalDrift = 0; // Pose only; zero drift uses chassis configuration.
+    bool chainToNext = false; // Explicit script opt-in; retain output only on EarlyExit.
 };
 struct MotionResult {
     MotionRequest request{};

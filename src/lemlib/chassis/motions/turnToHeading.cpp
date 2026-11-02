@@ -112,7 +112,7 @@ void lemlib::Chassis::turnToHeading(float theta, int timeout, TurnToHeadingParam
     else if (timer.isDone()) motiontest::finish(motiontest::Exit::TimedOut);
     else if (smallExit.getExit()) motiontest::finish(motiontest::Exit::SmallSettle);
     else if (largeExit.getExit()) motiontest::finish(motiontest::Exit::LargeSettle);
-    motiontest::stopOutput();
+    motiontest::finishMotionOutput();
     // set distTraveled to -1 to indicate that the function has finished
     distTraveled = -1;
 }

@@ -2,11 +2,40 @@
 from pathlib import Path
 import re
 import unittest
+import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ProgSkillsTests(unittest.TestCase):
+    def test_chaining_policy_and_deadline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exe = Path(directory) / "chaining"
+            subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "include"), str(ROOT / "tests/motion_chaining_tests.cpp"),
+                            "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+    def test_chaining_only_opted_in_by_skills(self):
+        source = (ROOT / "src/autons.cpp").read_text()
+        before, skills = source.split("void progSkills() {", 1)
+        skills, after = skills.split("\n// test / tuning routines", 1)
+        self.assertNotIn("chainNextMotion", before + after)
+        self.assertEqual(skills.count("motiontest::chainNextMotion();"), 4)
+        # Pickup/scoring endpoints must NOT carry into their stationary waits.
+        lines = skills.splitlines()
+        moves = [i for i, line in enumerate(lines) if "chassis.moveToPoint" in line]
+        for i in (moves[1], moves[-1]):
+            self.assertNotIn("chainNextMotion", lines[i-1])
+        runner = (ROOT / "src/robot/motion_runner.cpp").read_text()
+        self.assertIn("request.chainToNext = chainNext;", runner)
+        self.assertIn("chainNext = false; // Consumed", runner)
+        self.assertIn("chainHandoff.expired(pros::millis())", runner)
+        self.assertIn("chainHandoff.clear(); // The next controller", runner)
+        self.assertIn("if (directScriptCall() && allowed()) chainNext = true;", runner)
+        self.assertIn("if (allowed() && job.routine && executingRequest)", runner)
+
     def test_skills_is_independent_and_editable_from_awp(self):
         source = (ROOT / "src/autons.cpp").read_text()
         skills = source.split("void progSkills() {", 1)[1].split(

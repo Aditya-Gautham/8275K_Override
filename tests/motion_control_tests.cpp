@@ -13,6 +13,7 @@
 #include "robot/motion_runner.hpp"
 #include "robot/motion_protocol.hpp"
 #include "robot/auton_geometry.hpp"
+#include "robot/motion_chaining.hpp"
 namespace fixture {
 unsigned hookFired=0;
 unsigned now=0, cancelAt=0, faultAt=0, writes=0;
@@ -20,13 +21,18 @@ bool enabled=true,healthy=true,acquisitionFailure=false,cancelAfterAcquire=false
 bool directCall=false;
 unsigned intercepted=0;
 motiontest::MotionRequest captured;
+motiontest::ChainHandoff handoff;
 lemlib::Pose position{0,0,0}; float left=0,right=0;
 float firstLeft=0,firstRight=0,peakCommand=0,peakLinear=0;
 std::function<void(unsigned)> poseAt;
 motiontest::Exit outcome=motiontest::Exit::Running;
-void tick(unsigned ms) { now+=ms; if(cancelAt && now>=cancelAt) enabled=false; if(faultAt && now>=faultAt) healthy=false; if(poseAt) poseAt(now); }
+void tick(unsigned ms) {
+    now+=ms; if(cancelAt && now>=cancelAt) enabled=false; if(faultAt && now>=faultAt) healthy=false;
+    if(poseAt) poseAt(now);
+    if(!enabled || !healthy || handoff.expired(now)) { left=right=0; handoff.clear(); }
+}
 void reset() { now=cancelAt=faultAt=writes=0;enabled=healthy=true; acquisitionFailure=cancelAfterAcquire=false;
-    directCall=false;intercepted=0;captured={};
+    directCall=false;intercepted=0;captured={};handoff.clear();
     stopAckFailure=false;left=right=firstLeft=firstRight=peakCommand=peakLinear=0;poseAt={};position={0,0,0};outcome=motiontest::Exit::Running; }
 }
 namespace motiontest {
@@ -36,13 +42,57 @@ bool allowed() { return fixture::enabled && fixture::healthy; }
 void finish(Exit exit) { fixture::outcome=prioritizeExit(fixture::outcome,exit); }
 bool writeOutput(float left,float right,float error,float heading) {
     if(!std::isfinite(left)||!std::isfinite(right)||!std::isfinite(error)||!std::isfinite(heading)) {finish(Exit::ExecutionFault);return false;}
-    assert(allowed()); fixture::left=left; fixture::right=right;
+    assert(allowed()); fixture::handoff.clear(); fixture::left=left; fixture::right=right;
     if(!fixture::writes) {fixture::firstLeft=left;fixture::firstRight=right;}
     fixture::peakCommand=std::max(fixture::peakCommand,std::max(std::fabs(left),std::fabs(right)));
     fixture::peakLinear=std::max(fixture::peakLinear,std::fabs((left+right)/2));
     ++fixture::writes; return true;
 }
-void stopOutput() { fixture::left=fixture::right=0; if(fixture::stopAckFailure) finish(Exit::ExecutionFault); }
+void stopOutput() { fixture::left=fixture::right=0; fixture::handoff.clear(); if(fixture::stopAckFailure) finish(Exit::ExecutionFault); }
+void finishMotionOutput() {
+    if (allowed() && chainingExit(fixture::captured, fixture::outcome)) fixture::handoff.retain(fixture::now);
+    else stopOutput();
+}
+}
+void testChainedPointAndTurn(lemlib::Chassis& c) {
+    using motiontest::Exit;
+    // Actual Point controller early exit retains its last nonzero command.
+    fixture::reset(); fixture::captured.chainToNext=true; fixture::captured.minSpeed=20;
+    fixture::poseAt=[](unsigned t){ fixture::position.y=t>=20 ? 8.5f : 3.f; };
+    c.moveToPoint(0,10,1000,{.minSpeed=20,.earlyExitRange=2},false);
+    assert(fixture::outcome==Exit::EarlyExit && !c.locked && fixture::left!=0);
+    const unsigned exited=fixture::now;
+    motiontest::finishMotionOutput(); // Runner's second finish must not extend the deadline.
+    fixture::tick(49); assert(fixture::left!=0);
+    fixture::tick(1); assert(fixture::now==exited+50 && fixture::left==0 && fixture::right==0);
+    // Actual Turn controller -> next Point controller, no intermediate zero.
+    fixture::reset(); fixture::captured.chainToNext=true; fixture::captured.minSpeed=20;
+    fixture::captured.kind=motiontest::Kind::Turn;
+    fixture::poseAt=[](unsigned t){ if(t>=10) fixture::position.theta=89; };
+    c.turnToHeading(90,1000,{.minSpeed=20,.earlyExitRange=3},false);
+    assert(fixture::outcome==Exit::EarlyExit && fixture::left!=0 && !c.locked);
+    fixture::captured={}; fixture::outcome=Exit::Running; fixture::poseAt={};
+    c.moveToPoint(10,0,20,{},false);
+    assert(fixture::outcome==Exit::TimedOut && fixture::left==0 && fixture::right==0 && !c.locked);
+    // Disable/sensor loss also stop during the gap, without another motion call.
+    for(bool sensorFault : {false,true}) {
+        fixture::reset(); fixture::captured.chainToNext=true; fixture::captured.minSpeed=20;
+        fixture::captured.kind=motiontest::Kind::Turn;
+        fixture::poseAt=[](unsigned t){ if(t>=10) fixture::position.theta=89; };
+        c.turnToHeading(90,1000,{.minSpeed=20,.earlyExitRange=3},false);
+        assert(fixture::left!=0);
+        if(sensorFault) fixture::faultAt=fixture::now+10;
+        else fixture::cancelAt=fixture::now+10;
+        fixture::tick(10); assert(fixture::left==0 && fixture::right==0);
+    }
+    // Opt-in never retains a timeout, cancellation or sensor-fault command.
+    for(int fault=0;fault<3;++fault) {
+        fixture::reset(); fixture::captured.chainToNext=true; fixture::captured.minSpeed=20;
+        fixture::cancelAt=fault==1 ? 10 : 0; fixture::faultAt=fault==2 ? 10 : 0;
+        c.moveToPoint(0,24,20,{.minSpeed=20,.earlyExitRange=1},false);
+        assert(fixture::outcome==(fault==0 ? Exit::TimedOut : fault==1 ? Exit::Cancelled : Exit::SensorFault));
+        assert(fixture::left==0 && fixture::right==0 && !c.locked);
+    }
 }
 void testPointFacingTurn(lemlib::Chassis& c) {
     using motiontest::Exit;
@@ -228,6 +278,7 @@ int main() {
         assert(motiontest::prioritizeExit(Exit::SensorFault,nominal)==Exit::SensorFault);
     }
     lemlib::Chassis c;
+    testChainedPointAndTurn(c);
     fixture::reset();fixture::directCall=true;
     c.moveToPoint(-6.75f,-60,1500,{.forwards=false,.maxSpeed=127});
     assert(fixture::intercepted==1 && fixture::writes==0 && !c.locked);

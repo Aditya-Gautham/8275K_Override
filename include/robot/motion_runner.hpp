@@ -15,6 +15,10 @@ bool runSequence(const char* name, Pose seed, const MotionRequest* steps, int co
 bool runAuton(const char* name, Pose seed, void (*routine)());
 bool directScriptCall(); // Hooks intercept Point/Turn only in that worker context.
 void runScriptMotion(MotionRequest request);
+// One-shot outgoing handoff for the next Point/Turn call, only in this worker.
+// Call immediately before that motion. Do not chain into a blocking wait or
+// stationary pickup/score action; brief nonblocking lift requests are allowed.
+void chainNextMotion();
 bool stopped(); // Worker-owned zero-output acknowledgement, independent of tolerance success.
 MotionResult runMotion(const MotionRequest& request); // worker-owned execution
 void cancel();
@@ -26,4 +30,5 @@ bool allowed();
 bool writeOutput(float left, float right, float positionError, float headingError);
 void finish(Exit reason);
 void stopOutput();
+void finishMotionOutput(); // Early-exit handoff if explicitly armed; otherwise acknowledged zero.
 }

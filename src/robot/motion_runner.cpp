@@ -7,6 +7,7 @@
 #include "robot/motion_log.hpp"
 #include "robot/screen_ui.hpp"
 #include "robot/auton_geometry.hpp"
+#include "robot/motion_chaining.hpp"
 
 namespace motiontest {
 namespace {
@@ -34,6 +35,8 @@ struct Job {
     void (*routine)() = nullptr;
 } job;
 bool executingRequest = false, scriptAborted = false; // worker-only, never callback-owned
+bool chainNext = false; // One-shot script opt-in; reset for every autonomous job.
+ChainHandoff chainHandoff; // stateLock-owned; output task enforces the handoff deadline.
 struct Control {
     MotionRequest request{};
     float positionError = NAN, headingError = NAN, left = 0, right = 0;
@@ -72,10 +75,12 @@ void worker() {
         if (!busy.take()) { pros::delay(5); continue; }
         runStopped.store(false);
         executingRequest = scriptAborted = false;
+        chainNext = false;
         // busy was set by the submitting thread before publishing pending.
         workerToken.store(job.token);
         stateLock.take();
         table = {}; control = {}; runStart.store(0);
+        chainHandoff.clear();
         std::snprintf(table.name,sizeof(table.name),"%s",job.name);
         table.count = job.count; table.running = true;
         for(int i=0;i<job.count;++i) {
@@ -152,6 +157,10 @@ void outputs() {
             float left=0,right=0;
             int lockedSide = -1;
             stateLock.take(); left=control.left; right=control.right;
+            if (chainHandoff.expired(pros::millis())) {
+                control.left = control.right = left = right = 0;
+                chainHandoff.clear();
+            }
             if (control.request.kind == Kind::Swing && control.exit == Exit::Running)
                 lockedSide = control.request.lockedSide;
             stateLock.give();
@@ -262,6 +271,7 @@ bool writeOutput(float left, float right, float error, float heading) {
     }
     stateLock.take();
     control.left = left; control.right = right;
+    chainHandoff.clear(); // The next controller has actually published a command.
     control.positionError = error; control.headingError = heading;
     ++commandVersion;
     stateLock.give();
@@ -269,19 +279,29 @@ bool writeOutput(float left, float right, float error, float heading) {
 }
 void stopOutput() {
     // Persistent output owner consumes the zero; no callback-held lock.
-    stateLock.take(); control.left = control.right = 0; stateLock.give();
+    stateLock.take(); control.left = control.right = 0; chainHandoff.clear(); stateLock.give();
     const auto version = ++commandVersion;
     const auto start = pros::millis();
     while (zeroCommandAck.load() < version && pros::millis()-start < motion_config::handoffMs) pros::delay(5);
     if (zeroCommandAck.load() < version) { handoffFault.store(true); finish(Exit::ExecutionFault); }
+}
+void finishMotionOutput() {
+    if (allowed() && job.routine && executingRequest) { // Never carry into runSequence's inter-step pause.
+        stateLock.take();
+        const bool retain = chainingExit(control.request, control.exit);
+        if (retain) chainHandoff.retain(pros::millis());
+        stateLock.give();
+        if (retain) return; // Sole output owner still enforces mode, sensors, generation and deadline.
+    }
+    stopOutput();
 }
 MotionResult runMotion(const MotionRequest& request) {
     MotionResult row; row.request = request; row.start = row.end = pose();
     row.startMs = pros::millis();
     row.gains = gainsFor(request.kind, request.pidSelector);
     row.steering = motion_config::steering(request.pidSelector);
-    if (!allowed()) { row.exit = Exit::Cancelled; return row; }
-    if (!validRequest(request)) { row.exit = Exit::ExecutionFault; return row; }
+    if (!allowed()) { row.exit = Exit::Cancelled; stopOutput(); return row; }
+    if (!validRequest(request)) { row.exit = Exit::ExecutionFault; stopOutput(); return row; }
     const bool previousExecution = executingRequest;
     executingRequest = true;
     auto restore = onExit([previousExecution] { executingRequest = previousExecution; });
@@ -323,7 +343,7 @@ MotionResult runMotion(const MotionRequest& request) {
         p.aimForwards = request.aimForwards;
         chassis.turnToHeading(request.target.heading, request.timeoutMs, p, false);
     }
-    stopOutput();
+    finishMotionOutput();
     row.end = pose(); row.elapsedMs = pros::millis() - row.startMs;
     stateLock.take(); row.exit = control.exit; stateLock.give();
     if (row.exit == Exit::Running) row.exit = Exit::ExecutionFault;
@@ -341,12 +361,17 @@ MotionResult runMotion(const MotionRequest& request) {
     return row;
 }
 bool directScriptCall() { return workerThread() && job.routine && !executingRequest; }
+void chainNextMotion() {
+    if (directScriptCall() && allowed()) chainNext = true;
+}
 bool stopped() {
     return workerThread() && busy.load() && autonomousEnabled() && generation.matches(workerToken.load()) &&
            !driverOwner.load() && !handoffFault.load() && !scriptAborted && outputZero.load();
 }
 void runScriptMotion(MotionRequest request) {
     if (!directScriptCall()) return;
+    request.chainToNext = chainNext;
+    chainNext = false; // Consumed even if the motion is rejected/skipped.
     const bool canRun = allowed();
     stateLock.take();
     const int index = table.count;
@@ -366,12 +391,13 @@ void runScriptMotion(MotionRequest request) {
     table.count = index + 1; table.active = index; control.step = index;
     stateLock.give();
     if (!canRun) {
+        stopOutput();
         MotionResult row; row.request = request; row.start = row.end = pose();
         row.startMs = pros::millis(); row.exit = Exit::Skipped;
         row.gains = gainsFor(request.kind,request.pidSelector); row.steering = motion_config::steering(request.pidSelector);
         saveRow(index,row); return;
     }
-    saveRow(index, runMotion(request)); // zero is acknowledged before the next direct call
+    saveRow(index, runMotion(request)); // Default: acknowledged zero; explicit EarlyExit: bounded handoff.
     // No automatic inter-step pauses in a direct-call route.
 }
 bool runSequence(const char* name, Pose seed, const MotionRequest* steps, int count, TimeoutPolicy policy) {

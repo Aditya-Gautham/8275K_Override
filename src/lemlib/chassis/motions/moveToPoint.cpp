@@ -171,7 +171,7 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
     } else if (timer.isDone()) motiontest::finish(motiontest::Exit::TimedOut);
     else if (localLateralSmallExit.getExit()) motiontest::finish(motiontest::Exit::SmallSettle);
     else if (localLateralLargeExit.getExit()) motiontest::finish(motiontest::Exit::LargeSettle);
-    motiontest::stopOutput();
+    motiontest::finishMotionOutput();
     motiontest::clearHook(); // an un-fired whenWithin never leaks into the next motion
     // set distTraveled to -1 to indicate that the function has finished
     distTraveled = -1;
