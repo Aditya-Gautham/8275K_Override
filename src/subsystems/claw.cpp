@@ -21,7 +21,31 @@ void Claw::close() { command(ClawPosition::Closed); }
 void Claw::toggle() { command(position() == ClawPosition::Open ? ClawPosition::Closed : ClawPosition::Open); }
 ClawPosition Claw::position() const { return position_.load(); }
 
+void Claw::openIn(std::uint32_t delayMs) {
+    scheduled_.store(0); scheduledDueMs_.store(0); scheduledDelayMs_.store(delayMs); scheduled_.store(1);
+}
+void Claw::closeIn(std::uint32_t delayMs) {
+    scheduled_.store(0); scheduledDueMs_.store(0); scheduledDelayMs_.store(delayMs); scheduled_.store(2);
+}
+void Claw::cancelScheduled() { scheduled_.store(0); scheduledDueMs_.store(0); }
+bool Claw::scheduledPending() const { return scheduled_.load() != 0; }
+bool Claw::service(std::uint32_t nowMs) {
+    const int what = scheduled_.load();
+    if (what == 0) return false;
+    std::uint32_t due = scheduledDueMs_.load();
+    if (due == 0) { // first service after the call: the clock starts here (<= 5 ms late)
+        due = nowMs + scheduledDelayMs_.load();
+        if (due == 0) due = 1;
+        scheduledDueMs_.store(due);
+    }
+    if (std::int32_t(nowMs - due) < 0) return false;
+    scheduled_.store(0); scheduledDueMs_.store(0);
+    command(what == 1 ? ClawPosition::Open : ClawPosition::Closed);
+    return true;
+}
+
 void Claw::beginDriverControl(bool bHeld) {
+    cancelScheduled(); // a route's pending open/close never fires into driver
     driverTask_.store(pros::c::task_get_current());
     bWasHeld_ = bHeld;
 }

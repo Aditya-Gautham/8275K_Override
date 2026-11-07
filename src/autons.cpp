@@ -920,7 +920,7 @@ void runRoutine(int index) {
     if (!robot::autonomousEnabled()) return;
     if (index < 0 || index >= AUTON_COUNT) return;
     cascade_bringup::stop();
-    motiontest::clearHook(); motiontest::clearTimed(); // no stale whenWithin/after from a previous run
+    motiontest::clearHook(); motiontest::clearTimed(); manualClaw.cancelScheduled(); // nothing stale from a previous run
     routeFault.store(false);
     routeActive.store(index != 0);
     const AutonRoutine& routine = AUTON_LIST[index];
@@ -933,7 +933,7 @@ void runRoutine(int index) {
     } else {
         routine.run();
     }
-    motiontest::clearHook(); motiontest::clearTimed(); // a route that ends early leaves nothing armed
+    motiontest::clearHook(); motiontest::clearTimed(); manualClaw.cancelScheduled(); // a route that ends early leaves nothing armed
     routeActive.store(false);
     ui::clearSetupPose(); // a ZERO is good for one run
 }

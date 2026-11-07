@@ -21,6 +21,18 @@ class Claw {
     void open();
     void close();
     void toggle();
+    // Scheduled open/close: fires `delayMs` after the call, in parallel with the
+    // drive motion the route is blocked in. Write it BEFORE the motion:
+    //     manualClaw.openIn(350);                 // opens 350 ms after the move starts
+    //     chassis.moveToPoint(22, -1, 650, {...});
+    // One pending command at a time (a new call replaces it). The autonomous
+    // output task calls service() every 5 ms; driver entry and routine
+    // start/end cancel anything pending, so nothing fires late into driver.
+    void openIn(std::uint32_t delayMs);
+    void closeIn(std::uint32_t delayMs);
+    void cancelScheduled();
+    bool scheduledPending() const;
+    bool service(std::uint32_t nowMs); // fires a due scheduled command; true when it fired
     ClawPosition position() const;
     void beginDriverControl(bool bHeld); // consume any button held on driver entry
     void beginAutonomousControl(); // Release driver ownership; keep the valve command.
@@ -33,6 +45,9 @@ class Claw {
     pros::adi::DigitalOut valve_;
     std::atomic<ClawPosition> position_ {ClawPosition::Closed};
     std::atomic<void*> driverTask_ {nullptr}; // Reject late writes from an old autonomous task.
+    std::atomic<int> scheduled_ {0}; // 0 none, 1 open, 2 close
+    std::atomic<std::uint32_t> scheduledDelayMs_ {0};
+    std::atomic<std::uint32_t> scheduledDueMs_ {0}; // 0 = not stamped yet (stamped on first service)
     bool initialized_ = false;
     bool bWasHeld_ = false;
 };

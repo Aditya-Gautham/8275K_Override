@@ -8,6 +8,7 @@
 #include "robot/screen_ui.hpp"
 #include "robot/auton_geometry.hpp"
 #include "robot/motion_chaining.hpp"
+#include "subsystems/claw.hpp" // manualClaw.service(): scheduled open/close fire from the output task
 
 namespace motiontest {
 namespace {
@@ -149,7 +150,8 @@ void outputs() {
         const bool autoMode = autonomousEnabled();
         // timed claw / toggle / cascade actions run here, in parallel with the
         // motion that is blocking the route; never outside autonomous
-        if (autoMode) serviceTimed(pros::millis()); else clearTimed();
+        if (autoMode) { const auto now = pros::millis(); serviceTimed(now); manualClaw.service(now); }
+        else { clearTimed(); manualClaw.cancelScheduled(); }
         bool driving = false;
         if (driverOwner.load() && !busy.load() && !handoffFault.load() && !autoMode &&
             !pros::competition::is_disabled() && pros::millis()-driverUpdated.load() <= 50) {
@@ -448,7 +450,7 @@ void cancel() {
 bool prepareDriver() {
     const auto start = pros::millis();
     cancel();
-    clearTimed(); clearHook(); // no route action may fire into driver control
+    clearTimed(); clearHook(); manualClaw.cancelScheduled(); // no route action may fire into driver control
     const auto cancelledGeneration = generation.current();
     while ((busy.load() || zeroGeneration.load() < cancelledGeneration) && pros::millis() - start < motion_config::handoffMs) pros::delay(5);
     bool ok = !busy.load() && zeroGeneration.load() >= cancelledGeneration && !handoffFault.load();

@@ -380,3 +380,25 @@ dropped at the start and end of every routine and when driver control takes
 over, so nothing can fire late into driver. Same action rules as `whenWithin`:
 capture-less lambda or plain function, quick, never a blocking motion. Covered
 by `tests/motion_control_tests.cpp`.
+
+## Claw during a motion (`manualClaw.openIn` / `closeIn`)
+
+The shorthand for the most common case. Before:
+
+```cpp
+chassis.moveToPoint(22, -1, 650, {.forwards = false, .minSpeed = 15, .earlyExitRange = 1});
+pros::delay(350);
+manualClaw.open();      // 350 ms after the move ENDS
+```
+
+After:
+
+```cpp
+manualClaw.openIn(350); // 350 ms after the move STARTS, while it is still driving
+chassis.moveToPoint(22, -1, 650, {.forwards = false, .minSpeed = 15, .earlyExitRange = 1});
+```
+
+`closeIn(ms)` is the same for closing. One pending command at a time; a new
+call replaces it. The runner's 5 ms output task fires it while autonomous is
+enabled (turns and swings included). Driver entry and routine start/end cancel
+anything pending. Covered by `tests/driver_claw_tests.cpp`.

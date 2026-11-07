@@ -160,5 +160,21 @@ int main() {
     run({{.enabled=false,.b=true,.r1=true}});
     assert(pros::adi::valveWrites.empty());
     assert(fixture::driveUpdates == 0 && fixture::liftUpdates == 0);
-    std::puts("Real driver B: R1 priority, in-transit toggles, lift/drive isolation, held edges and disable: PASS");
+
+    // Scheduled open/close for routes: fires on service() once due, i.e. during the motion the route is blocked in.
+    manualClaw.beginAutonomousControl(); manualClaw.close(); pros::adi::valveWrites.clear();
+    manualClaw.openIn(200);
+    assert(manualClaw.scheduledPending() && !manualClaw.service(1000)); // first service stamps due = 1200
+    assert(!manualClaw.service(1199) && manualClaw.position() == ClawPosition::Closed && pros::adi::valveWrites.empty());
+    assert(manualClaw.service(1200) && manualClaw.position() == ClawPosition::Open && pros::adi::valveWrites.size() == 1);
+    assert(!manualClaw.service(5000) && !manualClaw.scheduledPending()); // one-shot
+    manualClaw.closeIn(0); assert(manualClaw.service(6000) && manualClaw.position() == ClawPosition::Closed); // zero delay: next tick
+    manualClaw.openIn(50); manualClaw.closeIn(50); // a new call replaces the pending one
+    assert(!manualClaw.service(7000) && manualClaw.service(7050) && manualClaw.position() == ClawPosition::Closed);
+    manualClaw.openIn(50); manualClaw.cancelScheduled(); assert(!manualClaw.service(9000) && manualClaw.position() == ClawPosition::Closed);
+    manualClaw.openIn(10); manualClaw.beginDriverControl(false); // driver entry drops it
+    assert(!manualClaw.scheduledPending() && !manualClaw.service(99999) && manualClaw.position() == ClawPosition::Closed);
+    manualClaw.beginAutonomousControl(); manualClaw.openIn(1); // due across the millis rollover
+    assert(!manualClaw.service(0xfffffffeu) && manualClaw.service(0) && manualClaw.position() == ClawPosition::Open);
+    std::puts("Real driver B: R1 priority, in-transit toggles, lift/drive isolation, held edges, disable and scheduled open/close: PASS");
 }
