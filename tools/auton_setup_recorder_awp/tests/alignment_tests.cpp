@@ -6,7 +6,7 @@ using namespace setup_recorder;
 Snapshot ideal(uint32_t time) {
     Snapshot s;
     s.timestampMs = time;
-    s.x = 7.3; s.y = -14.5; s.heading = 215; s.poseValid = true;
+    s.x = 7.8; s.y = -14.5; s.heading = 215; s.poseValid = true;
     s.ranges[0] = {9999, false, false}; // front is not recorded for this setup s.ranges[1] = {9999, false, false};
     s.ranges[2] = {9999, false, false}; s.ranges[3] = {9999, true, true};
     return s;
@@ -20,7 +20,7 @@ int main() {
     s.timestampMs = 600; assert(a.update(s).alignedAtMs == 500);
     s.ranges[0] = {169, true, true}; // any front reading is ignored
     assert(a.update(s).aligned && a.update(s).checks[3].within);
-    s.x = 7.9; // leaving X tolerance drops green and restarts the stable window
+    s.x = 8.4; // leaving X tolerance drops green and restarts the stable window
     assert(!a.update(s).aligned && !a.update(s).checks[0].within);
     s = ideal(1000); assert(!a.update(s).aligned);
     s.timestampMs = 1499; assert(!a.update(s).aligned);
@@ -31,7 +31,7 @@ int main() {
     // Each row is required; BACK/LEFT/RIGHT extremes in ideal() have no influence.
     for (int row = 0; row < 3; ++row) {
         auto near = ideal(0), outside = near;
-        if (row == 0) { near.x += .5; outside.x += .5001; }
+        if (row == 0) { near.x += .49; outside.x += .5001; } // .49: 7.8 + .5 is not exactly representable
         if (row == 1) { near.y -= .5; outside.y -= .5001; }
         if (row == 2) { near.heading += .9999; outside.heading += 1.0001; }
         if (row == 3) { near.ranges[0].mm += 10; outside.ranges[0].mm += 11; }

@@ -34,11 +34,11 @@ class AwpAlignerTests(unittest.TestCase):
         recorder = (ROOT / "include/recorder.hpp").read_text()
         self.assertIn("referenceX = 6.25, referenceY = -16, referenceHeading = 180", recorder)
         alignment = (ROOT / "include/alignment.hpp").read_text()
-        self.assertIn("double x = 7.3, y = -14.5, heading = 215;", alignment)
+        self.assertIn("double x = 7.8, y = -14.5, heading = 215;", alignment)
         self.assertIn("double frontMm = unknown;", alignment)
         routes = (TEAM / "src/autons.cpp").read_text()
         body = routes.split("void soloAWP() {", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("startPose(7.3, -14.5, 215);", body) # target must stay the Solo AWP start pose
+        self.assertIn("startPose(7.8, -14.5, 215);", body) # target must stay the Solo AWP start pose
 
     def test_alignment_tolerances_and_stability(self):
         with tempfile.TemporaryDirectory(prefix="8275k-awp-align-test-") as tmp:
