@@ -350,9 +350,11 @@ void fourPinStack() {
     chassis.moveToPoint(12, 0, 1500, {.minSpeed = 40, .earlyExitRange = 1});
     chassis.turnToPoint(19.5, 18.75, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2, .pidSelector = 1});
     cascade_bringup::startMoveToHeight(2.75);
+    // grab while still rolling: closes the first time the pin is <= 2.5 in away
+    // (waitUntil(22) only returned after the ~20 in move had already finished)
+    motiontest::whenWithin(2.5, [] { manualClaw.close(); });
     chassis.moveToPoint(19.5, 18.75, 1500, {.forwards = false, .maxSpeed = 40, .minSpeed = 3, .earlyExitRange = 2});
-    chassis.waitUntil(22);
-    manualClaw.close();
+    manualClaw.close(); // backup if the move exited before reaching 2.5 in (harmless if already closed)
     cascade_bringup::stop();
     pros::delay(200);
     cascade_bringup::startMoveToHeight(21);
@@ -368,9 +370,9 @@ void fourPinStack() {
     chassis.moveToPoint(24, 14, 1200, {.minSpeed = 30, .earlyExitRange = 2});
     chassis.turnToPoint(42.25, 5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2, .pidSelector = 1});
     cascade_bringup::startMoveToHeight(2.75);
+    motiontest::whenWithin(2.5, [] { manualClaw.close(); }); // same: grab during the approach
     chassis.moveToPoint(42.25, 5, 1500, {.forwards = false, .maxSpeed = 40, .minSpeed = 3, .earlyExitRange = 2});
-    chassis.waitUntil(22);
-    manualClaw.close();
+    manualClaw.close(); // backup
     cascade_bringup::stop();
     pros::delay(200);
     cascade_bringup::startMoveToHeight(29);

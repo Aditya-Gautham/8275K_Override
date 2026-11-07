@@ -49,7 +49,7 @@ class ProgSkillsTests(unittest.TestCase):
         source = (ROOT / "src/autons.cpp").read_text()
         registry = source.split("const AutonRoutine AUTON_LIST[] = {", 1)[1].split("};", 1)[0]
         entries = re.findall(r'^\s*\{"([^"]+)",\s*(\w+)', registry, re.M)
-        self.assertEqual(entries[-1], ("Prog Skills", "progSkills"))
+        self.assertIn(("Prog Skills", "progSkills"), entries) # routes may be appended after it (Four Pin)
         self.assertLessEqual(len(entries), 15)
         self.assertIn('{"Prog Skills", progSkills, true}', registry)
         self.assertIn("motiontest::runAuton(routine.name", source)
