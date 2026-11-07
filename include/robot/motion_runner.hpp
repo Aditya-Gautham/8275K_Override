@@ -19,6 +19,13 @@ void runScriptMotion(MotionRequest request);
 // Call immediately before that motion. Do not chain into a blocking wait or
 // stationary pickup/score action; brief nonblocking lift requests are allowed.
 void chainNextMotion();
+// Direct-call routes run on their own task. By default every chassis motion
+// call returns when the motion ends. asyncMotions(true) at the top of a route
+// makes motion calls return immediately (LemLib style): the code after a move
+// runs while it drives, the next motion waits for the previous one, and
+// chassis.waitUntil(dist) / waitUntilDone() wait as usual. Reset every run.
+void asyncMotions(bool enabled);
+bool waitForScriptMotions(); // route task: wait until no motion is pending/executing
 bool stopped(); // Worker-owned zero-output acknowledgement, independent of tolerance success.
 MotionResult runMotion(const MotionRequest& request); // worker-owned execution
 void cancel();

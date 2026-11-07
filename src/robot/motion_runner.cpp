@@ -36,6 +36,13 @@ struct Job {
     void (*routine)() = nullptr;
 } job;
 bool executingRequest = false, scriptAborted = false; // worker-only, never callback-owned
+// Direct-call routes run on their own task ("script"); the worker executes the
+// motions it posts. One request slot: the script never posts while one is
+// pending or executing, so the slot is stable while the worker copies it.
+pros::task_t scriptHandle = nullptr;
+std::atomic<bool> scriptFinished{false}, scriptPending{false}, scriptExecuting{false};
+std::atomic<bool> scriptAsync{false}; // asyncMotions(true): motion calls return at once
+MotionRequest scriptRequest;
 bool chainNext = false; // One-shot script opt-in; reset for every autonomous job.
 ChainHandoff chainHandoff; // stateLock-owned; output task enforces the handoff deadline.
 struct Control {
@@ -47,6 +54,8 @@ struct Control {
 bool autonomousEnabled() { return robot::autonomousEnabled(); } // field or SELECT-tab test run
 Pose pose() { const auto p = chassis.getPose(); return {p.x, p.y, p.theta}; }
 bool workerThread() { return pros::c::task_get_current() == workerHandle; }
+bool scriptThread() { return scriptHandle != nullptr && pros::c::task_get_current() == scriptHandle; }
+bool onRunThread() { return workerThread() || scriptThread(); } // either side of a direct-call route
 void zeroLocked() { leftMotors.move(0); rightMotors.move(0); }
 void saveRow(int i, MotionResult row) {
     stateLock.take();
@@ -69,6 +78,31 @@ bool publishAndWait(std::uint32_t token) {
     while (busy.load() && autonomousEnabled()) pros::delay(10);
     if (!autonomousEnabled()) cancel();
     return runStopped.load() && autonomousEnabled() && generation.matches(token);
+}
+void executeScriptMotion(MotionRequest request);
+void scriptEntry(void*) { job.routine(); scriptFinished.store(true); }
+void runRoutineScript() {
+    scriptAsync.store(false); scriptPending.store(false); scriptExecuting.store(false); scriptFinished.store(false);
+    scriptHandle = pros::c::task_create(scriptEntry, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "auton-script");
+    while (true) {
+        // Read `finished` BEFORE `pending`: the route posts its last request
+        // before it returns, so a finished route can never hide a pending one.
+        const bool finished = scriptFinished.load();
+        if (scriptPending.load()) {
+            const MotionRequest request = scriptRequest; // script is parked until executing clears
+            scriptExecuting.store(true); scriptPending.store(false);
+            executeScriptMotion(request);
+            scriptExecuting.store(false);
+        } else if (finished) break;
+        else if (!allowed()) break; // cancelled / disabled: take no more requests
+        else pros::delay(2);
+    }
+    // The route must not outlive the run: a late claw, piston or lift command
+    // would fire into disabled or driver. Brief grace, then delete it.
+    for (int i = 0; i < 20 && !scriptFinished.load(); ++i) pros::delay(5);
+    if (!scriptFinished.load() && scriptHandle) pros::c::task_delete(scriptHandle);
+    scriptHandle = nullptr;
+    chassis.markMotionInFlight(false); // nothing is in flight
 }
 void worker() {
     workerHandle = pros::c::task_get_current();
@@ -96,7 +130,7 @@ void worker() {
         ui::beginDistanceResetRun(run);
         ui::setTab(ui::TAB_RESULTS); // worker survives competition callback removal
         runStart.store(pros::millis());
-        if (allowed() && job.routine) job.routine();
+        if (allowed() && job.routine) runRoutineScript();
         else if (allowed()) {
             for (int i = 0; i < job.count; ++i) {
                 if (!allowed()) break;
@@ -259,7 +293,7 @@ bool allowed() {
     if (workerThread() && busy.load() && runStart.load() && pros::millis()-runStart.load() >= motion_config::maxRunMs) {
         finish(Exit::ExecutionFault); return false;
     }
-    const bool ok = workerThread() && busy.load() && generation.matches(workerToken.load()) &&
+    const bool ok = onRunThread() && busy.load() && generation.matches(workerToken.load()) &&
         !driverOwner.load() && !handoffFault.load() && !scriptAborted && autonomousEnabled() && robot::navigationReady();
     return ok;
 }
@@ -371,7 +405,7 @@ MotionResult runMotion(const MotionRequest& request) {
     }
     return row;
 }
-bool directScriptCall() { return workerThread() && job.routine && !executingRequest; }
+bool directScriptCall() { return scriptThread() && job.routine; } // only the route task posts requests
 void chainNextMotion() {
     if (directScriptCall() && allowed()) chainNext = true;
 }
@@ -379,10 +413,25 @@ bool stopped() {
     return workerThread() && busy.load() && autonomousEnabled() && generation.matches(workerToken.load()) &&
            !driverOwner.load() && !handoffFault.load() && !scriptAborted && outputZero.load();
 }
+bool waitForScriptMotions() {
+    while (scriptPending.load() || scriptExecuting.load()) {
+        if (!allowed()) return false;
+        pros::delay(2);
+    }
+    return allowed();
+}
+void asyncMotions(bool enabled) { if (directScriptCall()) scriptAsync.store(enabled); }
 void runScriptMotion(MotionRequest request) {
     if (!directScriptCall()) return;
     request.chainToNext = chainNext;
     chainNext = false; // Consumed even if the motion is rejected/skipped.
+    if (!waitForScriptMotions()) return; // LemLib semantics: a new motion waits for the previous one
+    chassis.markMotionInFlight(true); // in flight from the route's point of view (waitUntil / waitUntilDone)
+    scriptRequest = request; scriptPending.store(true);
+    if (!scriptAsync.load()) waitForScriptMotions(); // default: the call returns when the motion ends
+}
+// Worker side: bookkeeping + execution of one posted request.
+void executeScriptMotion(MotionRequest request) {
     const bool canRun = allowed();
     stateLock.take();
     const int index = table.count;
@@ -406,7 +455,7 @@ void runScriptMotion(MotionRequest request) {
         MotionResult row; row.request = request; row.start = row.end = pose();
         row.startMs = pros::millis(); row.exit = Exit::Skipped;
         row.gains = gainsFor(request.kind,request.pidSelector); row.steering = motion_config::steering(request.pidSelector);
-        saveRow(index,row); return;
+        saveRow(index,row); chassis.markMotionInFlight(false); return;
     }
     saveRow(index, runMotion(request)); // Default: acknowledged zero; explicit EarlyExit: bounded handoff.
     // No automatic inter-step pauses in a direct-call route.

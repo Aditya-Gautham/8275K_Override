@@ -402,3 +402,26 @@ chassis.moveToPoint(22, -1, 650, {.forwards = false, .minSpeed = 15, .earlyExitR
 call replaces it. The runner's 5 ms output task fires it while autonomous is
 enabled (turns and swings included). Driver entry and routine start/end cancel
 anything pending. Covered by `tests/driver_claw_tests.cpp`.
+
+## Async routes (`motiontest::asyncMotions(true)`)
+
+By default a chassis call in a route returns when the motion ends. Put this as
+the first line of a route to get LemLib's usual behaviour instead:
+
+```cpp
+void fourPinStack() {
+    motiontest::asyncMotions(true);
+    chassis.moveToPoint(22, -1, 750, {.forwards = false, .minSpeed = 15}); // returns at once
+    pros::delay(150);                 // runs while the robot drives
+    cascade_bringup::stop(); cascade_bringup::startMoveToHeight(5.5);
+    pros::delay(450);
+    manualClaw.open();                // 600 ms after the move started
+    chassis.moveToPoint(11, -8, 1500, {...}); // waits for the first move to finish, then starts
+```
+
+`chassis.waitUntil(inches)` and `chassis.waitUntilDone()` wait as in LemLib.
+Under the hood the route runs on its own task and the motion worker executes
+the requests it posts, one at a time; the flag resets every run, so routes
+without the line (Enoch's) behave exactly as before. When the run is
+cancelled or autonomous ends, the route task is stopped so no late claw,
+piston or lift command can fire into disabled or driver.

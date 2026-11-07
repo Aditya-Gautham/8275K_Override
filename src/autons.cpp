@@ -39,18 +39,6 @@ bool waitAuton(unsigned durationMs) {
 bool routeReady() {
     return !routeFault.load() && robot::navigationReady() && robot::autonomousEnabled();
 }
-// Routes are written on an "async" timeline: the delays after a move are meant
-// to run DURING that move. Moves block here, so each segment stamps its start,
-// schedules the claw/lift actions with openIn()/closeIn()/after(), and then
-// holdUntil() waits out whatever is left of the intended segment time before
-// the next motion. Returns false if autonomous ended.
-bool holdUntil(std::uint32_t segmentStartMs, std::uint32_t segmentMs) {
-    while (pros::millis() - segmentStartMs < segmentMs) {
-        if (!motiontest::allowed()) return false;
-        pros::delay(5);
-    }
-    return motiontest::allowed();
-}
 
 // Solo AWP (and the mirrored Elims) are written in a frame whose origin is
 // 48 in south of field center: field y = route y - 48. The wall localizer
@@ -322,76 +310,78 @@ void swingBenchmark() {
 }
 
 void fourPinStack() {
+    motiontest::asyncMotions(true); // moves return at once; delays/claw/lift after a move run DURING it
     startPose(7.8, -14.5, 215);
     distanceOdom.syncToPods();
     cascade_bringup::startMoveToHeight(8.5);
     pros::delay(300);
-    // --- segment A: back into the first goal, score the preload (intended: 800 ms) ---
-    std::uint32_t seg = pros::millis();
-    motiontest::after(150, [] { cascade_bringup::stop(); cascade_bringup::startMoveToHeight(5.5); }); // 150 ms in
-    manualClaw.openIn(600); // 150 + 450 ms in: release the preload
     chassis.moveToPoint(22, -1, 750, {.forwards = false, .minSpeed = 15});
-    holdUntil(seg, 800); // 600 + 200 ms
-    // --- move away, lower for the first pin-cone pickup ---
+    pros::delay(150);
     cascade_bringup::stop();
-    motiontest::after(100, [] { cascade_bringup::startMoveToHeight(2.75); }); // 100 ms into the move
+    cascade_bringup::startMoveToHeight(5.5);
+    pros::delay(450);
+    manualClaw.open();
+    pros::delay(200);
+    // score preload
+    // move away, lower for the first pin-cone pickup
     chassis.moveToPoint(11, -8, 1500, {.minSpeed = 45, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    pros::delay(100);
+    cascade_bringup::startMoveToHeight(2.75);
     // backward to the first pin cone combo, swing onto it, grab
     chassis.turnToPoint(14.5, -11.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
     chassis.moveToPoint(14.5, -11.5, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
     chassis.swingToHeading(0, DriveSide::LEFT, 650, {.minSpeed = 70, .earlyExitRange = 5});
     chassis.waitUntilDone();
-    manualClaw.close(); // nothing is moving here: stays sequential
+    manualClaw.close();
     cascade_bringup::stop();
     pros::delay(100);
     cascade_bringup::startMoveToHeight(14);
     chassis.moveToPoint(10, -2, 1500, {.minSpeed = 60, .earlyExitRange = 4, .pidSelector = 1});
-    // --- segment C: back into the first goal again, score the combo (intended: 800 ms) ---
+    // backward to the first goal again, score the combo
     chassis.turnToPoint(20, 0, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3, .pidSelector = 1});
-    seg = pros::millis();
-    cascade_bringup::stop();
-    motiontest::after(300, [] { cascade_bringup::startMoveToHeight(8.5); }); // 300 ms in
-    manualClaw.openIn(600); // 300 + 300 ms in: score the combo
     chassis.moveToPoint(20, 0, 600, {.forwards = false, .minSpeed = 30});
-    holdUntil(seg, 800); // 600 + 200 ms
+    cascade_bringup::stop();
+    pros::delay(300);
+    cascade_bringup::startMoveToHeight(8.5);
+    pros::delay(300);
+    manualClaw.open(); // score the combo
+    pros::delay(200);
     cascade_bringup::stop();
     chassis.moveToPoint(12, 0, 1500, {.minSpeed = 40, .earlyExitRange = 1});
-    // --- second pin: lift drops during the turn, claw grabs during the approach ---
-    cascade_bringup::startMoveToHeight(2.75); // was written after the turn, meant to run during it
     chassis.turnToPoint(19.5, 18.75, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2, .pidSelector = 1});
-    motiontest::whenWithin(2.5, [] { manualClaw.close(); }); // waitUntil(22) on a ~20 in move = at the end; this fires 2.5 in out
+    cascade_bringup::startMoveToHeight(2.75);
     chassis.moveToPoint(19.5, 18.75, 1500, {.forwards = false, .maxSpeed = 40, .minSpeed = 3, .earlyExitRange = 2});
-    manualClaw.close(); // backup, harmless if already closed
+    chassis.waitUntil(22);
+    manualClaw.close();
     cascade_bringup::stop();
-    pros::delay(200); // nothing moving: real wait
+    pros::delay(200);
     cascade_bringup::startMoveToHeight(21);
-    // --- segment E: back into the second goal, score (intended: 1200 ms) ---
     chassis.turnToPoint(24, 6, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
-    seg = pros::millis();
-    cascade_bringup::stop();
-    motiontest::after(800, [] { cascade_bringup::startMoveToHeight(17); }); // 800 ms in
-    manualClaw.openIn(1000); // 800 + 200 ms in
     chassis.moveToPoint(24, 6, 1200, {.forwards = false, .minSpeed = 30});
-    holdUntil(seg, 1200); // 1000 + 200 ms
+    cascade_bringup::stop();
+    pros::delay(800);
+    cascade_bringup::startMoveToHeight(17);
+    pros::delay(200);
+    manualClaw.open();
+    pros::delay(200);
     cascade_bringup::stop();
     chassis.moveToPoint(24, 14, 1200, {.minSpeed = 30, .earlyExitRange = 2});
-    // --- third pin ---
-    cascade_bringup::startMoveToHeight(2.75); // during the turn
     chassis.turnToPoint(42.25, 5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2, .pidSelector = 1});
-    motiontest::whenWithin(2.5, [] { manualClaw.close(); }); // grab during the approach
+    cascade_bringup::startMoveToHeight(2.75);
     chassis.moveToPoint(42.25, 5, 1500, {.forwards = false, .maxSpeed = 40, .minSpeed = 3, .earlyExitRange = 2});
-    manualClaw.close(); // backup
+    chassis.waitUntil(22);
+    manualClaw.close();
     cascade_bringup::stop();
-    pros::delay(200); // nothing moving: real wait
+    pros::delay(200);
     cascade_bringup::startMoveToHeight(29);
-    // --- segment G: back into the goal, score (intended: 900 ms) ---
     chassis.turnToPoint(24, 0, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
-    seg = pros::millis();
-    cascade_bringup::stop();
-    motiontest::after(700, [] { cascade_bringup::startMoveToHeight(25); }); // 700 ms in
-    manualClaw.openIn(700); // same moment
     chassis.moveToPoint(24, 0, 1200, {.forwards = false, .minSpeed = 30});
-    holdUntil(seg, 900); // 700 + 200 ms
+    cascade_bringup::stop();
+    pros::delay(700);
+    cascade_bringup::startMoveToHeight(25);
+    manualClaw.open();
+    pros::delay(200);
 }
 
 void soloAWP() {

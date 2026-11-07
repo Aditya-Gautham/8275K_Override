@@ -512,6 +512,12 @@ class Chassis {
          */
         void waitUntilDone();
         /**
+         * @brief Motion-runner bookkeeping for direct-call routes: a posted motion counts as
+         * in flight (distTraveled = 0) until the worker's motion ends it (-1), so waitUntil()
+         * and waitUntilDone() behave as in LemLib even before the worker has started it.
+         */
+        void markMotionInFlight(bool inFlight) { distTraveled = inFlight ? 0 : -1; }
+        /**
          * @brief Sets the brake mode of the drivetrain motors
          *
          * @param mode Mode to set the drivetrain motors to
