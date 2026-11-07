@@ -30,5 +30,7 @@ bool allowed();
 bool writeOutput(float left, float right, float positionError, float headingError);
 void finish(Exit reason);
 void stopOutput();
+/** Run `action` delayMs from now, during whatever motion is running (see motion_hooks.hpp). */
+bool after(uint32_t delayMs, HookAction action);
 void finishMotionOutput(); // Early-exit handoff if explicitly armed; otherwise acknowledged zero.
 }

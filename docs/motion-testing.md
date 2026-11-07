@@ -360,3 +360,23 @@ start of every routine, so an un-fired hook never carries over. Only the most
 recent `whenWithin` counts, and the action must be a capture-less lambda or a
 plain function that returns quickly (claw, `startMoveToHeight`), never a
 blocking motion. Covered by `tests/motion_control_tests.cpp`.
+
+## Timed actions during a motion (`motiontest::after`)
+
+Route calls block until the motion ends, so `pros::delay(200); manualClaw.open();`
+written after a move fires 200 ms after the move *finishes*. To fire it 200 ms
+after the move *starts*, arm it before the move:
+
+```cpp
+motiontest::after(200, [] { manualClaw.open(); });
+motiontest::after(450, [] { togglePistons.deploy(); });
+chassis.moveToPoint(18, -2, 400, {.forwards = false, .minSpeed = 65});
+```
+
+The runner's 5 ms output task fires due actions while autonomous is enabled, so
+this works inside turns and swings as well as point moves. Up to 8 may be
+pending; `after()` returns false when all slots are in use. Pending actions are
+dropped at the start and end of every routine and when driver control takes
+over, so nothing can fire late into driver. Same action rules as `whenWithin`:
+capture-less lambda or plain function, quick, never a blocking motion. Covered
+by `tests/motion_control_tests.cpp`.

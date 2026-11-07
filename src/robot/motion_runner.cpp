@@ -147,6 +147,9 @@ void outputs() {
     };
     while(true) {
         const bool autoMode = autonomousEnabled();
+        // timed claw / toggle / cascade actions run here, in parallel with the
+        // motion that is blocking the route; never outside autonomous
+        if (autoMode) serviceTimed(pros::millis()); else clearTimed();
         bool driving = false;
         if (driverOwner.load() && !busy.load() && !handoffFault.load() && !autoMode &&
             !pros::competition::is_disabled() && pros::millis()-driverUpdated.load() <= 50) {
@@ -436,6 +439,7 @@ bool runAuton(const char* name, Pose seed, void (*routine)()) {
     job.token = token; job.routine = routine;
     return publishAndWait(token);
 }
+bool after(uint32_t delayMs, HookAction action) { return armAfter(pros::millis() + delayMs, action); }
 void cancel() {
     generation.invalidate();
     // Output owner checks generation/mode every 5 ms. Callback never owns a lock.
@@ -444,6 +448,7 @@ void cancel() {
 bool prepareDriver() {
     const auto start = pros::millis();
     cancel();
+    clearTimed(); clearHook(); // no route action may fire into driver control
     const auto cancelledGeneration = generation.current();
     while ((busy.load() || zeroGeneration.load() < cancelledGeneration) && pros::millis() - start < motion_config::handoffMs) pros::delay(5);
     bool ok = !busy.load() && zeroGeneration.load() >= cancelledGeneration && !handoffFault.load();

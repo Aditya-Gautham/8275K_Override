@@ -507,6 +507,19 @@ int main() {
     motiontest::whenWithin(1,[]{ fixture::hookFired=5; }); motiontest::reportRemaining(2); assert(fixture::hookFired==0);
     motiontest::reportRemaining(1); assert(fixture::hookFired==5 && motiontest::hookAction.load()==nullptr);
     motiontest::reportRemaining(0); assert(fixture::hookFired==5); // one-shot
+    // after(): timed one-shots serviced by the output task; due order independent of arming order
+    motiontest::clearTimed(); fixture::hookFired=0;
+    assert(motiontest::armAfter(300,[]{ fixture::hookFired+=1; }) && motiontest::armAfter(100,[]{ fixture::hookFired+=10; }));
+    assert(motiontest::serviceTimed(99)==0 && fixture::hookFired==0);
+    assert(motiontest::serviceTimed(100)==1 && fixture::hookFired==10);
+    assert(motiontest::serviceTimed(250)==0 && motiontest::serviceTimed(300)==1 && fixture::hookFired==11);
+    assert(motiontest::serviceTimed(1000)==0); // each fires once
+    for(int i=0;i<motiontest::TIMED_SLOTS;++i) assert(motiontest::armAfter(50+i,[]{ fixture::hookFired+=100; }));
+    assert(!motiontest::armAfter(50,[]{ fixture::hookFired+=100; })); // all slots busy
+    motiontest::clearTimed(); assert(motiontest::serviceTimed(5000)==0 && fixture::hookFired==11); // cleared: none fire
+    assert(!motiontest::armAfter(1,nullptr));
+    motiontest::armAfter(0xfffffff0u,[]{ fixture::hookFired+=1; }); // due across the millis rollover
+    assert(motiontest::serviceTimed(0xffffffe0u)==0 && motiontest::serviceTimed(5)==1 && fixture::hookFired==12);
     fixture::reset(); fixture::cancelAt=30;c.turnToHeading(90,1000,{},false);
     assert(fixture::outcome==Exit::Cancelled && !c.locked && fixture::left==0 && fixture::writes==3);
     fixture::reset();c.turnToHeading(0,1000,{},false);assert(fixture::outcome==Exit::SmallSettle); // restart not required
