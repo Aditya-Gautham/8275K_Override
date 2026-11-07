@@ -151,8 +151,11 @@ void outputs() {
         if (driverOwner.load() && !busy.load() && !handoffFault.load() && !autoMode &&
             !pros::competition::is_disabled() && pros::millis()-driverUpdated.load() <= 50) {
             setHeldSide(-1);
-            chassis.arcade(driverThrottle.load(),driverTurn.load());
-            driving = true;
+            if constexpr (DRIVER_SETUP_ALIGNMENT) zeroLocked(); // Enforced by the sole motor writer too.
+            else {
+                chassis.arcade(driverThrottle.load(),driverTurn.load());
+                driving = true;
+            }
         } else if (busy.load() && autoMode && generation.matches(workerToken.load()) &&
                    !handoffFault.load() && robot::navigationReady()) {
             float left=0,right=0;

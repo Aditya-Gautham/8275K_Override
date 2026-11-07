@@ -71,6 +71,8 @@ motion_results_view::Pagination resultsPages; // Protected by uiMutex, no motor 
 std::atomic<uint32_t> distanceResetRun{0};
 distance_reset_notice::Queue distanceResetQueue;
 distance_reset_notice::History distanceResetHistory; // UI task owns selection/history.
+setup_recorder::AlignmentState alignmentState;
+bool alignmentReferenceValid = false, alignmentReferenceLost = false;
 
 struct TrailPoint {
         int16_t x, y;
@@ -127,10 +129,10 @@ void button(int x1, int y1, int x2, int y2, uint32_t fill, uint32_t text, const 
 // ---------------------------------------------------------------------------
 // tab bar
 // ---------------------------------------------------------------------------
-constexpr int TAB_COUNT = 7;
+constexpr int TAB_COUNT = 8;
 
 void drawTabs() {
-    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "COMPARE", "LIFT", "RESULTS", "RANGE"};
+    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "COMPARE", "LIFT", "RESULTS", "RANGE", "ALIGN"};
     for (int i = 0; i < TAB_COUNT; i++) {
         const int x1 = i * (SCREEN_W / TAB_COUNT), x2 = x1 + SCREEN_W / TAB_COUNT - 1;
         button(x1, 0, x2, TAB_H - 1, i == activeTab ? COL_PANEL : COL_BG,
@@ -180,13 +182,16 @@ void drawSelect() {
            allianceRed ? "RED" : "BLUE");
     // ZERO: seed the pose from the setup jig; ARMED until a routine consumes it
     const bool armed = setupArmed.load();
-    button(ACT_X1, ZERO_Y1, ACT_X2, ZERO_Y2, armed ? COL_GOOD : COL_PANEL, armed ? 0x000000 : COL_TEXT,
-           armed ? "ARMED" : "ZERO");
+    button(ACT_X1, ZERO_Y1, ACT_X2, ZERO_Y2, armed ? COL_GOOD : COL_PANEL,
+           DRIVER_SETUP_ALIGNMENT ? COL_DIM : armed ? 0x000000 : COL_TEXT,
+           DRIVER_SETUP_ALIGNMENT ? "LOCKED" : armed ? "ARMED" : "ZERO");
     // RUN / STOP: the no-field way to run the selected routine (hold 1 s).
     // With a field connected the field starts autonomous, so the button is dim.
     const bool running = robot::testAutonActive();
     if (!cfg::SCREEN_RUN_ENABLED) {
         // feature switched off in config.hpp: no button, nothing to hold
+    } else if (DRIVER_SETUP_ALIGNMENT) {
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_PANEL, COL_DIM, "LOCKED");
     } else if (running) {
         button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_BAD, COL_TEXT, "STOP");
     } else if (pros::competition::is_connected()) {
@@ -219,7 +224,7 @@ void touchSelect(int x, int y) {
         if (inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) robot::stopTestAuton();
         return;
     }
-    if (cfg::SCREEN_RUN_ENABLED && inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) {
+    if (!DRIVER_SETUP_ALIGNMENT && cfg::SCREEN_RUN_ENABLED && inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) {
         if (!pros::competition::is_connected()) runHoldStart = pros::millis(); // see holdSelect()
         return;
     }
@@ -233,6 +238,7 @@ void touchSelect(int x, int y) {
     }
     if (inRect(x, y, ACT_X1, ALLY_Y1, ACT_X2, ALLY_Y2)) allianceRed = !allianceRed;
     if (inRect(x, y, ACT_X1, ZERO_Y1, ACT_X2, ZERO_Y2)) {
+        if (DRIVER_SETUP_ALIGNMENT) return; // R5 takes its reference once; do not mix the old jig frame.
         // robot sits in the setup jig: tracking center at cfg::SETUP_CENTER_*,
         // facing cfg::SETUP_HEADING. Both estimators restart from there.
         chassis.setPose(cfg::SETUP_CENTER_X, cfg::SETUP_CENTER_Y, cfg::SETUP_HEADING);
@@ -245,6 +251,7 @@ void touchSelect(int x, int y) {
 /** Called every tick while the screen is held: fires RUN once the finger has
  * stayed on the button for RUN_HOLD_MS. Sliding off or lifting cancels. */
 void holdSelect(bool pressed, int x, int y) {
+    if (DRIVER_SETUP_ALIGNMENT) { runHoldStart = 0; return; }
     if (runHoldStart == 0) return;
     if (!pressed || !inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) {
         runHoldStart = 0;
@@ -900,6 +907,45 @@ void drawRange() {
 // ---------------------------------------------------------------------------
 // task
 // ---------------------------------------------------------------------------
+void drawAlignment() {
+    if (!DRIVER_SETUP_ALIGNMENT) {
+        label(8, 45, COL_WARN, "Setup alignment disabled - normal driver active.");
+        return;
+    }
+    const auto& state = alignmentState;
+    const bool driver = robot::driverEnabled();
+    const bool aligned = driver && alignmentReferenceValid && state.aligned;
+    const auto now = pros::millis();
+    const auto fill = aligned ? (uint32_t(now - state.alignedAtMs) < 200 ? COL_GOOD : 0x17632C) :
+                      driver && alignmentReferenceValid && state.allInRange ? 0x805900 : 0x7A2020;
+    pen(fill); pros::screen::fill_rect(4, 34, 475, 57);
+    label(10, 39, COL_TEXT, "%s", !driver ? "ENTER DRIVER CONTROL - ALIGNMENT ONLY" :
+          alignmentReferenceLost ? "TRACKING LOST - RESTART AT REFERENCE" :
+          !alignmentReferenceValid ? "WAITING FOR IMU + TWO PODS" :
+          aligned ? "ALIGNED - DRIVE LOCKED" : state.allInRange ? "IN RANGE - HOLD STILL" : "PUSH ROBOT TO TARGET");
+    label(8, 63, COL_DIM, "Start: (-6.25, -16), 180 deg | joystick OFF");
+    label(8, 82, COL_DIM, "CHECK"); label(140, 82, COL_DIM, "CURRENT");
+    label(249, 82, COL_DIM, "TARGET"); label(358, 82, COL_DIM, "ERROR");
+    const char* names[] = {"X (in)", "Y (in)", "Heading deg", "Front mm"};
+    for (int i = 0; i < 4; ++i) {
+        const auto& check = state.checks[i]; const int y = 102 + 24*i;
+        const bool usable = driver && (i < 3 ? alignmentReferenceValid :
+            std::isfinite(check.current) && check.current >= 20 && check.current <= 2000);
+        const auto color = usable && check.within ? COL_GOOD : COL_BAD;
+        pen(COL_PANEL); pros::screen::fill_rect(4, y-2, 475, y+18);
+        label(8, y, color, "%s", names[i]);
+        if (usable) {
+            label(140, y, color, "%+.2f", check.current);
+            label(358, y, color, "%+.2f", check.error);
+        } else { label(140, y, color, "--"); label(358, y, color, "--"); }
+        const auto target = setup_recorder::alignmentTarget;
+        const double targets[] = {target.x, target.y, target.heading, target.frontMm};
+        label(249, y, COL_TEXT, "%+.2f", targets[i]);
+    }
+    label(8, 204, COL_DIM, "+/-0.5in XY | +/-1deg | +/-10mm | hold 0.5s");
+    label(8, 223, COL_WARN, "DRIVE LOCKED | mechanism buttons still active");
+}
+
 void uiTask() {
     bool wasPressed = false;
     while (true) {
@@ -957,6 +1003,7 @@ void uiTask() {
             case TAB_CASCADE: drawCascade(); break;
             case TAB_RESULTS: drawResults(); break;
             case TAB_RANGE: drawRange(); break;
+            case TAB_ALIGN: drawAlignment(); break;
         }
         uiMutex.give();
 
@@ -974,6 +1021,13 @@ void start() {
 void setTab(Tab tab) {
     uiMutex.take(TIMEOUT_MAX);
     activeTab = tab;
+    uiMutex.give();
+}
+
+void updateAlignment(const setup_recorder::AlignmentState& state, bool referenceValid, bool referenceLost) {
+    uiMutex.take(TIMEOUT_MAX);
+    alignmentState = state;
+    alignmentReferenceValid = referenceValid; alignmentReferenceLost = referenceLost;
     uiMutex.give();
 }
 
