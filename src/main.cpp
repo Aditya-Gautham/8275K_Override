@@ -77,6 +77,32 @@ std::atomic<bool> odometryStarted {false};
 void stopDrive() { chassis.setDrive(0, 0); }
 void stopAll() { stopDrive(); cascade_bringup::stop(); }
 bool driverEnabled() { return robot::driverEnabled(); }
+void driverAlignmentTick(bool enteringDriver = false) {
+    static setup_alignment::Reference reference;
+    static setup_recorder::Aligner aligner;
+    if (enteringDriver) aligner = setup_recorder::Aligner{}; // Disabled time cannot satisfy the stable hold.
+    const bool healthy = cfg::PODS_INSTALLED && robot::odometryReady();
+    if (reference.shouldCapture(healthy)) {
+        chassis.setPose(setup_recorder::referenceX, setup_recorder::referenceY, setup_recorder::referenceHeading);
+        distanceOdom.syncToPods();
+        reference.captured();
+    }
+    setup_recorder::Snapshot sample;
+    sample.timestampMs = pros::millis();
+    sample.poseValid = reference.valid(healthy);
+    const auto pose = chassis.getPose();
+    sample.x = pose.x; sample.y = pose.y; sample.heading = pose.theta;
+    // The R5 readiness check consumes only FRONT; other range sensors cannot block green.
+    if (auto* front = kDistanceSensors[cfg::DS_FRONT]) {
+        auto& range = sample.ranges[0];
+        range.connected = front->is_installed();
+        if (range.connected) {
+            range.mm = front->get_distance();
+            range.valid = range.mm >= 20 && range.mm <= 2000;
+        }
+    }
+    ui::updateAlignment(aligner.update(sample), sample.poseValid, reference.lost());
+}
 std::atomic<bool> testAuton {false}; // SELECT-tab RUN in progress (no field)
 void testAutonTask(void*) {
     pros::delay(30); // let the driver loop notice and release its outputs
@@ -92,7 +118,7 @@ bool robot::driverEnabled() {
 }
 bool robot::testAutonActive() { return testAuton.load(); }
 bool robot::startTestAuton() {
-    if (!cfg::SCREEN_RUN_ENABLED || pros::competition::is_connected() || testAuton.exchange(true)) return false;
+    if (DRIVER_SETUP_ALIGNMENT || !cfg::SCREEN_RUN_ENABLED || pros::competition::is_connected() || testAuton.exchange(true)) return false;
     pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "test-auton");
     return true;
 }
@@ -209,6 +235,10 @@ void opcontrol() {
     stopAll();
     chassis.cancelAllMotions(); // no previous autonomous motion may own driver outputs
     const bool motionIdle = motiontest::prepareDriver();
+    if constexpr (DRIVER_SETUP_ALIGNMENT) {
+        driverAlignmentTick(true);
+        ui::setTab(ui::TAB_ALIGN);
+    }
     manualClaw.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
     togglePistons.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
     bool homeWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
@@ -228,11 +258,16 @@ void opcontrol() {
         homeWasHeld = homeHeld; // ignored/held presses are never queued
         togglePistons.updateDriverInput(driverEnabled(),
             controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
-        int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
-        const int steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
-        if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
         if (!driverEnabled()) break;
-        motiontest::driverArcade(throttle, steer); // same LemLib response; serialized ownership
+        if constexpr (DRIVER_SETUP_ALIGNMENT) {
+            motiontest::driverArcade(0, 0); // Push the robot by hand; no joystick movement.
+            driverAlignmentTick();
+        } else {
+            int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
+            const int steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
+            if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
+            motiontest::driverArcade(throttle, steer); // same LemLib response; serialized ownership
+        }
         const bool liftUp = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) == 1;
         const bool liftDown = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2) == 1;
         // R1 opens once at request time. A simultaneous B press takes priority;

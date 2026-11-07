@@ -16,3 +16,8 @@ inline constexpr const char* COMP_AUTON = "Prog Skills";
 //         does nothing, so nobody can change it by accident in the queue.
 // false = the SELECT tab chooses, starting on COMP_AUTON.
 inline constexpr bool COMP_LOCK_AUTON = true;
+
+// Setup alignment inside THIS program (ALIGN tab, joysticks ignored). Normally
+// false: the slot-8 program in tools/auton_setup_recorder is the setup tool,
+// so the match program always drives. Set true only to debug the ALIGN tab.
+inline constexpr bool DRIVER_SETUP_ALIGNMENT = false;

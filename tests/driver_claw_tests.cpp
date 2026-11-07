@@ -65,6 +65,13 @@ struct Chassis {
 } chassis;
 namespace cfg { inline constexpr int JOYSTICK_DEADBAND = 5; }
 namespace drive_bringup { inline constexpr unsigned updateMs = 10; }
+// The merged alignment display is optional; this fixture exercises normal driver mode.
+inline constexpr bool DRIVER_SETUP_ALIGNMENT = false;
+inline void driverAlignmentTick(bool = false) {}
+namespace ui {
+enum Tab { TAB_ALIGN };
+inline void setTab(Tab) {}
+}
 namespace robot {
 inline bool testAutonActive() { return false; }
 }

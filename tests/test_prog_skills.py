@@ -17,23 +17,17 @@ class ProgSkillsTests(unittest.TestCase):
                             "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
-    def test_skills_chaining_starts_only_at_marker(self):
+    def test_active_skills_is_unchained_and_worker_api_remains_available(self):
         source = (ROOT / "src/autons.cpp").read_text()
-        before, skills = source.split("void progSkills() {", 1)
-        skills, after = skills.split("\n// test / tuning routines", 1)
-        self.assertNotIn("chainNextMotion", before + after)
-        earlier, chained = skills.split("// MOTION CHAIN STARTING FROM HERE:", 1)
-        self.assertNotIn("chainNextMotion", earlier)
-        lines = chained.splitlines()
-        motions = [i for i, line in enumerate(lines)
-                   if re.search(r"chassis\.(moveToPoint|turnToPoint|turnToHeading)\(", line)]
+        skills = source.split("void progSkills() {", 1)[1].split(
+            "\n// test / tuning routines", 1)[0]
+        # The experimental chained tail is retained as a block comment, not run.
+        active = re.sub(r"/\*.*?\*/|//[^\n]*", "", skills, flags=re.S)
+        self.assertNotIn("chainNextMotion", active)
+        motions = re.findall(r"chassis\.(moveToPoint|turnToPoint|turnToHeading)\(", active)
         self.assertGreater(len(motions), 1)
-        self.assertEqual(chained.count("motiontest::chainNextMotion();"), len(motions)-1)
-        for i in motions[:-1]:
-            self.assertIn("motiontest::chainNextMotion();", lines[i-1])
-        # Final approach must stop before the scoring delay/claw release.
-        self.assertNotIn("chainNextMotion", lines[motions[-1]-1])
-        self.assertIn("pros::delay(500);", "\n".join(lines[motions[-1]+1:]))
+        self.assertIn("pros::delay(500);", active)
+        # Keep the optional worker chaining contract covered independently.
         runner = (ROOT / "src/robot/motion_runner.cpp").read_text()
         self.assertIn("request.chainToNext = chainNext;", runner)
         self.assertIn("chainNext = false; // Consumed", runner)
@@ -64,7 +58,7 @@ class ProgSkillsTests(unittest.TestCase):
         self.assertIn("void progSkills();", header)
         self.assertIn("DEFAULT_AUTON_NAME = COMP_AUTON", header) # chosen by name in robot/competition.hpp
         comp = (ROOT / "include/robot/competition.hpp").read_text()
-        self.assertIn('COMP_AUTON = "Prog Skills"', comp)
+        self.assertIn('COMP_AUTON = "Prog Skills"', comp) # current test default
         self.assertIn("COMP_LOCK_AUTON", comp)
         self.assertEqual(entries[5], ("Elims Opener", "elims"))
         self.assertEqual(entries[13], ("Prog Skills", "progSkills"))
