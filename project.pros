@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "8275K Elims",
+    "project_name": "jiasolswp",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -592,9 +592,9 @@
       }
     },
     "upload_options": {
-      "description": "8275K Elims",
+      "description": "jiasolswp",
       "icon": "pizza",
-      "slot": 1,
+      "slot": 3,
       "after": "screen"
     },
     "use_early_access": false
