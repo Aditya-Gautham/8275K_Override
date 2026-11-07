@@ -309,6 +309,80 @@ void swingBenchmark() {
     ui::reportAutonPose(finalPose.x, finalPose.y, finalPose.theta);
 }
 
+void fourPinStack() {
+    startPose(7.8, -14.5, 215);
+    distanceOdom.syncToPods();
+    cascade_bringup::startMoveToHeight(8.5);
+    pros::delay(300);
+    chassis.moveToPoint(22, -1, 750, {.forwards = false, .minSpeed = 15});
+    pros::delay(150);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(5.5);
+    pros::delay(450);
+    manualClaw.open();
+    pros::delay(200);
+    // score preload
+    // move away, lower for the first pin-cone pickup
+    chassis.moveToPoint(11, -8, 1500, {.minSpeed = 45, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    pros::delay(100);
+    cascade_bringup::startMoveToHeight(2.75);
+    // backward to the first pin cone combo, swing onto it, grab
+    chassis.turnToPoint(14.5, -11.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(14.5, -11.5, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
+    chassis.swingToHeading(0, DriveSide::LEFT, 650, {.minSpeed = 70, .earlyExitRange = 5});
+    chassis.waitUntilDone();
+    manualClaw.close();
+    cascade_bringup::stop();
+    pros::delay(100);
+    cascade_bringup::startMoveToHeight(14);
+    chassis.moveToPoint(10, -2, 1500, {.minSpeed = 60, .earlyExitRange = 4, .pidSelector = 1});
+    // backward to the first goal again, score the combo
+    chassis.turnToPoint(20, 0, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3, .pidSelector = 1});
+    chassis.moveToPoint(20, 0, 600, {.forwards = false, .minSpeed = 30});
+    cascade_bringup::stop();
+    pros::delay(300);
+    cascade_bringup::startMoveToHeight(8.5);
+    pros::delay(300);
+    manualClaw.open(); // score the combo
+    pros::delay(200);
+    cascade_bringup::stop();
+    chassis.moveToPoint(12, 0, 1500, {.minSpeed = 40, .earlyExitRange = 1});
+    chassis.turnToPoint(19.5, 18.75, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2, .pidSelector = 1});
+    cascade_bringup::startMoveToHeight(2.75);
+    chassis.moveToPoint(19.5, 18.75, 1500, {.forwards = false, .maxSpeed = 40, .minSpeed = 3, .earlyExitRange = 2});
+    chassis.waitUntil(22);
+    manualClaw.close();
+    cascade_bringup::stop();
+    pros::delay(200);
+    cascade_bringup::startMoveToHeight(21);
+    chassis.turnToPoint(24, 6, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
+    chassis.moveToPoint(24, 6, 1200, {.forwards = false, .minSpeed = 30});
+    cascade_bringup::stop();
+    pros::delay(800);
+    cascade_bringup::startMoveToHeight(17);
+    pros::delay(200);
+    manualClaw.open();
+    pros::delay(200);
+    cascade_bringup::stop();
+    chassis.moveToPoint(24, 14, 1200, {.minSpeed = 30, .earlyExitRange = 2});
+    chassis.turnToPoint(42.25, 5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2, .pidSelector = 1});
+    cascade_bringup::startMoveToHeight(2.75);
+    chassis.moveToPoint(42.25, 5, 1500, {.forwards = false, .maxSpeed = 40, .minSpeed = 3, .earlyExitRange = 2});
+    chassis.waitUntil(22);
+    manualClaw.close();
+    cascade_bringup::stop();
+    pros::delay(200);
+    cascade_bringup::startMoveToHeight(29);
+    chassis.turnToPoint(24, 0, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
+    chassis.moveToPoint(24, 0, 1200, {.forwards = false, .minSpeed = 30});
+    cascade_bringup::stop();
+    pros::delay(700);
+    cascade_bringup::startMoveToHeight(25);
+    manualClaw.open();
+    pros::delay(200);
+}
+
 void soloAWP() {
     startPose(7.8, -14.5, 215);
     distanceOdom.syncToPods();
@@ -319,8 +393,8 @@ void soloAWP() {
     //chassis.turnToPoint(18, -2, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
     chassis.moveToPoint(22, -1, 650, {.forwards = false, .minSpeed = 15, .earlyExitRange = 1});
     //chassis.moveToPoint(20, -2, 850, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2, .pidSelector = 1});
-    cascade_bringup::stop();
     pros::delay(100);
+    cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(5.5);
     pros::delay(350);
     manualClaw.open();
@@ -899,6 +973,7 @@ const AutonRoutine AUTON_LIST[] = {
     {"Drive Diag", driveDiag, false}, // open-loop setDrive; no chassis motions
     {"Swing Benchmark", swingBenchmark},
     {"Prog Skills", progSkills, true}, // Separate worker-owned copy; existing indices stay unchanged.
+    {"Four Pin", fourPinStack}
 };
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);
