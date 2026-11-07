@@ -1,0 +1,11 @@
+{
+  "name": "8275k-auton-simulator",
+  "private": true,
+  "type": "module",
+  "description": "Host-only autonomous rehearsal; never linked into PROS firmware",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.17.3",
+    "three": "0.180.0"
+  },
+  "scripts": {"test": "node --test tests/*.test.mjs"}
+}

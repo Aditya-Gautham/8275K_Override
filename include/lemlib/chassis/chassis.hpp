@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <optional>
 
 #include "pros/distance.hpp"
 #include "pros/rtos.hpp"
@@ -328,8 +329,15 @@ struct MoveToPointParams {
         int pidSelector = 0;
         /** decides if distance clamping is enabled */
         bool clampDistance = true;
-        /** decides to drive carrot or straight */
+        /** Chase the live point bearing until first entering 6.5 inches, then
+         * hold that desired travel heading with steering feedback still active.
+         * False holds the starting line heading throughout and controls signed
+         * distance along that line (not sideways error). Neither mode adds a
+         * final-heading exit requirement. */
         bool chasePoint = true;
+        /** Internal driveStraight snapshot: compass degrees, held across worker
+         * dispatch/acquisition. Empty uses the starting line's bearing. */
+        std::optional<float> lockedHeading = std::nullopt;
 };
 
 // default drive curve
@@ -734,6 +742,19 @@ class Chassis {
          */
         // Same owned-script behavior as turnToHeading; maximum is not rewritten near target.
         void moveToPoint(float x, float y, int timeout, MoveToPointParams params = {}, bool async = true);
+        /**
+         * @brief Drive a signed distance along the current heading.
+         * Positive inches drive forward; negative inches drive backward without
+         * turning around. Uses the existing translation/heading PID settings and
+         * autonomous worker. No pose reset or sideways-error correction.
+         * Options retain their normal meanings except forwards/chasePoint,
+         * which are selected by this function. No final-heading settle gate.
+         * @code {.cpp}
+         * chassis.driveStraight(12, 1500);
+         * chassis.driveStraight(-4, 1000, {.maxSpeed = 80});
+         * @endcode
+         */
+        void driveStraight(float inches, int timeout, MoveToPointParams params = {}, bool async = true);
         /**
          * @brief Move the chassis along a path
          *

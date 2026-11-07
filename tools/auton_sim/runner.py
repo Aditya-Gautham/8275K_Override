@@ -1,0 +1,213 @@
+"""Build selected local C++ routes against a host-only API, never PROS devices."""
+from __future__ import annotations
+import hashlib
+import json
+import math
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+ALIASES = {"progskills": "progSkills", "awp": "soloAWP", "elim": "elims"}
+HELPERS = {"startPose", "waitAuton", "routeReady", "wallReset"}
+
+
+def masked(text):
+    """Preserve offsets/newlines while hiding comments and string contents."""
+    pattern = r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
+    return re.sub(pattern, lambda m: ''.join('\n' if c == '\n' else ' ' for c in m[0]), text)
+
+
+def functions(text):
+    clean = masked(text)
+    result = {}
+    for match in re.finditer(r'\b(?:void|bool|int)\s+(\w+)\s*\([^;{}]*\)\s*\{', clean):
+        depth, end = 1, match.end()
+        while depth and end < len(clean):
+            depth += (clean[end] == '{') - (clean[end] == '}')
+            end += 1
+        if depth:
+            raise ValueError(f"Unclosed function {match[1]}")
+        result[match[1]] = (match.start(), end)
+    return result
+
+
+def routines(source):
+    text = source.read_text()
+    found = functions(text)
+    return [n for n, (a, b) in found.items() if n not in HELPERS | {'cancelRoutine'} and
+            re.match(r'void\s+\w+\s*\(\s*\)', text[a:b])]
+
+
+def generate(source, routine):
+    text = source.read_text()
+    clean = masked(text)
+    found = functions(text)
+    routine = ALIASES.get(routine.lower(), routine)
+    if routine not in found or routine not in routines(source):
+        raise ValueError(f"Unknown no-argument autonomous function: {routine}")
+    selected, pending = set(), [routine]
+    while pending:
+        name = pending.pop()
+        if name in selected or name in HELPERS:
+            continue
+        selected.add(name)
+        a, b = found[name]
+        pending += [c for c in re.findall(r'\b(\w+)\s*\(', clean[a:b])
+                    if c in found and c not in selected and c != name and c not in HELPERS]
+    blocks, declarations = [], []
+    call_pattern = re.compile(r'\b(?:chassis\.\w+|manualClaw\.\w+|togglePistons\.\w+|'
+                              r'distanceOdom\.\w+|cascade_bringup::\w+|pros::delay|'
+                              r'startPose|waitAuton|wallReset|motiontest::(?:whenWithin|chainNextMotion))\s*\(')
+    for name in sorted(selected, key=lambda n: found[n][0]):
+        a, b = found[name]
+        block, mask = text[a:b], clean[a:b]
+        declarations.append(block[:mask.index('{')].strip() + ';')
+        # Reject preprocessing inside extracted code: this isn't a hardware build.
+        if re.search(r'^\s*#', mask, re.M):
+            raise ValueError(f"Preprocessor directive inside {name} isn't supported")
+        insertions = []
+        for match in call_pattern.finditer(mask):
+            depth, end = 1, match.end()
+            while depth and end < len(mask):
+                depth += (mask[end] == '(') - (mask[end] == ')')
+                end += 1
+            line = text.count('\n', 0, a + match.start()) + 1
+            insertions += [(match.start(), f'sim::invoke({line}, [&]() {{ return '), (end, '; })')]
+        for offset, addition in sorted(insertions, reverse=True):
+            block = block[:offset] + addition + block[offset:]
+        block = block.replace('pros::delay(', 'sim::delay(')
+        blocks.append(f'#line {text.count(chr(10), 0, a)+1} {json.dumps(str(source))}\n{block}\n')
+    return '#include "runtime.hpp"\n' + '\n'.join(declarations + blocks) + f'''
+#line 1 "auton_sim_generated_main"
+int main(int argc, char** argv) {{
+    if(argc!=9) return 2;
+    sim::initialize(std::stod(argv[1]),std::stod(argv[2]),std::stod(argv[3]),std::stoul(argv[4]),std::stod(argv[5]),
+                    std::stoi(argv[6])!=0,std::stod(argv[7]),std::stod(argv[8]));
+    try {{ {routine}(); sim::finishRun(); }}
+    catch(const std::exception& e) {{
+        motiontest::stopOutput(); cascade_bringup::stop();
+        sim::event("error",e.what(),"STOPPED"); sim::frame(); return 3;
+    }}
+}}
+'''
+
+
+def validate(options):
+    defaults = {"driveScale": 1.0, "driveResponseMs": 80.0, "liftUpIps": 24.0, "liftDownIps": 24.0,
+                "maxSeconds": 120, "routeOffsetY": -48.0, "gripOffsetZ": 0.0,
+                "gripOffsetMeasured": False, "captureRadius": 2.0, "captureHalfHeight": 2.0,
+                "preset": "match", "preload": "none", "interactionMode": "nearest-combo", "scoreRadius": 6.0,
+                "firstGoalId": "R-W", "firstGoalStartingPins": 4,
+                "fieldRotationDeg": 90 if options.get('preset') == 'skills' else 0, "perimeter": "metal",
+                "matchloaderDock": options.get('preset') == 'skills', "dockX": 58.8, "dockY": -11.3}
+    unknown = set(options) - set(defaults)
+    if unknown:
+        raise ValueError(f"Unknown settings: {sorted(unknown)}")
+    defaults.update(options)
+    bounds = {"driveScale": (.1, 2), "driveResponseMs": (0, 500), "liftUpIps": (1, 100), "liftDownIps": (1, 100),
+              "maxSeconds": (1, 180), "routeOffsetY": (-144, 144), "gripOffsetZ": (-24, 24),
+              "captureRadius": (.1, 6), "captureHalfHeight": (.1, 6), "scoreRadius": (.1, 24),
+              "dockX": (-144,144), "dockY": (-144,144)}
+    for key, (lo, hi) in bounds.items():
+        v = defaults[key]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi:
+            raise ValueError(f"{key} must be between {lo} and {hi}")
+    if defaults['preset'] not in ('match', 'skills', 'sandbox') or defaults['preload'] not in ('pin', 'cup', 'none'):
+        raise ValueError("Invalid preset/preload")
+    if type(defaults['fieldRotationDeg']) is not int or defaults['fieldRotationDeg'] not in (0,90,180,270):
+        raise ValueError('fieldRotationDeg must be 0, 90, 180, or 270 (counterclockwise)')
+    if defaults['perimeter'] not in ('metal','portable'):
+        raise ValueError('Invalid perimeter')
+    if not isinstance(defaults['gripOffsetMeasured'], bool):
+        raise ValueError('gripOffsetMeasured must be boolean')
+    if not isinstance(defaults['matchloaderDock'], bool):
+        raise ValueError('matchloaderDock must be boolean')
+    if defaults['interactionMode'] not in ('nearest-combo', 'physics'):
+        raise ValueError('Invalid interactionMode')
+    if defaults['firstGoalId'] not in ('R-S','R-W','B-N','B-E','N-S','N-E','N-N','N-W','CENTER','SANDBOX'):
+        raise ValueError('Invalid firstGoalId')
+    count=defaults['firstGoalStartingPins']
+    if type(count) is not int or not 0 <= count <= 10:
+        raise ValueError('firstGoalStartingPins must be an integer between 0 and 10')
+    return defaults
+
+
+MOTION_SOURCES = ['chassis/motions/'+n+'.cpp' for n in
+                  ('moveToPoint', 'moveToPose', 'turnToHeading', 'turnToPoint', 'swingToHeading')]
+MOTION_SOURCES += ['pid.cpp', 'util.cpp', 'pose.cpp', 'exitcondition.cpp', 'timer.cpp']
+
+
+def execute(source, routine, options=None, *, trace_only=False):
+    source = Path(source).resolve()
+    initial_source = source.read_bytes()
+    options = validate(options or {})
+    cache = HERE / '.cache'
+    cache.mkdir(exist_ok=True)
+    generated = generate(source, routine)
+    # Cache by all local headers/compiled sources: changes never reuse stale gains.
+    inputs = [HERE/'host/runtime.cpp', *[ROOT/'src/lemlib'/p for p in MOTION_SOURCES],
+              *sorted((HERE/'host').rglob('*.hpp')), *sorted((HERE/'host').rglob('*.h')),
+              *sorted((ROOT/'include').rglob('*.hpp'))]
+    digest = hashlib.sha256(generated.encode())
+    for path in inputs:
+        digest.update(path.read_bytes())
+    key = digest.hexdigest()[:20]
+    binary, generated_path = cache/key, cache/(key+'.cpp')
+    if not binary.exists():
+        generated_path.write_text(generated)
+        compiler = shutil.which('clang++') or shutil.which('g++')
+        if not compiler:
+            raise RuntimeError('Install a C++20 compiler (macOS: xcode-select --install)')
+        command = [compiler, '-std=c++20', '-O2', '-Wno-reorder-init-list',
+                   '-I', str(HERE/'host/include'), '-I', str(HERE/'host'),
+                   '-I', str(ROOT/'include'), '-I', str(ROOT/'include/lemlib'),
+                   str(generated_path), str(HERE/'host/runtime.cpp'),
+                   *[str(ROOT/'src/lemlib'/p) for p in MOTION_SOURCES], '-o', str(binary)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            raise RuntimeError('Host route compile failed; robot code is unchanged.\n'+result.stderr[-10000:])
+    result = subprocess.run([str(binary), str(options['driveScale']), str(options['liftUpIps']),
+                             str(options['liftDownIps']), str(int(options['maxSeconds']*1000)),str(options['driveResponseMs']),
+                             str(int(options['matchloaderDock'])),str(options['dockX']),str(options['dockY'])],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode not in (0, 3):
+        raise RuntimeError('Host route execution failed: '+result.stderr[-2000:])
+    records = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
+    if source.read_bytes() != initial_source:
+        raise RuntimeError('Auton source changed while compiling; rebuild to use one consistent snapshot')
+    trace = {'schema': 1, 'routine': ALIASES.get(routine.lower(), routine), 'sourceName': str(source), 'source': initial_source.decode(),
+             'sourceSha256': hashlib.sha256(initial_source).hexdigest(), 'buildHash': key,
+             'settings': options, 'complete': result.returncode == 0,
+             'frames': [], 'events': [], 'motions': []}
+    for record in records:
+        kind = record.pop('record')
+        if kind == 'frame':
+            # Startup can set pose several times at t=0; last sample is authoritative.
+            if trace['frames'] and trace['frames'][-1]['t'] == record['t']:
+                trace['frames'][-1] = record
+            else:
+                trace['frames'].append(record)
+        elif kind == 'config':
+            trace['config'] = record
+        else:
+            trace['events' if kind == 'event' else 'motions'].append(record)
+    if not trace['frames']:
+        raise RuntimeError('Routine produced no pose/time samples; add an explicit starting pose')
+    if trace_only:
+        return trace
+    node = shutil.which('node')
+    if not node or not (HERE/'node_modules/@dimforge/rapier3d-compat').exists():
+        raise RuntimeError('Node/dependencies missing. Run npm ci --ignore-scripts in tools/auton_sim')
+    # Physics is fed a trace, not source or hardware access. Save provenance with results.
+    physics = subprocess.run([node, str(HERE/'physics.mjs')], input=json.dumps(trace),
+                             capture_output=True, text=True, timeout=90, cwd=HERE)
+    if physics.returncode:
+        raise RuntimeError('Object physics failed: '+physics.stderr[-4000:])
+    run = json.loads(physics.stdout)
+    run_dir = HERE/'runs'
+    run_dir.mkdir(exist_ok=True)
+    (run_dir/'latest.json').write_text(json.dumps(run, separators=(',', ':')))
+    return run

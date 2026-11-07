@@ -55,6 +55,12 @@ struct Observation {
         bool ok() const { return status == Status::OK; }
 };
 
+/** Exact median observations used by one reset, not a second diagnostic read. */
+struct ResetReport {
+        uint8_t sensorMask = 0;
+        Observation observations[cfg::DS_COUNT] {};
+};
+
 /**
  * @brief Compute the observation one distance sensor makes, assuming the
  * robot is at (poseX, poseY, headingDeg).
@@ -63,9 +69,12 @@ struct Observation {
  * @param sensor the pros device (may be nullptr)
  * @param maxIncidenceDeg gate on beam obliqueness (RESET_MAX_INCIDENCE for
  *        hard resets, TRACK_MAX_INCIDENCE for the continuous tracker)
+ * @param clearWallVerified true only at an operator-verified clear-wall stop;
+ *        bypasses the placeholder obstacle map, NOT range/confidence/angle gates.
  */
 Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
-                    float poseY, float headingDeg, float maxIncidenceDeg);
+                    float poseY, float headingDeg, float maxIncidenceDeg,
+                    bool clearWallVerified = false);
 
 /**
  * @brief Median-of-N version of observe() for stationary hard resets.
@@ -74,7 +83,7 @@ Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, flo
  */
 Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
                           float poseY, float headingDeg, float maxIncidenceDeg, int samples = 5,
-                          int periodMs = 12);
+                          int periodMs = 12, bool clearWallVerified = false);
 
 /** Bitmask helpers for selecting sensors (indices from cfg::DistanceSensorId). */
 inline constexpr uint8_t maskOf(int id) { return uint8_t(1u << id); }
@@ -90,10 +99,14 @@ inline constexpr uint8_t ALL_SENSORS = 0xFF;
  * @param mask which sensors to use, e.g. maskOf(cfg::DS_LEFT) | maskOf(cfg::DS_BACK)
  * @param samples / periodMs median window per sensor (5 x 12 ms by default;
  *        routes use 3 x 10 ms to keep the pause short)
+ * @param clearWallVerified caller has verified every SELECTED beam sees bare
+ *        wall at this stop; do not use while moving or at arbitrary poses.
+ * @param report optional copy of the observations actually used/rejected
  * @return number of axes actually corrected (0, 1 or 2)
  */
 int resetFromWalls(uint8_t mask = ALL_SENSORS,
                    float maxIncidenceDeg = cfg::RESET_MAX_INCIDENCE,
-                   int samples = 5, int periodMs = 12);
+                   int samples = 5, int periodMs = 12, bool clearWallVerified = false,
+                   ResetReport* report = nullptr);
 
 } // namespace wallloc

@@ -6,7 +6,10 @@
 
 // Read-only display formatting. Full motion outcomes/measurements stay intact.
 namespace motion_results_view {
-inline constexpr int perPage=8, rowY=72, rowHeight=17;
+inline constexpr int perPage=8, rowY=64, rowHeight=14;
+// Reserve two bottom lines for independently paged reset evidence.
+inline constexpr int resetTop=177, resetPairsY=194, resetPreviousLeft=374,
+    resetPreviousRight=421, resetNextLeft=429, resetNextRight=477, resetBottom=191;
 inline constexpr int numberX=6, motionX=32, targetX=112, statusX=384;
 inline constexpr int pagerTop=209, pagerBottom=239, previousLeft=280, previousRight=345,
     nextLeft=408, nextRight=477, pageLabelX=355;

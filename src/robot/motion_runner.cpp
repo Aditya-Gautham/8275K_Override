@@ -92,6 +92,7 @@ void worker() {
         if (allowed() && !job.routine) chassis.setPose(job.seed.x, job.seed.y, job.seed.heading);
         const auto run = motionlog::begin(job.name, job.seed, job.steps, job.count);
         stateLock.take(); table.run = run; stateLock.give();
+        ui::beginDistanceResetRun(run);
         ui::setTab(ui::TAB_RESULTS); // worker survives competition callback removal
         runStart.store(pros::millis());
         if (allowed() && job.routine) job.routine();
@@ -318,6 +319,7 @@ MotionResult runMotion(const MotionRequest& request) {
         p.forwards = request.forwards; p.maxSpeed = request.maxSpeed; p.minSpeed = request.minSpeed;
         p.earlyExitRange = request.earlyExitRange; p.pidSelector = request.pidSelector;
         p.chasePoint = request.chasePoint; p.clampDistance = request.clampDistance;
+        if (request.holdHeading) p.lockedHeading = request.target.heading;
         chassis.moveToPoint(request.target.x, request.target.y, request.timeoutMs, p, false);
     } else if (request.kind == Kind::Pose) {
         lemlib::MoveToPoseParams p;
@@ -348,7 +350,8 @@ MotionResult runMotion(const MotionRequest& request) {
     stateLock.take(); row.exit = control.exit; stateLock.give();
     if (row.exit == Exit::Running) row.exit = Exit::ExecutionFault;
     row.positionError = !angularOnly(request.kind) ? std::hypot(request.target.x - row.end.x, request.target.y - row.end.y) : NAN;
-    row.headingError = wrappedError(request.kind != Kind::Point ? request.target.heading : row.start.heading, row.end.heading);
+    row.headingError = wrappedError(request.kind != Kind::Point || request.holdHeading ?
+                                   request.target.heading : row.start.heading, row.end.heading);
     // One human-readable line per motion over USB (`pros terminal`): what it
     // aimed at, where it ended (route frame), the errors and how it exited.
     std::printf("MOTION %02d %-5s target (%.1f, %.1f, %.0f)  end (%.1f, %.1f, %.0f)  err %.1f in %+.1f deg  %s %ums\n",

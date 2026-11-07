@@ -72,7 +72,7 @@ const char* statusLabel(Status s) {
 }
 
 Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
-                    float poseY, float headingDeg, float maxIncidenceDeg) {
+                    float poseY, float headingDeg, float maxIncidenceDeg, bool clearWallVerified) {
     Observation obs;
     if (!robot::wallResetsConfigured() || mount.port == 0 || sensor == nullptr) {
         obs.status = Status::Disabled;
@@ -150,14 +150,14 @@ Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, flo
 
     // Toggles: centered on every wall (manual: one Toggle per Quadrant,
     // mounted on the Field Perimeter). Angled faces -> never trust.
-    if (inSpan(along, -field::TOGGLE_HALF_LENGTH, field::TOGGLE_HALF_LENGTH,
+    if (!clearWallVerified && inSpan(along, -field::TOGGLE_HALF_LENGTH, field::TOGGLE_HALF_LENGTH,
                field::TOGGLE_BAND_LOW, field::TOGGLE_BAND_HIGH, mount.height)) {
         obs.status = Status::ToggleSpan;
         return obs;
     }
     // Loaders + anything else registered against a wall
     for (const field::WallSpan& span : field::EXTRA_OBSTRUCTIONS) {
-        if (span.wall != best.wall) continue;
+        if (clearWallVerified || span.wall != best.wall) continue;
         if (inSpan(along, span.lo, span.hi, span.bandLow, span.bandHigh, mount.height)) {
             obs.status = Status::Obstructed;
             return obs;
@@ -165,7 +165,7 @@ Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, flo
     }
     // Goals: reject beams that pass through a goal footprint below its height
     for (const field::Goal& g : field::GOALS) {
-        if (mount.height > g.height + 1.0f) continue; // beam clears this goal
+        if (clearWallVerified || mount.height > g.height + 1.0f) continue; // verified clear or above goal
         const float distSq = segmentDistSq(g.x, g.y, ray.sx, ray.sy, hitX, hitY);
         if (distSq < g.radius * g.radius) {
             obs.status = Status::BlockedByGoal;
@@ -187,7 +187,7 @@ Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, flo
 
 Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
                           float poseY, float headingDeg, float maxIncidenceDeg, int samples,
-                          int periodMs) {
+                          int periodMs, bool clearWallVerified) {
     Observation last; // most recent attempt, for failure diagnostics
     Observation good; // most recent CLEAN attempt — carries axis/wall/sigma
     std::vector<float> values;
@@ -195,7 +195,7 @@ Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* senso
     field::Wall wall = field::WALL_NONE;
     for (int i = 0; i < samples; i++) {
         if (i > 0) pros::delay(periodMs);
-        Observation o = observe(mount, sensor, poseX, poseY, headingDeg, maxIncidenceDeg);
+        Observation o = observe(mount, sensor, poseX, poseY, headingDeg, maxIncidenceDeg, clearWallVerified);
         last = o;
         if (!o.ok()) continue;
         if (wall == field::WALL_NONE) wall = o.wall;
@@ -213,7 +213,12 @@ Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* senso
     return good;
 }
 
-int resetFromWalls(uint8_t mask, float maxIncidenceDeg, int samples, int periodMs) {
+int resetFromWalls(uint8_t mask, float maxIncidenceDeg, int samples, int periodMs, bool clearWallVerified,
+                   ResetReport* report) {
+    if (report) {
+        *report = {};
+        report->sensorMask = mask;
+    }
     if (!robot::navigationReady() || !robot::wallResetsConfigured()) return 0;
     const lemlib::Pose pose = chassis.getPose();
 
@@ -223,7 +228,8 @@ int resetFromWalls(uint8_t mask, float maxIncidenceDeg, int samples, int periodM
     for (int i = 0; i < cfg::DS_COUNT; i++) {
         if (!(mask & maskOf(i))) continue;
         Observation o = observeMedian(cfg::DISTANCE_SENSORS[i], robot::distanceSensor(i), pose.x,
-                                      pose.y, pose.theta, maxIncidenceDeg, samples, periodMs);
+                                      pose.y, pose.theta, maxIncidenceDeg, samples, periodMs, clearWallVerified);
+        if (report) report->observations[i] = o;
         if (!o.ok()) continue;
         const float w = 1.0f / (o.sigma * o.sigma);
         const int axis = o.isX ? 0 : 1;

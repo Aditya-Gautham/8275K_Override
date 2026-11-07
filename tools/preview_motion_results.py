@@ -32,16 +32,24 @@ def main():
         label(x+(68-len(name)*8)//2,9,name,"#ffffff" if i==5 else "#808080")
     label(6,36,"Elims Opener | run 1")
     for x,text in ((number_x,"#"),(motion_x,"Motion"),(target_x,"Target / locked side"),(status_x,"Status")):
-        label(x,54,text,"#808080")
+        label(x,50,text,"#808080")
     tones=["#808080","#2c6fd0","#30d158","#ffd60a","#ff453a"]
     total_pages=(len(lines)-1+7)//8
     start=1+(args.page-1)*8
     for offset,line in enumerate(lines[start:start+8]):
         number,motion,target,status,tone=line.split("|");y=row_y+offset*row_height;color=tones[int(tone)]
-        draw.rectangle((3,y-1,477,y+14),fill="#1a1a1a")
+        draw.rectangle((3,y-1,477,y+row_height-2),fill="#1a1a1a")
         for x,text in ((number_x,f"{int(number):02d}"),(motion_x,motion),(target_x,target),(status_x,status)):
             label(x,y,text,color)
-    label(6,218,"Lift: POSITIONING","#2c6fd0")
+    # Synthetic partial reset, not a measured robot result. X applied, Y rejected.
+    draw.line((3,175,477,175),fill="#808080")
+    label(6,177,"RESET 2/6")
+    label(110,177,"X only B:N/A","#ffd60a")
+    label(6,194,"XY=(58.80,-12.30) d=(-0.70,+0.00) in")
+    for x1,x2,text in ((374,421,"<"),(429,477,">")):
+        draw.rectangle((x1,177,x2,191),fill="#1a1a1a",outline="#808080")
+        label(x1+((x2-x1)-8)//2,178,text)
+    label(6,218,"GOOD = configured exit","#808080")
     for x1,x2,text,color in ((280,345,"PREV","#ffffff" if args.page>1 else "#808080"),
                            (408,477,"NEXT","#ffffff" if args.page<total_pages else "#808080")):
         draw.rectangle((x1,209,x2,239),fill="#1a1a1a",outline="#808080")

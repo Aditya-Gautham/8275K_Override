@@ -1,0 +1,303 @@
+// Explicit ESM entry works on both Node 22 and Node 26 (0.17's package main is CJS).
+import RAPIER from '@dimforge/rapier3d-compat/rapier.es.js';
+import {makeField,dimensions} from './field.mjs';
+import {goalRadius,pinProfile,cupProfile} from './web/field-geometry.mjs';
+import {nearestPickup,nearestGoal,matchloadCombo} from './interactions.mjs?v=matchload-1';
+import {configureGoalStacks,goalStackLayout} from './stacks.mjs';
+const M=.0254, RAD=Math.PI/180;
+// All physics runs in meters, seconds, kilograms; recording/UI remains inches.
+const vec=(x,y,z)=>({x:x*M,y:y*M,z:z*M});
+const add=(a,b)=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
+const sub=(a,b)=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});
+const scale=(a,s)=>({x:a.x*s,y:a.y*s,z:a.z*s});
+const length=a=>Math.hypot(a.x,a.y,a.z);
+function mul(a,b) {return {w:a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z,x:a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,y:a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,z:a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w};}
+function rotate(q,v) {const p=mul(mul(q,{...v,w:0}),{x:-q.x,y:-q.y,z:-q.z,w:q.w});return {x:p.x,y:p.y,z:p.z};}
+export const yaw=h=>({x:0,y:0,z:-Math.sin(h*RAD/2),w:Math.cos(h*RAD/2)});
+function orientation(o) {return mul(yaw(o.heading??0),{x:-Math.sin((o.tilt??0)*RAD/2),y:0,z:0,w:Math.cos((o.tilt??0)*RAD/2)});}
+const inverse=q=>({x:-q.x,y:-q.y,z:-q.z,w:q.w});
+
+function collider(world,body,desc) {
+  desc.setFriction(.55).setRestitution(.05);
+  return world.createCollider(desc,body);
+}
+// Hollow shapes consist of independent convex sectors, NEVER a filled hull.
+function hollow(world,body,levels,innerR,segments=16,outerR=(_,r)=>r) {
+  for(let layer=0;layer<levels.length-1;layer++)for(let i=0;i<segments;i++) {
+    const points=[];
+    for(const [z,outer] of [levels[layer],levels[layer+1]])for(const isOuter of [false,true])for(const a of [i*2*Math.PI/segments,(i+1)*2*Math.PI/segments]) {
+      const radius=isOuter?outerR(a,outer):innerR(z,outer);
+      points.push(radius*Math.cos(a)*M,radius*Math.sin(a)*M,z*M);
+    }
+    collider(world,body,RAPIER.ColliderDesc.convexHull(new Float32Array(points)));
+  }
+}
+function solid(world,body,levels) {
+  // Piecewise convex segments preserve flange and tapered ends.
+  for(let j=0;j<levels.length-1;j++) {
+    const points=[];
+    for(const [z,r] of [levels[j],levels[j+1]])for(let k=0;k<12;k++)points.push(r*Math.cos(k*Math.PI/6)*M,r*Math.sin(k*Math.PI/6)*M,z*M);
+    collider(world,body,RAPIER.ColliderDesc.convexHull(new Float32Array(points)));
+  }
+}
+export function buildWorld(field) {
+  const world=new RAPIER.World({x:0,y:0,z:-9.81});
+  world.timestep=.005;world.numSolverIterations=8;
+  const floor=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,0,-.1*M));
+  floor.userData={id:'floor',kind:'floor'};
+  collider(world,floor,RAPIER.ColliderDesc.cuboid(72*M,72*M,.1*M));
+  const d=field.dimensions,half=d.inside/2,t=d.wallThickness,h=d.wallHeight;
+  for(let axis=0;axis<2;axis++)for(const sign of [-1,1]) {
+    const body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(axis?0:sign*(half+t/2)*M,axis?sign*(half+t/2)*M:0,h/2*M));
+    body.userData={id:`wall-${axis?'Y':'X'}-${sign}`,kind:'wall'};
+    collider(world,body,RAPIER.ColliderDesc.cuboid((axis?half:t/2)*M,(axis?t/2:half)*M,h/2*M));
+  }
+  for(const g of field.goals) {
+    const body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(g.x*M,g.y*M,0));
+    body.userData={id:g.id,kind:'goal'};
+    const base=g.height-3.25;
+    if(base>0)hollow(world,body,[[0,2.805],[base,2.805]],()=>1.185,32,(a,r)=>r/Math.max(Math.abs(Math.cos(a)),Math.abs(Math.sin(a))));
+    hollow(world,body,[[base,2.805],[base+.39,2.805],[g.height,1.745]],()=>1.185,32,(a,r)=>goalRadius(r,a));
+  }
+  for(const g of field.loaders??[]) {
+    const body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(g.x*M,g.y*M,0).setRotation(yaw(g.heading??0)));
+    body.userData={id:g.id,kind:'loader'};
+    const height=g.height-d.loaderExitHeight;
+    // Conservative panel colliders, not the detailed chute/fitting CAD.
+    for(const x of [-1.78,1.78])collider(world,body,RAPIER.ColliderDesc.cuboid(.06*M,d.loaderDepth/2*M,height/2*M).setTranslation(x*M,0,(g.height+d.loaderExitHeight)/2*M));
+    collider(world,body,RAPIER.ColliderDesc.cuboid(d.loaderWidth/2*M,.06*M,11.85/2*M).setTranslation(0,-1.81*M,11.85/2*M));
+    collider(world,body,RAPIER.ColliderDesc.cuboid(3.39/2*M,.06*M,height/2*M).setTranslation(0,1.77*M,(g.height+d.loaderExitHeight)/2*M));
+  }
+  for(const g of field.toggles??[]) {
+    const body=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(g.x*M,g.y*M,d.toggleAxisHeight*M).setRotation(yaw(g.heading??0)));
+    body.userData={id:g.id,kind:'toggle'};
+    collider(world,body,RAPIER.ColliderDesc.cuboid(d.toggleLength/2*M,.90*M,d.toggleSectionHeight/2*M));
+  }
+  return world;
+}
+export function addObject(world,object) {
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(object.x*M,object.y*M,object.z*M)
+    .setRotation(orientation(object)).setCcdEnabled(true).setLinearDamping(.15).setAngularDamping(.3));
+  body.userData={id:object.id,kind:object.kind};
+  if(object.kind==='cup')hollow(world,body,cupProfile,(_,r)=>r-dimensions.cupWall,12);
+  else solid(world,body,pinProfile);
+  // Set total mass explicitly; these are provisional rather than density measurements.
+  const mass=object.kind==='cup'?.060:.090;
+  let volumeMass=0;for(let i=0;i<body.numColliders();i++)volumeMass+=body.collider(i).mass();
+  for(let i=0;i<body.numColliders();i++)body.collider(i).setMass(body.collider(i).mass()/volumeMass*mass);
+  body.recomputeMassPropertiesFromColliders();
+  return {object,body};
+}
+export function graspPoint(frame,settings,bottom=0) {
+  const h=frame.heading*RAD;
+  return {x:frame.x-9*Math.sin(h),y:frame.y+settings.routeOffsetY-9*Math.cos(h),
+    z:Math.max(bottom,frame.height)+settings.gripOffsetZ};
+}
+export async function simulate(trace) {
+  await RAPIER.init();
+  const settings=trace.settings;
+  // Old saved traces without this setting retain their original contact model.
+  const assisted=settings.interactionMode==='nearest-combo';
+  const field=makeField(settings.preset,settings.fieldRotationDeg??0,settings.perimeter??'metal');
+  configureGoalStacks(field,settings);
+  // Display-only ready stock stays in each loader. Each pickup creates a unique
+  // physical/replayed pair instead of consuming pieces from elsewhere on field.
+  field.loaderSupplies=assisted?field.loaders.map(loader=>({loaderId:loader.id,
+    objects:matchloadCombo(loader,'READY',field.dimensions),unlimited:true})):[];
+  const world=buildWorld(field);
+  const items=field.objects.map(o=>addObject(world,o));
+  const warnings=[],events=trace.events.slice(),states=[];
+  const placements=[],scoredIds=new Set(),goalLevels=new Map();
+  const goalContents=new Map();
+  // Already-scored scenario pieces are fixed illustrative fixtures. They must
+  // neither fall out of the display stack nor become candidates for pickup.
+  for(const {object,body} of items)if(object.preScored) {
+    body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
+    scoredIds.add(object.id);
+    const contents=goalContents.get(object.initialGoalId)??[];
+    contents.push(object.id);goalContents.set(object.initialGoalId,contents);
+    goalLevels.set(object.initialGoalId,contents.length);
+  }
+  let assistedHeld=[];
+  const warn=(t,code,text,line=0)=>{warnings.push({t,code,text,line});};
+  warn(0,'MODEL','Robot collision response is disabled. The browser may show current-frame CAD drivetrain/aligner overlaps in red; contacts are not logged and do not alter this route. No whole-robot clearance verdicts.');
+  if(trace.config.dockingEnabled)warn(0,'DOCKING_MODEL',`Assumed guided matchloader stop at route (${trace.config.dockX}, ${trace.config.dockY}) inches. Contact requires approaching from higher Y, within ±${trace.config.dockHalfWidthIn} inch of dock X and ±${trace.config.dockHeadingToleranceDeg}° nose heading. Contact centers X and blocks reverse travel; ideal tracking pods follow constrained travel. No automatic odometry reset, heading alignment, wheel-slip or general robot collision model.`);
+  warn(0,'TIMING','Drive response, lift rates, object mass/contact and grasp dynamics are assumed, not hardware predictions.');
+  if(!settings.gripOffsetMeasured)warn(0,'GRIP_HEIGHT',`Grip Z offset ${settings.gripOffsetZ} in is unmeasured. Pickup/scoring warnings are provisional.`);
+  warn(0,'FIELD',`VEX Appendix A dimensions; field rotated ${field.rotationDeg}° CCW, route unchanged. Dimension-based reconstruction, not imported CAD. Cluster nesting, fine details and contact remain approximate.`);
+  if(settings.preset==='skills'&&!assisted)warn(0,'MATCHLOADS','Contact-physics mode has no human-feed model; switch to assisted combo mode for unlimited loader supply.');
+  if(assisted)warn(0,'ASSISTED_INTERACTIONS','Nearest-combo illustration: closing attaches the nearest available pin/cup; opening near a goal snaps the assembly into a display stack. Reach, nesting and scoring are NOT physically validated.');
+  let held=null,gripLocal=null,heldRelativeRotation=null,priorGrip=null,lagWarned=false,matchloadCount=0;
+  const first=trace.frames[0];
+  let closed=trace.config.initialClawClosed??first.clawClosed;
+  let grip=graspPoint(first,settings,trace.config.bottomHeightIn);
+  if(closed&&settings.preload!=='none') {
+    const object={id:'PRELOAD',kind:settings.preload,color:'red',...grip,heading:first.heading,tilt:0,evidence:'user-selectable preload; placement at grip assumed'};
+    const item=addObject(world,object);items.push(item);field.objects.push(object);
+    held=item;gripLocal={x:0,y:0,z:0};heldRelativeRotation={x:0,y:0,z:0,w:1};
+    if(assisted) {
+      assistedHeld=[{item,offsetZ:0}];
+      item.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
+    }
+    if(grip.z<(object.kind==='cup'?3.24:3.25))warn(0,'PRELOAD_INTERSECTION','Preload starts below floor at this grip offset. Adjust grip height/preload.');
+  }
+  function positionAssembly(f) {
+    for(const {item,offsetZ} of assistedHeld) {
+      const p=vec(grip.x,grip.y,grip.z+offsetZ),q=yaw(f.heading);
+      item.body.setTranslation(p,true);item.body.setNextKinematicTranslation(p);
+      item.body.setRotation(q,true);item.body.setNextKinematicRotation(q);
+    }
+  }
+  function capture(f) {
+    if(held)return; // Repeated CLOSE retains the current assembly, not another one.
+    if(assisted) {
+      const position=o=>{
+        const p=items.find(i=>i.object.id===o.id).body.translation();
+        return {x:p.x/M,y:p.y/M,z:p.z/M};
+      };
+      const loader=nearestGoal(field.loaders,grip,settings.captureRadius??2);
+      let pickup;
+      if(loader){
+        const supplied=matchloadCombo(loader.goal,++matchloadCount,field.dimensions,f.t);
+        for(const object of supplied){field.objects.push(object);items.push(addObject(world,object));}
+        pickup={objects:supplied,distanceIn:loader.distanceIn,loaderId:loader.goal.id};
+        events.push({t:f.t,line:f.line,type:'matchload',state:'SUPPLIED',loaderId:loader.goal.id,
+          objectIds:supplied.map(o=>o.id),assisted:true,text:`Human-fed combo ${matchloadCount} from ${loader.goal.id}; ready stock replenished immediately`});
+      }else pickup=nearestPickup(field.objects,position,grip,scoredIds);
+      if(!pickup) {warn(f.t,'EMPTY_GRAB','No available pin/cup combo or single pin remains.',f.line);return;}
+      assistedHeld=pickup.objects.map((o,index)=>({item:items.find(i=>i.object.id===o.id),
+        offsetZ:index===0?0:dimensions.cupHeight/2}));
+      for(const {item} of assistedHeld)item.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
+      held=assistedHeld[0].item;
+      positionAssembly(f);
+      events.push({t:f.t,line:f.line,type:'grasp',state:'HELD',objectId:held.object.id,
+        objectIds:assistedHeld.map(h=>h.item.object.id),distanceIn:pickup.distanceIn,assisted:true,
+        ...(pickup.loaderId?{loaderId:pickup.loaderId}:{}),
+        text:pickup.loaderId?`Pick up fresh pin + cup from ${pickup.loaderId} (human-fed)`:
+          `Pick up ${pickup.objects.map(o=>o.id).join(' + ')} (assisted; ${pickup.distanceIn.toFixed(2)} in away)`});
+      if(pickup.distanceIn>settings.captureRadius)warn(f.t,'ASSISTED_REACH',
+        `Nearest assembly was ${pickup.distanceIn.toFixed(2)} in from the grip; assisted pickup ignores physical reach.`,f.line);
+      if(pickup.objects.length===1)warn(f.t,'SINGLE_PIN','No available paired combo; picked up an existing single pin. No cup was created.',f.line);
+      return;
+    }
+    const g=vec(grip.x,grip.y,grip.z);
+    const candidates=items.filter(i=>{const p=i.body.translation();return !scoredIds.has(i.object.id)&&Math.hypot(p.x-g.x,p.y-g.y)<=settings.captureRadius*M&&Math.abs(p.z-g.z)<=settings.captureHalfHeight*M;});
+    if(!candidates.length) {warn(f.t,'EMPTY_GRAB','Claw closed with no object center inside the provisional capture region.',f.line);return;}
+    if(candidates.length>1)warn(f.t,'AMBIGUOUS_GRAB',`${candidates.length} candidates; nearest center selected.`,f.line);
+    candidates.sort((a,b)=>length(sub(a.body.translation(),g))-length(sub(b.body.translation(),g)));
+    held=candidates[0];const q=yaw(f.heading);
+    gripLocal=rotate(inverse(q),sub(held.body.translation(),g));
+    heldRelativeRotation=mul(inverse(q),held.body.rotation());lagWarned=false;
+    events.push({t:f.t,line:f.line,type:'grasp',text:`Grasp ${held.object.id}`,state:'HELD'});
+  }
+  function release(f) {
+    if(!held) {warn(f.t,'EMPTY_RELEASE','Claw opened with no captured object.',f.line);return;}
+    if(assisted) {
+      positionAssembly(f);
+      const near=nearestGoal(field.goals,grip,settings.scoreRadius??6);
+      const objectIds=assistedHeld.map(h=>h.item.object.id);
+      events.push({t:f.t,line:f.line,type:'release',state:'RELEASED',objectId:held.object.id,objectIds,
+        assisted:true,text:`Release ${objectIds.join(' + ')}${near?` at ${near.goal.id}`:' away from a goal (drop)'}`});
+      if(near) {
+        const {goal}=near,level=goalLevels.get(goal.id)??0;
+        const layout=goalStackLayout(goal,level,assistedHeld.map(h=>h.item.object));
+        for(const {object,z} of layout) {
+          const item=assistedHeld.find(h=>h.item.object.id===object.id).item;
+          const p=vec(goal.x,goal.y,z);
+          item.body.setTranslation(p,true);item.body.setNextKinematicTranslation(p);
+          item.body.setRotation(yaw(0),true);item.body.setNextKinematicRotation(yaw(0));
+          scoredIds.add(item.object.id);
+        }
+        goalLevels.set(goal.id,level+1);
+        goalContents.set(goal.id,[...(goalContents.get(goal.id)??[]),...layout.map(p=>p.object.id)]);
+        const placement={t:f.t,line:f.line,goalId:goal.id,objectIds,level:level+1,
+          bottomToTop:layout.map(p=>p.object.id),comboOrder:goal.comboOrder,assisted:true};
+        placements.push(placement);
+        events.push({...placement,type:'illustrative-score',state:'PLACED',
+          text:`Illustrative placement ${placements.length}: ${objectIds.join(' + ')} on ${goal.id} (not official points)`});
+      } else {
+        // Last held transform is retained, then gravity/contact resume.
+        for(const {item} of assistedHeld) {
+          item.body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);
+          item.body.resetForces(true);item.body.resetTorques(true);
+        }
+        warn(f.t,'OFF_GOAL','Released away from every goal interaction zone; pieces dropped, not scored.',f.line);
+      }
+      assistedHeld=[];held=null;return;
+    }
+    const p=held.body.translation();
+    const goal=nearestGoal(field.goals,{x:p.x/M,y:p.y/M})?.goal;
+    if(!goal) {
+      warn(f.t,'OFF_GOAL','Released with no goal in the scenario.',f.line);
+      held.body.resetForces(true);held.body.resetTorques(true);held=null;return;
+    }
+    const offset=Math.hypot(goal.x-p.x/M,goal.y-p.y/M);
+    events.push({t:f.t,line:f.line,type:'release',state:'RELEASED',text:`Release ${held.object.id}: carriage ${f.height.toFixed(2)} in; target ${f.targetHeight.toFixed(2)} in; nearest ${goal.id} ${offset.toFixed(2)} in away`,objectId:held.object.id});
+    if(offset>1.185)warn(f.t,'OFF_GOAL',`Release center is ${offset.toFixed(2)} in from ${goal.id}'s center (opening radius 1.185 in). Not a score verdict.`,f.line);
+    if(Math.abs(f.height-f.targetHeight)>.5)warn(f.t,'LIFT_IN_TRANSIT',`Release before lift target: actual estimate ${f.height.toFixed(2)} / target ${f.targetHeight.toFixed(2)} in.`,f.line);
+    held.body.resetForces(true);held.body.resetTorques(true);held=null;
+  }
+  let previous=first, belowWarned=false;
+  const clawCommands=trace.events.filter(e=>e.type==='claw'&&['OPEN','CLOSED'].includes(e.state));
+  let nextCommand=0;
+  for(let index=0;index<trace.frames.length;index++) {
+    const f=trace.frames[index];
+    grip=graspPoint(f,settings,trace.config.bottomHeightIn);
+    const dt=(f.t-previous.t)/1000;
+    if(clawCommands.length) {
+      // Commands can share a timestamp; process all in recorded source order.
+      while(nextCommand<clawCommands.length&&clawCommands[nextCommand].t<=f.t) {
+        const command=clawCommands[nextCommand++];closed=command.state==='CLOSED';
+        const context={...f,t:command.t,line:command.line};
+        closed?capture(context):release(context);
+      }
+    } else if(f.clawClosed!==closed) {closed=f.clawClosed;closed?capture(f):release(f);}
+    if(f.height<trace.config.bottomHeightIn-.05&&!belowWarned) {belowWarned=true;warn(f.t,'BELOW_REFERENCE','Estimated lift is below its calibrated bottom; physical carriage marker is clamped at bottom. String payout/slack is not modeled.',f.line);}
+    if(held&&assisted) {
+      positionAssembly(f);
+    } else if(held) {
+      const q=yaw(f.heading),target=add(vec(grip.x,grip.y,grip.z),rotate(q,gripLocal));
+      const error=sub(target,held.body.translation());
+      const targetVelocity=priorGrip&&dt>0?scale(sub(target,priorGrip),1/dt):{x:0,y:0,z:0};
+      // Force-limited grip: a dynamic object still collides with goals/floor.
+      // No teleporting a held object through obstacles. Large lag is a warning.
+      let force=add(scale(error,180),scale(sub(targetVelocity,held.body.linvel()),3));
+      force.z+=held.body.mass()*9.81;
+      const n=length(force);if(n>25)force=scale(force,25/n);
+      held.body.resetForces(true);held.body.addForce(force,true);
+      const desired=mul(q,heldRelativeRotation),err=mul(desired,inverse(held.body.rotation()));
+      const sg=err.w>=0?1:-1;
+      let torque=sub(scale({x:err.x,y:err.y,z:err.z},.8*sg),scale(held.body.angvel(),.015));
+      const tn=length(torque);if(tn>.5)torque=scale(torque,.5/tn);
+      held.body.resetTorques(true);held.body.addTorque(torque,true);
+      if(length(error)>3*M&&!lagWarned) {lagWarned=true;warn(f.t,'GRASP_LAG','Held object lags grip by >3 in (contact or assumed grip dynamics); it is not teleported through obstacles.',f.line);}
+      priorGrip=target;
+    } else priorGrip=null;
+    if(dt>0) {world.timestep=dt;world.step();}
+    const frame=items.map(({body})=>{
+      const p=body.translation(),q=body.rotation();
+      return [p.x/M,p.y/M,p.z/M,q.x,q.y,q.z,q.w].map(n=>+n.toFixed(4));
+    });
+    states.push(frame);
+    f.grip=[grip.x,grip.y,grip.z]; f.held=held?.object.id??null;
+    f.heldIds=assisted?assistedHeld.map(h=>h.item.object.id):held?[held.object.id]:[];
+    f.scoredIds=[...scoredIds];f.placedCount=placements.length;
+    f.goalContents=Object.fromEntries(goalContents);
+    previous=f;
+  }
+  for(const event of trace.events)if(['error','unsupported','warning'].includes(event.type))warn(event.t,'SOURCE',event.text,event.line);
+  for(const motion of trace.motions)if(['TIMEOUT','EXECUTION_FAULT','SENSOR_FAULT','CANCELLED'].includes(motion.exit))warn(motion.end,'MOTION',`${motion.kind} ${motion.exit}; simulated outcome, not hardware validation.`,motion.line);
+  const routeEnd=events.find(e=>e.type==='route-end')?.t??trace.frames.at(-1).t;
+  const matchLimit=settings.preset==='skills'?60000:15000;
+  if(routeEnd>matchLimit)warn(matchLimit,'DURATION',`Routine exceeds ${matchLimit/1000} s. Preview continues for inspection, not competition validation.`);
+  // Future supplied pieces are absent, never shown at zero or their later pose.
+  for(const frame of states)while(frame.length<items.length)frame.push(null);
+  world.free();
+  return {...trace,field,objectStates:states,objectIds:items.map(i=>i.object.id),events:events.sort((a,b)=>a.t-b.t),warnings,placements,
+    physics:{engine:'Rapier 0.17.3',interactionMode:assisted?'nearest-combo':'physics',matchloadSupply:assisted?'unlimited-instant':'none',matchloadCount,
+      stepMs:5,gravity:9.81,friction:.55,restitution:.05,pinMassKg:.09,cupMassKg:.06,robotCollision:false,scoreValidation:false}};
+}
+if(typeof process!=='undefined'&&process.argv[1]&&import.meta.url===new URL(process.argv[1],'file:///').href) {
+  let input='';for await(const chunk of process.stdin)input+=chunk;
+  process.stdout.write(JSON.stringify(await simulate(JSON.parse(input))));
+}

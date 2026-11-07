@@ -1,5 +1,24 @@
 # Prog Skills motion chaining
 
+## Current state: center-goal/toggle section only
+
+Chaining remains disabled before `// MOTION CHAIN STARTING FROM HERE:` in
+Prog Skills. After that comment, the first seven chassis motions opt in to
+outgoing handoffs. The final reverse move to `(8, 48)` remains unarmed, so it
+acknowledges zero output before the lift-lowering request, scoring delay and
+claw release. Other autons are unchanged.
+
+All existing motion parameters, coordinates, mechanism calls and delays are
+preserved. Short nonblocking cascade requests between motions share the
+existing 50 ms handoff budget. No additional wait or settling delay was added.
+Turns retain their zero default early-exit range: they carry through on an
+actual target crossing; ordinary settled exits still stop. The toggle approach
+is armed to carry into the reverse departure on EarlyExit within the 50 ms
+handoff budget; otherwise the normal stop path applies. Verify contact, clearance and direction reversal
+physically. Compilation is not evidence of safe or accurate hardware motion.
+
+## Previous implementation (historical)
+
 Only `progSkills()` opts in. Existing LemLib credits and the team's modified
 Point/Turn controllers are retained. The chaining patch adds markers to the
 student-edited route without retuning its PID gains or changing its targets.

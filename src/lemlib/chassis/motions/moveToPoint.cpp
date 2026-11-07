@@ -6,11 +6,23 @@
 #include "robot/motion_runner.hpp"
 using namespace std;
 
+void lemlib::Chassis::driveStraight(float inches, int timeout, MoveToPointParams params, bool async) {
+    // Compass heading: zero along +Y, clockwise positive. Capture once; never
+    // recalculate the destination from a moving pose in the control loop.
+    const Pose start = getPose(true);
+    params.forwards = inches >= 0;
+    params.chasePoint = false;
+    params.lockedHeading = radToDeg(start.theta);
+    moveToPoint(start.x + inches * std::sin(start.theta),
+                start.y + inches * std::cos(start.theta), timeout, params, async);
+}
+
 void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointParams params, bool async) {
     params.earlyExitRange = fabs(params.earlyExitRange);
     if (motiontest::directScriptCall()) {
         motiontest::MotionRequest request;
-        request.kind = motiontest::Kind::Point; request.target = {x,y,0}; request.timeoutMs = timeout;
+        request.kind = motiontest::Kind::Point; request.target = {x,y,params.lockedHeading.value_or(0)}; request.timeoutMs = timeout;
+        request.holdHeading = params.lockedHeading.has_value();
         request.forwards = params.forwards; request.maxSpeed = params.maxSpeed; request.minSpeed = params.minSpeed;
         request.earlyExitRange = params.earlyExitRange; request.pidSelector = params.pidSelector;
         request.clampDistance = params.clampDistance; request.chasePoint = params.chasePoint;
@@ -42,7 +54,7 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
     localHeadingPID.reset();
 
     // initialize vars used between iterations
-    Pose lastPose = getPose();
+    Pose lastPose = getPose(true, true);
     distTraveled = 0;
     Timer timer(timeout);
     bool close = false;
@@ -53,7 +65,16 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
 
     // calculate target pose in standard form
     Pose target(x, y);
-    const float pathAngle = lastPose.angle(target);
+    // A point coincident with the starting pose has no bearing. Keep the
+    // current travel orientation instead of treating atan2(0, 0) as a target.
+    constexpr float bearingEpsilonIn = 0.0001f;
+    constexpr float headingHoldDistanceIn = 6.5f;
+    const float pathAngle = !params.chasePoint && params.lockedHeading
+        ? float(M_PI_2) - degToRad(*params.lockedHeading) + (params.forwards ? 0 : float(M_PI))
+        : lastPose.distance(target) > bearingEpsilonIn ? lastPose.angle(target)
+        : (params.forwards ? lastPose.theta : lastPose.theta + float(M_PI));
+    float approachHeading = pathAngle;
+    bool approachHeadingLocked = false;
 
     // main loop
     while (!timer.isDone() && ((!localLateralSmallExit.getExit() && !localLateralLargeExit.getExit()) || !close) &&
@@ -63,42 +84,66 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
         const Pose pose = getPose(true, true);
         
         // update distance traveled
-        distTraveled += pose.distance(lastPose);
+        distTraveled += params.chasePoint ? pose.distance(lastPose) :
+            std::fabs((pose.x - lastPose.x) * std::cos(pathAngle) +
+                      (pose.y - lastPose.y) * std::sin(pathAngle));
         lastPose = pose;
 
         // calculate distance to the target point
         const float distTarget = pose.distance(target);
-        motiontest::reportRemaining(distTarget); // one-shot mid-motion action (whenWithin)
+        // Fixed-line mode measures signed remaining travel along the ORIGINAL
+        // line. Sideways slip cannot turn its heading target or inflate distance.
+        const float alongRemaining = (target.x - pose.x) * std::cos(pathAngle) +
+                                     (target.y - pose.y) * std::sin(pathAngle);
+        const float controlDistance = params.chasePoint ? distTarget : std::fabs(alongRemaining);
+        motiontest::reportRemaining(controlDistance); // one-shot mid-motion action (whenWithin)
 
         // check if the robot is close enough to the target to start settling
-        if (distTarget < 7.5 && close == false) {
+        if ((params.chasePoint ? distTarget < 7.5 : alongRemaining < 7.5) && close == false) {
             close = true;
         }
 
         // motion chaining
-        const bool side =
-            (pose.y - target.y) * -sin(pose.angle(target)) <= (pose.x - target.x) * cos(pose.angle(target)) + params.earlyExitRange;
+        const bool side = params.chasePoint ?
+            (pose.y - target.y) * -sin(pose.angle(target)) <= (pose.x - target.x) * cos(pose.angle(target)) + params.earlyExitRange :
+            alongRemaining > params.earlyExitRange;
         if (prevSide == std::nullopt) prevSide = side;
         const bool sameSide = side == prevSide;
         // exit if close
-        if (!sameSide && params.minSpeed != 0) { motiontest::finish(motiontest::Exit::EarlyExit); break; }
+        if ((!sameSide || (!params.chasePoint && !side)) && params.minSpeed != 0) {
+            motiontest::finish(motiontest::Exit::EarlyExit); break;
+        }
         prevSide = side;
 
         // calculate error
         const float adjustedRobotTheta = params.forwards ? pose.theta : pose.theta + M_PI;
+        const float targetBearing = pose.angle(target);
         
         // Decide if we chase the "Carrot" or stay on the "Rail"
         float targetHeading;
         float lateralError;
         if (params.chasePoint) {
-            targetHeading = pose.angle(target); // Carrot (Standard)
-            lateralError = distTarget * cos(angleError(pose.theta, targetHeading));
+            if (!approachHeadingLocked) {
+                // Keep the last meaningful bearing if a sample lands exactly
+                // on the target. Latch the DESIRED travel heading, not the
+                // robot's actual heading, so existing misalignment is corrected.
+                if (distTarget > bearingEpsilonIn) approachHeading = targetBearing;
+                if (distTarget < headingHoldDistanceIn) approachHeadingLocked = true;
+            }
+            // Keep steering active near the point without chasing an unstable
+            // bearing. Once latched, do not unlock on overshoot/radius recrossing.
+            targetHeading = approachHeading;
+            // Translation still uses the live point: its sign must reverse if
+            // we pass the target, independently of the held steering heading.
+            lateralError = distTarget * cos(angleError(pose.theta, targetBearing));
         } else {
-            targetHeading = pathAngle; // Rail (Stable Reverse)
-            lateralError = params.forwards ? distTarget : -distTarget;
+            targetHeading = pathAngle;
+            // Reverse the distance error after crossing the endpoint, while
+            // keeping the nose heading unchanged for both travel directions.
+            lateralError = params.forwards ? alongRemaining : -alongRemaining;
         }
 
-        // recalculate angular error dynamically relative to the point or line
+        // Correct toward the live bearing, held approach heading, or fixed line.
         const float headingError = angleError(adjustedRobotTheta, targetHeading);
 
         // update exit conditions
@@ -109,14 +154,10 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
         float lateralOut = localLateralPID.update(lateralError);
         float headingOut = localHeadingPID.update(radToDeg(headingError));
         
-        // stop angular correction when very close to target to prevent jitter
-        if (distTarget < 6.5) {
-            headingOut = 0;
-        }
         // apply drive clamping only if we are stopping or have passed the early exit point
         if (params.clampDistance) {
-            if (distTarget < (distTraveled / 3.0)) {
-                float clampLimit = distTarget * 4.0; 
+            if (controlDistance < (distTraveled / 3.0)) {
+                float clampLimit = controlDistance * 4.0;
                 lateralOut = std::clamp(lateralOut, -clampLimit, clampLimit);
 
                 // provide minimum voltage to ensure the robot reaches the target

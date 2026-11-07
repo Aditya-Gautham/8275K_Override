@@ -49,6 +49,7 @@ struct MotionRequest {
     bool aimAtPoint = false, aimForwards = true; // Turn only: re-aim at target.x/y every loop (turnToPoint).
     float lead = 0.6f, horizontalDrift = 0; // Pose only; zero drift uses chassis configuration.
     bool chainToNext = false; // Explicit script opt-in; retain output only on EarlyExit.
+    bool holdHeading = false; // Point only: target.heading is a captured compass heading.
 };
 struct MotionResult {
     MotionRequest request{};
@@ -75,6 +76,7 @@ inline bool validRequest(const MotionRequest& r) {
         std::isfinite(r.maxSpeed) && r.maxSpeed > 0 && r.maxSpeed <= 127 &&
         std::isfinite(r.minSpeed) && r.minSpeed >= 0 && r.minSpeed <= r.maxSpeed &&
         std::isfinite(r.earlyExitRange) && r.earlyExitRange >= 0 && r.direction >= 0 && r.direction <= 2 &&
+        (!r.holdHeading || (r.kind == Kind::Point && !r.chasePoint)) &&
         (r.kind != Kind::Pose || (std::isfinite(r.lead) && r.lead >= 0 && r.lead <= 1 &&
          std::isfinite(r.horizontalDrift) && r.horizontalDrift >= 0));
 }

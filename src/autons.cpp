@@ -53,16 +53,22 @@ constexpr float WALL_RESET_MAX_CORRECTION = 6; // in; a bigger jump is a bad rea
 // chained swing, so route resets accept up to 30 deg. Noise grows with the
 // angle (cfg::R_PER_DEG), and the 6 in guard above catches anything silly.
 constexpr float ROUTE_RESET_MAX_INCIDENCE = 30; // deg
+// Use only the operator-confirmed clear right beam at this Skills matchloader.
+// Back is intentionally excluded; do not extend this exception to other stops.
+constexpr uint8_t MATCHLOADER_WALL_SENSORS =
+    wallloc::maskOf(cfg::DS_RIGHT);
 
 /** Wall reset in the route frame. Each axis is accepted on its own: a
  * correction larger than WALL_RESET_MAX_CORRECTION on one axis is a bad
  * reading on that axis and is dropped, while the other axis still applies.
  * Returns the number of axes actually corrected (0, 1 or 2). */
-int wallReset() {
+int wallReset(uint8_t sensorMask = wallloc::ALL_SENSORS, bool clearWallVerified = false) {
     if (!motiontest::allowed()) return 0;
     const lemlib::Pose before = chassis.getPose();
     chassis.setPose(before.x, before.y + ROUTE_FRAME_Y_OFFSET, before.theta);
-    const int measured = wallloc::resetFromWalls(wallloc::ALL_SENSORS, ROUTE_RESET_MAX_INCIDENCE, 3, 10);
+    wallloc::ResetReport resetReport;
+    const int measured = wallloc::resetFromWalls(sensorMask, ROUTE_RESET_MAX_INCIDENCE, 3, 10,
+                                                clearWallVerified, &resetReport);
     lemlib::Pose after = chassis.getPose();
     after.y -= ROUTE_FRAME_Y_OFFSET;
     const float dx = after.x - before.x, dy = after.y - before.y;
@@ -75,9 +81,8 @@ int wallReset() {
     // it implies (x=.. or y=..) so it can be compared against the pose.
     char why[112] = "";
     for (int i = 0; i < cfg::DS_COUNT; i++) {
-        const wallloc::Observation o = wallloc::observe(cfg::DISTANCE_SENSORS[i], robot::distanceSensor(i),
-                                                        before.x, before.y + ROUTE_FRAME_Y_OFFSET, before.theta,
-                                                        ROUTE_RESET_MAX_INCIDENCE);
+        if (!(sensorMask & wallloc::maskOf(i))) continue;
+        const wallloc::Observation& o = resetReport.observations[i];
         const size_t used = std::strlen(why);
         if (o.ok()) {
             std::snprintf(why + used, sizeof(why) - used, " %s=OK/%.0f %c=%.1f", cfg::DISTANCE_SENSOR_NAMES[i],
@@ -89,6 +94,9 @@ int wallReset() {
     }
     const float newX = useX ? after.x : before.x, newY = useY ? after.y : before.y;
     chassis.setPose(newX, newY, before.theta);
+    ui::reportDistanceReset(resetReport, before.x, before.y, newX, newY, useX, useY,
+        !std::isfinite(dx) || std::fabs(dx) > WALL_RESET_MAX_CORRECTION,
+        !std::isfinite(dy) || std::fabs(dy) > WALL_RESET_MAX_CORRECTION);
     const int axes = int(useX) + int(useY);
     std::printf("WALL RESET %s pose (%.1f, %.1f) hdg=%.0f dx=%.1f%s dy=%.1f%s%s\n",
                 axes == 0 ? "skipped:" : axes == 1 ? "1 axis:" : "2 axes:", before.x, before.y, before.theta,
@@ -369,7 +377,7 @@ void soloAWP() {
     //chassis.moveToPoint(-20, -2, 300, {.forwards = false, .minSpeed = 65, .earlyExitRange = 2});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(8);
-    wallReset(); // re-enable once its log line shows the implied x/y match the pose
+    // wallReset(); // Distance reset temporarily disabled.
     pros::delay(225);
     manualClaw.open(); // score the combo
     pros::delay(75);
@@ -435,87 +443,101 @@ void progSkills() {
     startPose(33.5, 0, 90);
     distanceOdom.syncToPods();
     manualClaw.open();
-    //move towards matchloader
-    motiontest::chainNextMotion(); // Carry the approach into the docking turn.
-    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 20, .earlyExitRange = 2});
+
+    // ----------------------------------
+    // FIRST GOAL CYCLE 5:  
+    // ----------------------------------
+    //move to docking position
+    chassis.moveToPoint(59.5, 0, 1500, {.forwards = true, .minSpeed = 20, .earlyExitRange = 2});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(3);
+    cascade_bringup::startMoveToHeight(3); // drop cascade to lowest for matchload
     //move into matchloader
-    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
-    chassis.turnToPoint(60, -13, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(60, -13, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
-    pros::delay(200);
-    manualClaw.close();
+    chassis.turnToPoint(59.5, -12.3, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(59.5, -12.3, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    // Settle before a wall-based XY reset; rejected axes keep odometry.
+    if (!waitAuton(200)) return;
+    // if (motiontest::stopped()) wallReset(MATCHLOADER_WALL_SENSORS, true); // Distance reset temporarily disabled.
+    if (!motiontest::allowed()) return;
+    manualClaw.close(); // grab matchload combo
     pros::delay(150);
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(4);
-    // move away towards goal
-    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    cascade_bringup::startMoveToHeight(4); // raise to clear the matchload
+    // move backwards to docking position
+    chassis.moveToPoint(59.5, 0, 1000, {.forwards = true, .minSpeed = 10, .earlyExitRange = 1});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(32.5);
+    cascade_bringup::startMoveToHeight(32.5); // raise to score
     // move towards alliance goal
-    motiontest::chainNextMotion(); // Turn -> reverse goal approach; stop before scoring.
-    chassis.turnToPoint(31.5, -2, 750, {.forwards = false, .minSpeed = 10});
-    chassis.moveToPoint(31.5, 0, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.turnToPoint(30, 0, 1000, {.forwards = false, .minSpeed = 10});
+    chassis.moveToPoint(30, 0, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(26.5);
+    cascade_bringup::startMoveToHeight(26.5); // lower onto previous pin
     pros::delay(500);
-    manualClaw.open();
-    cascade_bringup::startMoveToHeight(6);
+    manualClaw.open(); // score combo
+    cascade_bringup::startMoveToHeight(6); // lower cascade after scoring
     // --------------------------------------------
     // CYCLE 1
      // --------------------------------------------
     // move to docking point
-    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.moveToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(3);
     //move into matchloader
-    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
-    chassis.turnToPoint(59.5, -14, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(59.5, -14, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
-    pros::delay(200);
+    chassis.turnToPoint(58.5, -12.3, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    // Settle before a wall-based XY reset; rejected axes keep odometry.
+    if (!waitAuton(200)) return;
+    // if (motiontest::stopped()) wallReset(MATCHLOADER_WALL_SENSORS, true); // Distance reset temporarily disabled.
+    if (!motiontest::allowed()) return;
     manualClaw.close();
     pros::delay(150);
+    
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(4);
     // move away towards goal
-    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    chassis.moveToPoint(58.5, 0, 1000, {.forwards = true, .minSpeed = 10, .earlyExitRange = 1});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(10);
     // move to other alliance goal
-    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
-    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.turnToPoint(45.1, 25, 1000, {.forwards = false});
+    chassis.moveToPoint(49.2, 20, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(3);
     pros::delay(500);
     manualClaw.open();
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(3);
-
+    cascade_bringup::startMoveToHeight(11);
+    // Knock over top cup: forward 6 inches while holding the current heading.
+    chassis.driveStraight(6, 1000);
+    manualClaw.close();
+    chassis.moveToPoint(49.2, 20, 750, {.forwards = false, .minSpeed = 60, .earlyExitRange = 2});
+    manualClaw.open();
     // --------------------------------------------
     // CYCLE 2
     // --------------------------------------------
-
+    // turn to docking point
+    chassis.turnToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10});
     // move to docking point
-    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.moveToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(3);
     //move into matchloader
-    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
-    chassis.turnToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
-    pros::delay(200);
+    chassis.turnToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
+    chassis.moveToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    // Settle before a wall-based XY reset; rejected axes keep odometry.
+    if (!waitAuton(200)) return;
+    // if (motiontest::stopped()) wallReset(MATCHLOADER_WALL_SENSORS, true); // Distance reset temporarily disabled.
+    if (!motiontest::allowed()) return;
     manualClaw.close();
     pros::delay(150);
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(4);
     // move away towards goal
-    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    chassis.moveToPoint(58.5, 0, 1000, {.forwards = true, .minSpeed = 10, .earlyExitRange = 1});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(16);
     // move to other alliance goal
-    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
-    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.turnToPoint(45.1, 25, 1000, {.forwards = false});
+    chassis.moveToPoint(49.2, 20, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(10);
     pros::delay(500);
@@ -526,29 +548,32 @@ void progSkills() {
     // --------------------------------------------
     // CYCLE 3
     // --------------------------------------------
-
+    // turn to docking point 
+    chassis.turnToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10});
     // move to docking point
-    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.moveToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(3);
     //move into matchloader
-    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
-    chassis.turnToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
-    pros::delay(200);
+    chassis.turnToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
+    chassis.moveToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    // Settle before a wall-based XY reset; rejected axes keep odometry.
+    if (!waitAuton(200)) return;
+    // if (motiontest::stopped()) wallReset(MATCHLOADER_WALL_SENSORS, true); // Distance reset temporarily disabled.
+    if (!motiontest::allowed()) return;
     manualClaw.close();
     pros::delay(150);
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(4);
     // move away towards goal
-    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    chassis.moveToPoint(58.5, 0, 1000, {.forwards = true, .minSpeed = 10, .earlyExitRange = 1});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(22.5);
+    cascade_bringup::startMoveToHeight(21.5);
     // move to other alliance goal
-    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
-    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.turnToPoint(45.1, 25, 1000, {.forwards = false});
+    chassis.moveToPoint(49.2, 20, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(16.5);
+    cascade_bringup::startMoveToHeight(15.5);
     pros::delay(500);
     manualClaw.open();
     cascade_bringup::stop();
@@ -557,29 +582,32 @@ void progSkills() {
     // --------------------------------------------
     // CYCLE 4
     // --------------------------------------------
-
+    // turn to docking point
+    chassis.turnToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10});
     // move to docking point
-    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.moveToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(3);
     //move into matchloader
-    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
-    chassis.turnToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
-    pros::delay(200);
+    chassis.turnToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
+    chassis.moveToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    // Settle before a wall-based XY reset; rejected axes keep odometry.
+    if (!waitAuton(200)) return;
+    // if (motiontest::stopped()) wallReset(MATCHLOADER_WALL_SENSORS, true); // Distance reset temporarily disabled.
+    if (!motiontest::allowed()) return;
     manualClaw.close();
     pros::delay(150);
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(4);
     // move away towards goal
-    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    chassis.moveToPoint(58.5, 0, 1000, {.forwards = true, .minSpeed = 10, .earlyExitRange = 1});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(29);
+    cascade_bringup::startMoveToHeight(28);
     // move to other alliance goal
-    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
-    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.turnToPoint(45.1, 25, 1000, {.forwards = false});
+    chassis.moveToPoint(49.2, 20, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(23);
+    cascade_bringup::startMoveToHeight(22);
     pros::delay(500);
     manualClaw.open();
     cascade_bringup::stop();
@@ -588,36 +616,89 @@ void progSkills() {
     // --------------------------------------------
     // CYCLE 5
     // --------------------------------------------
-
+    // turn to docking point 
+    chassis.turnToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10});    
     // move to docking point
-    chassis.moveToPoint(59, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.moveToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10});
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(3);
     //move into matchloader
-    motiontest::chainNextMotion(); // Turn -> reverse approach; stop at pickup.
-    chassis.turnToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(59.5, -16, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
-    pros::delay(200);
+    chassis.turnToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3});
+    chassis.moveToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    // Settle before a wall-based XY reset; rejected axes keep odometry.
+    if (!waitAuton(200)) return;
+    // if (motiontest::stopped()) wallReset(MATCHLOADER_WALL_SENSORS, true); // Distance reset temporarily disabled.
+    if (!motiontest::allowed()) return;
     manualClaw.close();
     pros::delay(150);
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(4);
     // move away towards goal
-    chassis.moveToPoint(59, -5, 1000, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    chassis.moveToPoint(58.5, 0, 1000, {.forwards = true, .minSpeed = 10, .earlyExitRange = 1});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(35.5);
+    cascade_bringup::startMoveToHeight(34.5);
     // move to other alliance goal
-    chassis.turnToPoint(48, 24, 750, {.forwards = false, .minSpeed = 10});
-    chassis.moveToPoint(51, 19, 1000, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
+    chassis.turnToPoint(45.1, 25, 1000, {.forwards = false});
+    chassis.moveToPoint(49.2, 20, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 2});
     cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(29.5);
+    cascade_bringup::startMoveToHeight(28.5);
     pros::delay(500);
     manualClaw.open();
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(3);
+    
+    /*
+    // ------------------------------------
+    // CENTER GOAL & TOGGLE SEQUENCE:
+    // ------------------------------------
 
-
-
+    // move to docking point
+    chassis.moveToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 1});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(3);
+    //move into matchloader
+    chassis.turnToPoint(58.5, -12.3, 750, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(58.5, -12.3, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    // Settle before a wall-based XY reset; rejected axes keep odometry.
+    if (!waitAuton(200)) return;
+    // if (motiontest::stopped()) wallReset(MATCHLOADER_WALL_SENSORS, true); // Distance reset temporarily disabled.
+    if (!motiontest::allowed()) return;
+    manualClaw.close();
+    pros::delay(150);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(4);
+    // MOTION CHAINING STARTS FROM HERE:
+    // move away towards goal
+    motiontest::chainNextMotion();
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(6); // bringup cascade to clear floor
+    // turn towards midpoint
+    motiontest::chainNextMotion();
+    chassis.turnToPoint(24, 24, 750, {.forwards = true, .minSpeed = 10});
+    // move towards midpoint
+    motiontest::chainNextMotion();
+    chassis.moveToPoint(24, 24, 1500, {.forwards = true, .minSpeed = 40, .earlyExitRange = 1});
+    // turn towards goal
+    motiontest::chainNextMotion();
+    chassis.turnToPoint(24, 48, 750, {.forwards = true, .minSpeed = 10});
+    // move towards goal
+    motiontest::chainNextMotion();
+    chassis.moveToPoint(24, 48, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    // turn towards toggle
+    motiontest::chainNextMotion();
+    chassis.turnToPoint(64, 48, 750, {.forwards = true, .minSpeed = 10});
+    // move into toggle
+    motiontest::chainNextMotion();
+    chassis.moveToPoint(64, 48, 1500, {.forwards = true, .minSpeed = 10, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(16); // raise cascade to score
+    // hit toggle 
+    chassis.moveToPoint(8, 48, 1500, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(8); // lower cascade for scoring
+    pros::delay(500);
+    manualClaw.open();
+    */
 }
 
 // test / tuning routines

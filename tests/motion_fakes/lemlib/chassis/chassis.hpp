@@ -2,6 +2,7 @@
 #include <cmath>
 #include <optional>
 #include <algorithm>
+#include <functional>
 #include "lemlib/pose.hpp"
 #include "lemlib/pid.hpp"
 #include "lemlib/exitcondition.hpp"
@@ -12,13 +13,14 @@ namespace fixture {
 extern bool enabled, healthy, acquisitionFailure, cancelAfterAcquire;
 extern lemlib::Pose position;
 extern float left, right;
+extern std::function<void()> onAcquire;
 }
 namespace lemlib {
 struct ControllerSettings { float kP,kI,kD,windupRange,smallError,smallErrorTimeout,largeError,largeErrorTimeout,slew; };
 inline ControllerSettings convert(motion_config::Gains g) {
     return {g.p,g.i,g.d,g.windup,g.smallError,float(g.smallMs),g.largeError,float(g.largeMs),g.slew};
 }
-struct MoveToPointParams { bool forwards=true; float maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0; bool clampDistance=true,chasePoint=true; };
+struct MoveToPointParams { bool forwards=true; float maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0; bool clampDistance=true,chasePoint=true; std::optional<float> lockedHeading=std::nullopt; };
 struct MoveToPoseParams { bool forwards=true; float horizontalDrift=0,lead=0.6f,maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0; };
 struct TurnToHeadingParams { AngularDirection direction=AngularDirection::AUTO; float maxSpeed=127,minSpeed=0,earlyExitRange=0; int pidSelector=0;
     bool aimAtPoint=false; float aimX=0,aimY=0; bool aimForwards=true; };
@@ -41,6 +43,7 @@ public:
         if(fixture::acquisitionFailure) return false;
         if(locked) return false;
         locked=true; motionRunning=true;
+        if(fixture::onAcquire) fixture::onAcquire();
         if(fixture::cancelAfterAcquire) fixture::enabled=false;
         return true;
     }
@@ -52,6 +55,7 @@ public:
         return p;
     }
     void moveToPoint(float,float,int,MoveToPointParams={},bool=true);
+    void driveStraight(float,int,MoveToPointParams={},bool=true);
     void moveToPose(float,float,float,int,MoveToPoseParams={},bool=true);
     void turnToHeading(float,int,TurnToHeadingParams={},bool=true);
     void turnToPoint(float,float,int,TurnToPointParams={},bool=true);

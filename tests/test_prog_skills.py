@@ -17,19 +17,23 @@ class ProgSkillsTests(unittest.TestCase):
                             "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
-    def test_chaining_only_opted_in_by_skills(self):
+    def test_skills_chaining_starts_only_at_marker(self):
         source = (ROOT / "src/autons.cpp").read_text()
         before, skills = source.split("void progSkills() {", 1)
         skills, after = skills.split("\n// test / tuning routines", 1)
         self.assertNotIn("chainNextMotion", before + after)
-        marked = re.findall(r"motiontest::chainNextMotion\(\);[^\n]*\n\s*chassis\.(moveToPoint|turnToPoint|turnToHeading)\(", skills)
-        self.assertGreater(len(marked), 0)
-        self.assertEqual(skills.count("motiontest::chainNextMotion();"), len(marked))
-        # Pickup/scoring endpoints must NOT carry into their stationary waits.
-        lines = skills.splitlines()
-        moves = [i for i, line in enumerate(lines) if "chassis.moveToPoint" in line]
-        for i in (moves[1], moves[-1]):
-            self.assertNotIn("chainNextMotion", lines[i-1])
+        earlier, chained = skills.split("// MOTION CHAIN STARTING FROM HERE:", 1)
+        self.assertNotIn("chainNextMotion", earlier)
+        lines = chained.splitlines()
+        motions = [i for i, line in enumerate(lines)
+                   if re.search(r"chassis\.(moveToPoint|turnToPoint|turnToHeading)\(", line)]
+        self.assertGreater(len(motions), 1)
+        self.assertEqual(chained.count("motiontest::chainNextMotion();"), len(motions)-1)
+        for i in motions[:-1]:
+            self.assertIn("motiontest::chainNextMotion();", lines[i-1])
+        # Final approach must stop before the scoring delay/claw release.
+        self.assertNotIn("chainNextMotion", lines[motions[-1]-1])
+        self.assertIn("pros::delay(500);", "\n".join(lines[motions[-1]+1:]))
         runner = (ROOT / "src/robot/motion_runner.cpp").read_text()
         self.assertIn("request.chainToNext = chainNext;", runner)
         self.assertIn("chainNext = false; // Consumed", runner)

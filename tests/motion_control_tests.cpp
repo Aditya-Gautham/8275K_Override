@@ -9,6 +9,7 @@
 #include <mutex>
 #include <functional>
 #include <string>
+#include <vector>
 #include "main.h"
 #include "robot/motion_runner.hpp"
 #include "robot/motion_protocol.hpp"
@@ -24,7 +25,10 @@ motiontest::MotionRequest captured;
 motiontest::ChainHandoff handoff;
 lemlib::Pose position{0,0,0}; float left=0,right=0;
 float firstLeft=0,firstRight=0,peakCommand=0,peakLinear=0;
+struct Output { float left, right, error, heading; };
+std::vector<Output> outputs;
 std::function<void(unsigned)> poseAt;
+std::function<void()> onAcquire;
 motiontest::Exit outcome=motiontest::Exit::Running;
 void tick(unsigned ms) {
     now+=ms; if(cancelAt && now>=cancelAt) enabled=false; if(faultAt && now>=faultAt) healthy=false;
@@ -32,8 +36,8 @@ void tick(unsigned ms) {
     if(!enabled || !healthy || handoff.expired(now)) { left=right=0; handoff.clear(); }
 }
 void reset() { now=cancelAt=faultAt=writes=0;enabled=healthy=true; acquisitionFailure=cancelAfterAcquire=false;
-    directCall=false;intercepted=0;captured={};handoff.clear();
-    stopAckFailure=false;left=right=firstLeft=firstRight=peakCommand=peakLinear=0;poseAt={};position={0,0,0};outcome=motiontest::Exit::Running; }
+    directCall=false;intercepted=0;captured={};handoff.clear();outputs.clear();
+    stopAckFailure=false;left=right=firstLeft=firstRight=peakCommand=peakLinear=0;poseAt={};onAcquire={};position={0,0,0};outcome=motiontest::Exit::Running; }
 }
 namespace motiontest {
 bool directScriptCall() { return fixture::directCall; }
@@ -46,6 +50,7 @@ bool writeOutput(float left,float right,float error,float heading) {
     if(!fixture::writes) {fixture::firstLeft=left;fixture::firstRight=right;}
     fixture::peakCommand=std::max(fixture::peakCommand,std::max(std::fabs(left),std::fabs(right)));
     fixture::peakLinear=std::max(fixture::peakLinear,std::fabs((left+right)/2));
+    fixture::outputs.push_back({left,right,error,heading});
     ++fixture::writes; return true;
 }
 void stopOutput() { fixture::left=fixture::right=0; fixture::handoff.clear(); if(fixture::stopAckFailure) finish(Exit::ExecutionFault); }
@@ -53,6 +58,92 @@ void finishMotionOutput() {
     if (allowed() && chainingExit(fixture::captured, fixture::outcome)) fixture::handoff.retain(fixture::now);
     else stopOutput();
 }
+}
+void testPointApproachHeadingHold(lemlib::Chassis& c) {
+    using motiontest::Exit;
+    constexpr float epsilon=0.002f;
+    // Even a move starting inside the near-target zone corrects its desired
+    // bearing, not the current misaligned nose. Reverse keeps nose/travel distinct.
+    for (bool forwards : {true,false}) {
+        for (bool chase : {true,false}) {
+            fixture::reset(); fixture::position.theta=forwards ? 20 : 200;
+            lemlib::MoveToPointParams p; p.forwards=forwards; p.chasePoint=chase; p.maxSpeed=50;
+            c.moveToPoint(0,5,20,p,false);
+            assert(fixture::outcome==Exit::TimedOut && fixture::outputs.size()==2);
+            const auto& first=fixture::outputs.front();
+            assert(std::fabs(first.heading+20)<epsilon && first.left<first.right);
+            assert(forwards ? first.error>0 : first.error<0);
+            assert(fixture::peakCommand<=50.001f && fixture::left==0 && fixture::right==0 && !c.locked);
+        }
+        // First entry latches +Y travel. Sideways displacement, leaving the
+        // radius, and overshooting must not change that steering target.
+        fixture::reset(); fixture::position.theta=forwards ? 0 : 180;
+        fixture::poseAt=[forwards](unsigned t) {
+            const float nose=forwards ? 10 : 190;
+            if(t==10) fixture::position={0,6,nose};
+            if(t==20) fixture::position={3,8,nose};
+            if(t==30) fixture::position={6,4,nose}; // Outside the latch radius again.
+            if(t>=40) fixture::position={0,13,nose}; // Past target: drive error reverses.
+        };
+        lemlib::MoveToPointParams p; p.forwards=forwards;
+        c.moveToPoint(0,12,50,p,false);
+        assert(fixture::outputs.size()==5 && fixture::outcome==Exit::TimedOut);
+        for(unsigned i=1;i<fixture::outputs.size();++i)
+            assert(std::fabs(fixture::outputs[i].heading+10)<epsilon);
+        assert(forwards ? fixture::outputs.back().error<0 : fixture::outputs.back().error>0);
+
+        // A sample may jump directly onto the target. Its undefined geometric
+        // bearing must not replace the last valid approach bearing.
+        fixture::reset(); fixture::position.theta=forwards ? 0 : 180;
+        fixture::poseAt=[forwards](unsigned) {fixture::position={0,12,forwards ? 10.f : 190.f};};
+        c.moveToPoint(0,12,20,p,false);
+        assert(fixture::outputs.size()==2);
+        assert(std::fabs(fixture::outputs.back().heading+10)<epsilon);
+        assert(std::fabs(fixture::outputs.back().error)<epsilon);
+
+        // Heading wraparound uses the one-degree correction, not a full turn.
+        fixture::reset(); fixture::position.theta=forwards ? 359 : 179;
+        c.moveToPoint(0,5,20,p,false);
+        assert(std::fabs(fixture::outputs.front().heading-1)<epsilon);
+
+        // Already at the target: neither pursuit nor fixed-line mode may
+        // invent a bearing from atan2(0,0) and turn the robot.
+        for (bool chase : {true,false}) {
+            fixture::reset(); fixture::position={3,4,37}; p.chasePoint=chase;
+            c.moveToPoint(3,4,1000,p,false);
+            assert(fixture::outcome==Exit::SmallSettle && !c.locked);
+            for(const auto& output:fixture::outputs) {
+                assert(std::fabs(output.heading)<epsilon && std::fabs(output.error)<epsilon);
+                assert(std::fabs(output.left)<epsilon && std::fabs(output.right)<epsilon);
+            }
+        }
+    }
+    // Outside the radius it is still point seeking; only the first near-target
+    // sample changes to heading hold, without locking the entire move at start.
+    fixture::reset();
+    fixture::poseAt=[](unsigned t) {
+        if(t==10) fixture::position={3,4,0};
+        if(t==20) fixture::position={0,6,0};
+        if(t>=30) fixture::position={2,8,0};
+    };
+    c.moveToPoint(0,12,40,{},false);
+    assert(fixture::outputs.size()==4 && fixture::outputs[1].heading < -20);
+    assert(std::fabs(fixture::outputs[2].heading)<epsilon && std::fabs(fixture::outputs[3].heading)<epsilon);
+    // The latch belongs to one request, never to the chassis or next move.
+    fixture::reset(); c.moveToPoint(0,5,20,{},false);
+    assert(std::fabs(fixture::outputs.front().heading)<epsilon);
+    fixture::reset(); c.moveToPoint(5,0,20,{},false);
+    assert(std::fabs(fixture::outputs.front().heading-90)<epsilon);
+
+    // Heading feedback must not bypass existing cancellation/sensor-fault stops.
+    for (bool fault : {false,true}) {
+        fixture::reset(); fixture::position.theta=10;
+        if(fault) fixture::faultAt=20; else fixture::cancelAt=20;
+        c.moveToPoint(0,5,1000,{},false);
+        assert(fixture::firstLeft!=fixture::firstRight);
+        assert(fixture::outcome==(fault ? Exit::SensorFault : Exit::Cancelled));
+        assert(fixture::left==0 && fixture::right==0 && !c.locked);
+    }
 }
 void testChainedPointAndTurn(lemlib::Chassis& c) {
     using motiontest::Exit;
@@ -93,6 +184,104 @@ void testChainedPointAndTurn(lemlib::Chassis& c) {
         assert(fixture::outcome==(fault==0 ? Exit::TimedOut : fault==1 ? Exit::Cancelled : Exit::SensorFault));
         assert(fixture::left==0 && fixture::right==0 && !c.locked);
     }
+}
+void testDriveStraight(lemlib::Chassis& c) {
+    using motiontest::Exit;
+    constexpr float epsilon=.003f;
+    // Signed inches select direction regardless of conflicting caller flags.
+    // Cardinal, noncardinal and wrapped headings all use the captured compass pose.
+    for(float heading : {0.f,90.f,180.f,270.f,37.f,-90.f,725.f}) {
+        for(float inches : {-4.f,4.f}) {
+            fixture::reset(); fixture::directCall=true; fixture::position={11,-7,heading};
+            lemlib::MoveToPointParams p;
+            p.forwards=inches<0; p.maxSpeed=70; p.minSpeed=12; p.earlyExitRange=.5f;
+            p.pidSelector=1; p.clampDistance=false; p.chasePoint=true;
+            c.driveStraight(inches,1200,p);
+            const auto& request=fixture::captured;
+            assert(fixture::intercepted==1 && fixture::writes==0 && !c.locked);
+            assert(request.kind==motiontest::Kind::Point && request.timeoutMs==1200);
+            assert(request.forwards==(inches>0) && !request.chasePoint && !request.clampDistance);
+            assert(request.holdHeading && std::fabs(request.target.heading-heading)<epsilon);
+            assert(request.maxSpeed==70 && request.minSpeed==12 && request.earlyExitRange==.5f && request.pidSelector==1);
+            const float radians=lemlib::degToRad(heading);
+            assert(std::fabs(request.target.x-(11+inches*std::sin(radians)))<epsilon);
+            assert(std::fabs(request.target.y-(-7+inches*std::cos(radians)))<epsilon);
+        }
+    }
+    for(float direction : {-1.f,1.f}) {
+        // Coast/yaw between the API snapshot and acquiring motion ownership may
+        // not redefine the locked heading from the new position to the target.
+        fixture::reset(); fixture::position.theta=90;
+        fixture::onAcquire=[] { fixture::position={0,1,95}; };
+        c.driveStraight(4*direction,20,{},false);
+        assert(std::fabs(fixture::outputs.front().heading+5)<epsilon);
+        assert(std::fabs(fixture::outputs.front().error-4*direction)<epsilon);
+        // Cross-track slip does not become extra requested forward distance;
+        // yaw perturbations trigger heading correction toward the starting nose.
+        fixture::reset();
+        fixture::poseAt=[direction](unsigned t) {
+            if(t==10) fixture::position={2,direction,10};
+            if(t==20) fixture::position={3,3*direction,10};
+            if(t>=30) fixture::position={3,5*direction,10};
+        };
+        c.driveStraight(4*direction,40,{.clampDistance=false},false);
+        assert(fixture::outputs.size()==4 && fixture::outcome==Exit::TimedOut);
+        assert(std::fabs(fixture::outputs[1].error-3*direction)<epsilon);
+        assert(std::fabs(fixture::outputs[2].error-direction)<epsilon);
+        assert(std::fabs(fixture::outputs[3].error+direction)<epsilon);
+        for(unsigned i=1;i<fixture::outputs.size();++i)
+            assert(std::fabs(fixture::outputs[i].heading+10)<epsilon);
+        const auto last=fixture::outputs.back();
+        assert((last.left+last.right)*direction<0); // Overshoot reverses drive, not heading.
+        assert(fixture::left==0 && fixture::right==0 && !c.locked);
+
+        // Early exit is based on crossing the along-track endpoint band, not radius.
+        fixture::reset();
+        fixture::poseAt=[direction](unsigned) {fixture::position={8,3.5f*direction,0};};
+        c.driveStraight(4*direction,100,{.minSpeed=10,.earlyExitRange=1},false);
+        assert(fixture::outcome==Exit::EarlyExit && fixture::now==10 && !c.locked);
+        // Likewise settling permits lateral slip: this function is not XY recovery.
+        fixture::reset();
+        fixture::poseAt=[direction](unsigned) {fixture::position={8,4*direction,0};};
+        c.driveStraight(4*direction,500,{},false);
+        assert(fixture::outcome==Exit::SmallSettle && fixture::now==120 && !c.locked);
+
+        // Near-end slowdown also uses along-track remainder despite large sideways error.
+        fixture::reset();
+        fixture::poseAt=[direction](unsigned t) {
+            fixture::position={10,(t==10 ? 23.f : 23.8f)*direction,0};
+        };
+        c.driveStraight(24*direction,30,{},false);
+        assert(fixture::outputs.size()==3);
+        for(unsigned i=1;i<fixture::outputs.size();++i)
+            assert(std::fabs((fixture::outputs[i].left+fixture::outputs[i].right)/2)<=6.001f);
+        // Pure sideways travel must not accumulate forward progress and enable
+        // the deceleration clamp prematurely (24*4 would otherwise cap at96).
+        fixture::reset(); fixture::poseAt=[](unsigned) {fixture::position={100,0,0};};
+        c.driveStraight(24*direction,100,{},false);
+        assert(fixture::peakLinear>98.f && fixture::peakLinear<99.f);
+    }
+    // Zero distance cannot spin or translate; no-op still leaves the motion owner free.
+    fixture::reset(); fixture::position={3,4,37}; c.driveStraight(0,500,{},false);
+    assert(fixture::peakCommand<epsilon && fixture::left==0 && fixture::right==0 && !c.locked);
+    for(float invalid : {NAN,INFINITY,-INFINITY}) {
+        fixture::reset(); c.driveStraight(invalid,100,{},false);
+        assert(fixture::outcome==Exit::ExecutionFault && fixture::writes==0 && !c.locked);
+    }
+    fixture::reset(); fixture::enabled=false; c.driveStraight(4,100,{},false);
+    assert(fixture::outcome==Exit::Cancelled && fixture::writes==0 && !c.locked);
+    for(bool fault : {false,true}) {
+        fixture::reset(); if(fault) fixture::faultAt=20; else fixture::cancelAt=20;
+        c.driveStraight(4,1000,{},false);
+        assert(fixture::outcome==(fault ? Exit::SensorFault : Exit::Cancelled));
+        assert(fixture::writes==2 && fixture::left==0 && fixture::right==0 && !c.locked);
+    }
+    fixture::reset(); c.driveStraight(4,100); // Unmanaged async is still not authorized.
+    assert(fixture::outcome==Exit::Cancelled && fixture::writes==0 && !c.locked);
+    motiontest::MotionRequest request; request.holdHeading=true;
+    assert(!motiontest::validRequest(request)); // Holding a heading requires fixed-line mode.
+    request.chasePoint=false; assert(motiontest::validRequest(request));
+    request.kind=motiontest::Kind::Turn; assert(!motiontest::validRequest(request));
 }
 void testPointFacingTurn(lemlib::Chassis& c) {
     using motiontest::Exit;
@@ -278,6 +467,8 @@ int main() {
         assert(motiontest::prioritizeExit(Exit::SensorFault,nominal)==Exit::SensorFault);
     }
     lemlib::Chassis c;
+    testDriveStraight(c);
+    testPointApproachHeadingHold(c);
     testChainedPointAndTurn(c);
     fixture::reset();fixture::directCall=true;
     c.moveToPoint(-6.75f,-60,1500,{.forwards=false,.maxSpeed=127});

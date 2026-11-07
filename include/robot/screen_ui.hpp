@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 
 /**
  * @file screen_ui.hpp
@@ -32,6 +33,8 @@
  * robot/mode.hpp); default is Elims Opener.
  */
 
+namespace wallloc { struct ResetReport; }
+
 namespace ui {
 
 enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE, TAB_CASCADE, TAB_RESULTS, TAB_RANGE };
@@ -59,6 +62,13 @@ void setTab(Tab tab);
 // control starts or the next Elims run clears it. Heading degrees, X/Y inches.
 void reportAutonPose(float x, float y, float heading);
 void clearAutonPoseReport();
+
+// Brain-only reset history, published without blocking the autonomous worker.
+// Coordinates are route-frame inches; deltas are the changes actually applied.
+void beginDistanceResetRun(uint32_t run);
+void reportDistanceReset(const wallloc::ResetReport& report,
+                         float beforeX, float beforeY, float afterX, float afterY,
+                         bool acceptX, bool acceptY, bool rejectX, bool rejectY);
 
 /** Index into AUTON_LIST chosen on the SELECT tab. */
 int selectedAutonIndex();

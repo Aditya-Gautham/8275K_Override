@@ -22,6 +22,7 @@
 #include "subsystems/claw.hpp"
 #include "robot/motion_runner.hpp"
 #include "robot/motion_results_view.hpp"
+#include "robot/distance_reset_notice.hpp"
 
 namespace ui {
 
@@ -67,6 +68,9 @@ std::atomic<bool> setupArmed {false}; // ZERO pressed; next routine keeps the tr
 bool autonPoseReport = false;
 float finalX = 0, finalY = 0, finalHeading = 0;
 motion_results_view::Pagination resultsPages; // Protected by uiMutex, no motor commands.
+std::atomic<uint32_t> distanceResetRun{0};
+distance_reset_notice::Queue distanceResetQueue;
+distance_reset_notice::History distanceResetHistory; // UI task owns selection/history.
 
 struct TrailPoint {
         int16_t x, y;
@@ -735,10 +739,10 @@ void drawResults() {
     constexpr int perPage = motion_results_view::perPage;
     resultsPages.sync(report.run,report.count,report.running,report.active);
     const int pages=resultsPages.pages(),page=resultsPages.page();
-    label(motion_results_view::numberX,54,COL_DIM,"#");
-    label(motion_results_view::motionX,54,COL_DIM,"Motion");
-    label(motion_results_view::targetX,54,COL_DIM,"Target / locked side");
-    label(motion_results_view::statusX,54,COL_DIM,"Status");
+    label(motion_results_view::numberX,50,COL_DIM,"#");
+    label(motion_results_view::motionX,50,COL_DIM,"Motion");
+    label(motion_results_view::targetX,50,COL_DIM,"Target / locked side");
+    label(motion_results_view::statusX,50,COL_DIM,"Status");
     for (int i = page * perPage; i < std::min(report.count, (page + 1) * perPage); ++i) {
         const auto& r = report.rows[i];
         const auto row = motion_results_view::format(r);
@@ -751,11 +755,32 @@ void drawResults() {
             default: break;
         }
         int y = motion_results_view::rowY + (i % perPage) * motion_results_view::rowHeight;
-        pen(COL_PANEL); pros::screen::fill_rect(3, y - 1, 477, y + 14);
+        pen(COL_PANEL); pros::screen::fill_rect(3, y - 1, 477, y + motion_results_view::rowHeight - 2);
         label(motion_results_view::numberX,y,color,"%02d",i+1);
         label(motion_results_view::motionX,y,color,"%s",row.motion);
         label(motion_results_view::targetX,y,color,"%s",row.target);
         label(motion_results_view::statusX,y,color,"%s",row.status);
+    }
+    pen(COL_DIM); pros::screen::draw_line(3,175,477,175);
+    const auto* reset=distanceResetHistory.selected();
+    if(reset) {
+        const auto row=distance_reset_notice::format(*reset);
+        const auto color=reset->rejections?COL_WARN:COL_GOOD;
+        label(6,motion_results_view::resetTop,COL_TEXT,"RESET %d/%d",
+              distanceResetHistory.index()+distanceResetHistory.omitted()+1,
+              distanceResetHistory.count()+distanceResetHistory.omitted());
+        label(110,motion_results_view::resetTop,color,"%.29s%s",row.status,
+              std::strlen(row.status)>29?"...":"");
+        label(6,motion_results_view::resetPairsY,COL_TEXT,"%s in",row.pairs);
+        button(motion_results_view::resetPreviousLeft,motion_results_view::resetTop,
+               motion_results_view::resetPreviousRight,motion_results_view::resetBottom,
+               COL_PANEL,distanceResetHistory.index()>0?COL_TEXT:COL_DIM,"<");
+        button(motion_results_view::resetNextLeft,motion_results_view::resetTop,
+               motion_results_view::resetNextRight,motion_results_view::resetBottom,
+               COL_PANEL,distanceResetHistory.index()+1<distanceResetHistory.count()?COL_TEXT:COL_DIM,">");
+    } else {
+        label(6,motion_results_view::resetTop,COL_DIM,"Distance resets: none yet");
+        label(6,motion_results_view::resetPairsY,COL_DIM,"XY = position; d = applied correction (in)");
     }
     button(motion_results_view::previousLeft,motion_results_view::pagerTop,
            motion_results_view::previousRight,motion_results_view::pagerBottom,
@@ -764,6 +789,11 @@ void drawResults() {
     button(motion_results_view::nextLeft,motion_results_view::pagerTop,
            motion_results_view::nextRight,motion_results_view::pagerBottom,
            COL_PANEL,page+1<pages?COL_TEXT:COL_DIM,"NEXT");
+    if(!report.handoffFault && (distanceResetQueue.dropped() || distanceResetHistory.omitted())) {
+        label(6,218,COL_WARN,"Reset log lost:%lu old:%d",
+              static_cast<unsigned long>(distanceResetQueue.dropped()),distanceResetHistory.omitted());
+        return;
+    }
     if ((std::strcmp(report.name, "Elims Opener") == 0 ||
          std::strcmp(report.name, "Solo AWP") == 0) && !report.handoffFault) {
         const auto lift = cascade_bringup::status();
@@ -789,6 +819,10 @@ void touchResults(int x,int y) {
               motion_results_view::previousRight,motion_results_view::pagerBottom)) resultsPages.move(-1);
     else if(inRect(x,y,motion_results_view::nextLeft,motion_results_view::pagerTop,
                    motion_results_view::nextRight,motion_results_view::pagerBottom)) resultsPages.move(1);
+    else if(inRect(x,y,motion_results_view::resetPreviousLeft,motion_results_view::resetTop,
+                   motion_results_view::resetPreviousRight,motion_results_view::resetBottom)) distanceResetHistory.move(-1);
+    else if(inRect(x,y,motion_results_view::resetNextLeft,motion_results_view::resetTop,
+                   motion_results_view::resetNextRight,motion_results_view::resetBottom)) distanceResetHistory.move(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -869,6 +903,13 @@ void drawRange() {
 void uiTask() {
     bool wasPressed = false;
     while (true) {
+        // Drain even when another tab is visible. No device reads or motion here.
+        distanceResetHistory.sync(distanceResetRun.load(std::memory_order_acquire));
+        distance_reset_notice::Event reset;
+        for(unsigned i=0;i<distance_reset_notice::Queue::capacity && distanceResetQueue.pop(reset);++i) {
+            distanceResetHistory.sync(distanceResetRun.load(std::memory_order_acquire));
+            distanceResetHistory.append(reset);
+        }
         // touch handling (rising edge only)
         const pros::screen_touch_status_s_t touch = pros::screen::touch_status();
         const bool pressed = touch.touch_status == pros::E_TOUCH_PRESSED ||
@@ -947,6 +988,22 @@ void clearAutonPoseReport() {
     uiMutex.take(TIMEOUT_MAX);
     autonPoseReport = false;
     uiMutex.give();
+}
+
+void beginDistanceResetRun(uint32_t run) {
+    distanceResetRun.store(run,std::memory_order_release);
+}
+
+void reportDistanceReset(const wallloc::ResetReport& report,
+                         float beforeX, float beforeY, float afterX, float afterY,
+                         bool acceptX, bool acceptY, bool rejectX, bool rejectY) {
+    distance_reset_notice::Event event;
+    event.run=distanceResetRun.load(std::memory_order_acquire);
+    event.x=afterX; event.y=afterY;
+    event.dx=afterX - beforeX; event.dy=afterY - beforeY;
+    event.acceptedAxes=(acceptX?1:0)|(acceptY?2:0);
+    event.rejections=distance_reset_notice::encode(report,rejectX,rejectY);
+    distanceResetQueue.publish(event);
 }
 
 int selectedAutonIndex() { return COMP_LOCK_AUTON ? defaultAutonIndex() : autonIndex; }

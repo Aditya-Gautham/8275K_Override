@@ -122,16 +122,16 @@ struct DistanceMount {
 // Index into DISTANCE_SENSORS — keep this order everywhere.
 enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 
-// Ports wired and planar offsets measured 2026-10-15 (lens to tracking
-// center). Heights are still 0: measure lens-to-tile when convenient (they
+// Ports unchanged; planar offsets supplied by the operator 2026-11-03
+// (lens to tracking center). Heights are still 0: measure lens-to-tile (they
 // only decide which goals/toggles can shadow a beam). Port 0 disables a slot;
 // main.cpp does NOT construct a PROS device for a disabled slot.
 inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
     // port   x     y     angle  height
-    {19, 0.0, 6.0, 0, 0}, // FRONT — lens 6.0" ahead of tracking center
-    {18, 0.0, -1.6, 180, 0}, // BACK  — lens 1.6" behind tracking center
-    {13, -6.2, 0.0, 270, 0}, // LEFT  — lens 6.2" left of tracking center
-    {17, 6.2, 0.0, 90, 0}, // RIGHT — lens 6.2" right of tracking center
+    {19, 0.0, 4.0, 0, 0}, // FRONT — lens 4.0" ahead of tracking center
+    {18, 0.0, -2.25, 180, 0}, // BACK  — lens 2.25" behind tracking center
+    {13, -5.25, 0.0, 270, 0}, // LEFT  — lens 5.25" left of tracking center
+    {17, 5.25, 0.0, 90, 0}, // RIGHT — lens 5.25" right of tracking center
 };
 
 inline constexpr const char* DISTANCE_SENSOR_NAMES[DS_COUNT] = {"F", "B", "L", "R"};
