@@ -28,6 +28,13 @@ python3 tools/auton_sim.py
 
 After setup the app uses only local assets, including Three.js and Rapier.
 There is no cloud service, CDN at runtime, USB transport, or live robot connection.
+If the browser cannot create a WebGL context, Playback automatically uses a
+labeled Canvas 2D top-down view. It replays the same saved positions, headings,
+timestamps and mechanism states; it does not change the simulation. Playback,
+scrubbing, route/code, metrics, rebuild and Real Playback labeling remain usable.
+The 2D robot/piece symbols are not CAD collision geometry; 3D contact preview,
+orbit/side views and simulator video recording are unavailable in that mode.
+Browsers with working WebGL retain the original 3D renderer.
 The first compile takes a few seconds; subsequent runs reuse a content-hashed host
 build. The selected auton, compiled headers, and motion sources affect the hash.
 Restart an already-running server after updating these files, then rebuild the
@@ -55,6 +62,46 @@ python3 tools/auton_sim.py --source tools/auton_sim/examples/sandbox.cpp --routi
 The sample settings put the fixture in the field-center frame, with no preload.
 `--headless` writes the run without starting a server. `--port 8767` changes the
 local port if another tool is already using 8766.
+
+## Real Playback: label a robot video
+
+Open **Real Playback** next to Playback. Choose an MP4/WebM (or another format
+your browser can decode). The file stays local; the app does not upload, copy,
+or store the video. If a phone MOV will not decode, export H.264 MP4 first.
+
+1. Check that the routine/source shown matches the code used in the recording.
+   The move list comes from the loaded simulation, not a guessed video sequence.
+2. Select a move, pause at its first visible movement, and click **Mark Start**.
+3. Pause at the end of that move and click **Mark End & Next**. Use the timeline,
+   playback speed, or ±0.05-second buttons to inspect the boundary. Time steps are
+   not guaranteed to be exact video frames, especially with variable-frame-rate clips.
+4. Review the simulated duration, real duration, real-minus-sim difference and
+   configured timeout. Use **Previous move**, editable timestamps and **Undo last
+   edit** to correct marks. If a move cannot be identified, choose **Not visible /
+   skip**; its real duration remains unknown. Marks cannot overlap or run backwards.
+5. **Download labels JSON** preserves the video metadata, simulator snapshot and
+   annotations. **Download comparison CSV** provides one row per motion. Share
+   the labels plus the original video for analysis. Import the JSON and select the
+   same video to resume on another browser/computer.
+
+Labels autosave in this browser, but download a copy before clearing browser data.
+The video must be chosen again after reload. **Use current sim / new trial** starts
+an empty label set; save the previous trial first. Rebuilding the simulator does
+not silently reassign marks to a new route: a notice identifies a different run.
+Filename, byte size, modification timestamp and duration identify a clip; this is
+not cryptographic proof that a file is unchanged. Each export is one trial.
+
+Marks represent observed motion, not measured firmware start/exit timestamps.
+Controller settling, coasting, pauses and chained transitions can differ. The
+observed outcome defaults to **Unknown**; only mark timeout/fault if confirmed by
+telemetry. Compare several successful trials and allow margin before changing
+timeouts. No timeout suggestions, robot-code edits or motion commands are made by
+this tab. The 3D renderer is idle while Real Playback is open; the move-list/video
+workflow also initializes independently of WebGL availability.
+
+Validation: pure-data regressions cover time units, ordering, missing data,
+import/export, invalid marks, video identity and differing simulator snapshots.
+Browser smoke testing uses a labeled synthetic test clip, not real robot evidence.
 
 ## What is actually reused
 

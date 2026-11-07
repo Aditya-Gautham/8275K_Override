@@ -23,13 +23,16 @@ class Claw {
     void toggle();
     ClawPosition position() const;
     void beginDriverControl(bool bHeld); // consume any button held on driver entry
-    void updateDriverInput(bool enabled, bool bHeld);
+    void beginAutonomousControl(); // Release driver ownership; keep the valve command.
+    // Returns true only when this enabled-driver press toggled the valve.
+    bool updateDriverInput(bool enabled, bool bHeld);
 
   private:
     void command(ClawPosition position);
     ClawConfig config_;
     pros::adi::DigitalOut valve_;
     std::atomic<ClawPosition> position_ {ClawPosition::Closed};
+    std::atomic<void*> driverTask_ {nullptr}; // Reject late writes from an old autonomous task.
     bool initialized_ = false;
     bool bWasHeld_ = false;
 };

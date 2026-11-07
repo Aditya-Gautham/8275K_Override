@@ -132,10 +132,14 @@ class DriveBringupTests(unittest.TestCase):
         self.assertEqual(source.count("manualClaw.initialize()"), 1)
         driver = source[source.index("void opcontrol() {"):]
         self.assertIn("manualClaw.beginDriverControl", driver)
-        self.assertLess(driver.index("manualClaw.beginDriverControl"), driver.index("while (driverEnabled() && motionIdle)"))
-        self.assertIn("manualClaw.updateDriverInput", driver)
+        self.assertLess(driver.index("manualClaw.beginDriverControl"), driver.index("while (driverEnabled())"))
+        self.assertIn("manualClaw.updateDriverInput(driverEnabled(),", driver)
+        self.assertLess(driver.index("manualClaw.updateDriverInput"), driver.index("if (!motionIdle)"))
         callbacks = source[source.index("void disabled() {"):source.index("void opcontrol() {")]
-        self.assertNotIn("manualClaw", callbacks) # mode changes retain the valve command
+        self.assertEqual(callbacks.count("manualClaw."), 1)
+        self.assertIn("manualClaw.beginAutonomousControl()", callbacks) # release ownership, not valve state
+        self.assertLess(callbacks.index("if (!robot::autonomousEnabled()) return;"),
+                        callbacks.index("manualClaw.beginAutonomousControl()"))
         all_stop = source[source.index("void stopAll()"):source.index("bool driverEnabled()")]
         self.assertNotIn("manualClaw", all_stop)
 
@@ -153,7 +157,9 @@ class DriveBringupTests(unittest.TestCase):
         self.assertNotIn("E_CONTROLLER_DIGITAL_Y", source)
         self.assertIn("bool homeWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1)", source)
         self.assertIn("homeHeld && !homeWasHeld", source)
-        self.assertIn("!homeWasActive && !homePressed", source)
+        self.assertNotIn("homeWasActive", source)
+        self.assertNotIn("returnHomeActive()", source)
+        self.assertIn("homePressed && !clawToggled", source)
         driver = source[source.index("void opcontrol() {"):]
         self.assertLess(driver.index("manualClaw.open()"), driver.index("cascade_bringup::updateDriverInputs"))
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()

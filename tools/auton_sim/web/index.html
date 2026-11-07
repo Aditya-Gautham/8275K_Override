@@ -19,6 +19,7 @@
 <div class="workspaceBar">
   <nav class="workspaces" role="tablist" aria-label="Workspace">
     <button id="tab-playback" data-workspace="playback" role="tab" aria-controls="playback" aria-selected="true">Playback</button>
+    <button id="tab-real" data-workspace="real" role="tab" aria-controls="real" aria-selected="false" tabindex="-1">Real Playback</button>
     <button id="tab-recording" data-workspace="recording" role="tab" aria-controls="recording" aria-selected="false" tabindex="-1">Recording</button>
     <button id="tab-metrics" data-workspace="metrics" role="tab" aria-controls="metrics" aria-selected="false" tabindex="-1">Advanced Metrics</button>
     <button id="tab-configuration" data-workspace="configuration" role="tab" aria-controls="configuration" aria-selected="false" tabindex="-1">Robot Configuration</button>
@@ -62,6 +63,34 @@
       </section>
       <section id="warnings" class="panel" role="tabpanel" aria-labelledby="tab-warnings" hidden><h2>Review warnings</h2><p>Click a warning to inspect its moment. These use provisional geometry and timing—not hardware measurements or scoring certification.</p><details class="explanation"><summary id="modelNotesTitle">Model assumptions</summary><div id="modelNotes"></div></details><div id="warningsList"></div></section>
     </aside>
+  </section>
+  <section id="real" class="workspace page" role="tabpanel" aria-labelledby="tab-real" hidden>
+    <div class="pageHeading"><div><h1>Real Playback</h1><p>1. Choose your robot video. 2. Select a move. 3. Pause and mark its Start and End.</p><small id="realBaseline">Waiting for simulator move list…</small></div><strong id="realProgress">0 labeled</strong></div>
+    <div id="realRunNotice" class="realNotice" hidden>The simulator changed. These labels still belong to the saved run below. Download them before choosing “Use current sim / new trial.”</div>
+    <div class="realToolbar"><button id="realChoose" class="primary" disabled>Choose robot video</button><span id="realVideoName">No video selected</span><button id="realNew" disabled>Use current sim / new trial</button></div>
+    <input id="realFile" type="file" accept="video/*,.mov,.mp4,.webm" hidden aria-label="Choose robot video">
+    <input id="realLabelsFile" type="file" accept="application/json,.json" hidden aria-label="Import Real Playback labels">
+    <div class="realLayout">
+      <div class="realPlayer">
+        <div class="realVideoBox"><video id="realVideo" controls playsinline preload="metadata" aria-label="Recorded real robot run"></video><div id="realEmpty">Your robot video goes here.<br><small>Local playback only. Nothing is uploaded to a cloud service.</small></div></div>
+        <div class="realTransport"><button id="realBack" disabled>−0.05 s</button><button id="realPlay" disabled>Play video</button><button id="realForward" disabled>+0.05 s</button><label>Speed <select id="realSpeed" disabled><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label><output id="realClock">0.000 / — s</output></div>
+        <input id="realTimeline" type="range" min="0" max="1" step="0.001" value="0" disabled aria-label="Real video timeline in seconds">
+        <p class="hint">Mark the first visible movement and the end of that move before the next action. You can edit marks below. ±0.05 s is a time step, not a frame-accurate decoder.</p>
+      </div>
+      <div class="realLabelCard">
+        <span class="eyebrow">Selected move</span><h2 id="realSelected">Load a simulator run first</h2><p id="realDetail"></p>
+        <div class="realMarkButtons"><button id="realStart" class="primary" disabled>Mark Start</button><button id="realEnd" class="primary" disabled>Mark End & Next</button></div>
+        <div class="realTimes"><label>Start (video seconds)<input id="realStartInput" type="number" min="0" max="999999" step="0.001" required disabled></label><button id="realGoStart" disabled>Go to Start</button><label>End (video seconds)<input id="realEndInput" type="number" min="0" max="999999" step="0.001" required disabled></label><button id="realGoEnd" disabled>Go to End</button></div>
+        <strong id="realMeasured">Mark Start, then End</strong>
+        <label class="realOutcome">Observed result <select id="realOutcome" disabled><option value="unknown">Unknown / video alone</option><option value="good">Good — independently verified</option><option value="timeout">Timeout — verified from telemetry</option><option value="fault">Fault — verified from telemetry</option></select></label>
+        <div class="realTransport"><button id="realPrevious" disabled>Previous move</button><button id="realNext" disabled>Next move</button></div>
+        <div class="realTransport"><button id="realSkip" disabled>Not visible / skip</button><button id="realClear" disabled>Clear this move</button><button id="realUndo" disabled>Undo last edit</button></div>
+        <p id="realStatus" role="status" aria-live="polite">Choose a video to begin. No labels are inferred automatically.</p>
+      </div>
+    </div>
+    <div class="realTableWrap"><table class="realTable"><caption>Motion timings · Δ = real minus simulated · positive means the real move took longer</caption><thead><tr><th scope="col">Move · select to label</th><th scope="col">Label status</th><th scope="col">Sim</th><th scope="col">Real</th><th scope="col">Δ time</th><th scope="col">Configured timeout · sim exit</th></tr></thead><tbody id="realRows"></tbody></table></div>
+    <div class="realToolbar"><button id="realExport" disabled>Download labels JSON</button><button id="realCsv" disabled>Download comparison CSV</button><button id="realImport">Import labels JSON</button><span id="realSaveState">Labels stay in this browser; videos are not stored.</span></div>
+    <p class="realCaution">Visible motion time is not firmware execution time: settling, waiting, and coasting can differ. Record several successful trials and leave margin before reducing timeouts. This tool never changes robot code or recommends a timeout automatically. Download labels and share them with the video for review.</p>
   </section>
   <section id="recording" class="workspace" role="tabpanel" aria-labelledby="tab-recording" hidden>
     <!-- The existing viewport moves here; camera, orbit target and FOV are never reset. -->

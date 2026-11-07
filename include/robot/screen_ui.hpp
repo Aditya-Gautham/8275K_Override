@@ -26,7 +26,8 @@
  *
  * Controller LCD shows cascade height, continuous degrees and raw odometry X/Y/heading.
  * No controller selector/run shortcuts are active. Only L1/L2 control the cascade;
- * B toggles H; R1 returns the cascade to its calibrated bottom with H open (PID).
+ * B toggles H independently; R1 starts the cascade return and may open H once
+ * at request time when there is no simultaneous fresh B press.
  * R2 toggles the paired pneumatic toggles on G (UP/retracted or DOWN/vented).
  * A/X/Y/d-pad remain inactive. Routes dispatch from autonomous(), which the
  * field calls or the SELECT-tab RUN calls when no field is connected (see

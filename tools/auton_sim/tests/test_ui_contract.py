@@ -31,7 +31,7 @@ class UIContractTests(unittest.TestCase):
 
     def test_tabs_are_labelled_and_playback_controls_retained(self):
         tabs = [a for _, a in self.nodes if a.get('role') == 'tab']
-        self.assertEqual(len(tabs), 7)
+        self.assertEqual(len(tabs), 8)
         for tab in tabs:
             panel = self.ids[tab['aria-controls']][1]
             self.assertEqual(panel['aria-labelledby'], tab['id'])
@@ -96,6 +96,31 @@ class UIContractTests(unittest.TestCase):
         self.assertIn('visibilitychange', script)
         self.assertNotIn('getDisplayMedia', script)
         self.assertNotIn('getUserMedia', script)
+
+    def test_real_playback_has_independent_video_and_label_controls(self):
+        for name in ('realVideo','realChoose','realStart','realEnd','realTimeline','realRows',
+                     'realExport','realImport','realCsv','realRunNotice','realUndo'):
+            self.assertIn(name,self.ids)
+        script=(WEB/'real-playback.mjs').read_text()
+        for target in re.findall(r"\$\('([^']+)'\)",script):self.assertIn(target,self.ids)
+        self.assertIn('URL.createObjectURL(file)',script)
+        self.assertIn('localStorage.setItem',script)
+        self.assertNotIn('fetch(',script)
+        self.assertIn("if(workspace==='real'){realPlayback.keyboard(e);return;}",(WEB/'app.js').read_text())
+        app=(WEB/'app.js').read_text()
+        self.assertLess(app.index("const initialState="),app.index('new THREE.WebGLRenderer'))
+
+    def test_webgl_failure_loads_2d_playback_instead_of_a_blank_workspace(self):
+        app=(WEB/'app.js').read_text()
+        self.assertIn("if(!renderer){",app)
+        self.assertIn("await startPlanPlayback({initialState,realPlayback})",app)
+        script=(WEB/'plan-playback.mjs').read_text()
+        self.assertIn("canvas.getContext('2d')",script)
+        self.assertNotIn('new THREE.WebGLRenderer',script)
+        self.assertIn('2D compatibility view',script)
+        self.assertIn('no clearance verdict',script)
+        self.assertIn("realPlayback.setRun(run)",script)
+        for target in re.findall(r"\$\('([^']+)'\)",script):self.assertIn(target,self.ids)
 
 
 if __name__ == '__main__':

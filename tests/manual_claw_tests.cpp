@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cstdio>
 #include "subsystems/claw.hpp"
+#include "pros/rtos.h"
 
 using robot::subsystems::Claw;
 using robot::subsystems::ClawPosition;
@@ -19,7 +20,7 @@ int main() {
     defaultClaw.initialize();
     expect(defaultClaw, ClawPosition::Closed, false);
     defaultClaw.beginDriverControl(false);
-    defaultClaw.updateDriverInput(true, true);
+    assert(defaultClaw.updateDriverInput(true, true));
     expect(defaultClaw, ClawPosition::Open, true);
     defaultClaw.close();
     expect(defaultClaw, ClawPosition::Closed, false);
@@ -33,7 +34,7 @@ int main() {
     claw.updateDriverInput(true, true);
     expect(claw, ClawPosition::Open, false); // first B releases the default-closed claw
     auto writes = pros::adi::valveWrites.size();
-    for (int i = 0; i < 100; ++i) claw.updateDriverInput(true, true);
+    for (int i = 0; i < 100; ++i) assert(!claw.updateDriverInput(true, true));
     assert(pros::adi::valveWrites.size() == writes); // held B never repeats
     claw.updateDriverInput(true, false);
     claw.updateDriverInput(true, true);
@@ -66,15 +67,10 @@ int main() {
     claw.toggle();
     expect(claw, ClawPosition::Closed, true);
     claw.beginDriverControl(false);
-    claw.updateDriverInput(false, true); // B edge consumed while Y owns claw opening
-    claw.open(); // Y opens before lift travel
-    claw.updateDriverInput(false, false);
-    claw.updateDriverInput(false, true);
+    assert(claw.updateDriverInput(true, true));
     expect(claw, ClawPosition::Open, false);
-    claw.updateDriverInput(true, true); // held B cannot close on Y completion
-    expect(claw, ClawPosition::Open, false);
-    claw.updateDriverInput(true, false);
-    claw.updateDriverInput(true, true); // fresh post-macro press resumes toggling
+    assert(!claw.updateDriverInput(true, false));
+    assert(claw.updateDriverInput(true, true)); // Next sampled press: no timed cooldown.
     expect(claw, ClawPosition::Closed, true);
     Claw restarted({'H', true});
     restarted.initialize();
@@ -87,5 +83,38 @@ int main() {
     expect(inverted, ClawPosition::Closed, false);
     inverted.toggle();
     expect(inverted, ClawPosition::Open, true);
+
+    // A cancelled autonomous task cannot undo B after driver takes H ownership,
+    // even when the drivetrain worker failed to acknowledge its handoff.
+    int driverTask, oldAutonTask, nextDriverTask;
+    pros::c::currentTask = &driverTask;
+    Claw owned;
+    owned.initialize();
+    owned.beginDriverControl(false);
+    assert(owned.updateDriverInput(true, true));
+    expect(owned, ClawPosition::Open, true);
+    writes = pros::adi::valveWrites.size();
+    pros::c::currentTask = &oldAutonTask;
+    owned.open(); owned.close(); owned.toggle();
+    assert(!owned.updateDriverInput(true, false));
+    assert(pros::adi::valveWrites.size() == writes);
+    pros::c::currentTask = &driverTask;
+    assert(!owned.updateDriverInput(true, true)); // stale task did not consume B's edge state
+    owned.updateDriverInput(true, false);
+    assert(owned.updateDriverInput(true, true));
+    expect(owned, ClawPosition::Closed, false);
+    owned.beginAutonomousControl(); // retains position; next route may command H
+    assert(pros::adi::valveWrites.size() == writes + 1);
+    pros::c::currentTask = &oldAutonTask;
+    owned.open();
+    expect(owned, ClawPosition::Open, true);
+    pros::c::currentTask = &nextDriverTask;
+    owned.beginDriverControl(false);
+    assert(owned.updateDriverInput(true, true));
+    expect(owned, ClawPosition::Closed, false);
+    writes = pros::adi::valveWrites.size();
+    pros::c::currentTask = &driverTask;
+    owned.open();
+    assert(pros::adi::valveWrites.size() == writes);
     std::puts("Manual claw valve, toggle edges, mode retention and polarity: PASS");
 }

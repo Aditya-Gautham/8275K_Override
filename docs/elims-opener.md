@@ -3,15 +3,19 @@
 ## Current driver method: R1 cascade return
 
 This driver-only method is separate from the historical autonomous route below.
-A fresh R1 press replaces the former Y return binding. It opens the claw before
-requesting lift motion, then uses `cascade_home::PidController` from
-`include/cascade/home_pid.hpp` to approach the estimated floor height of 3.8 in.
-Holding R1 does not restart the request; a button held on driver entry is consumed.
-B presses during return are consumed without closing the claw or queuing a toggle.
-L1/L2 manual input cancels the return. The existing persistent 10-ms sampler remains
-the sole lift-output writer; disable, cancellation, stale inputs or invalid height
-feedback stop the request. Autonomous height requests retain the separate existing
-`cascade_home::Controller` and their voltage settings; this change does not tune them.
+A fresh R1 press replaces the former Y return binding and uses
+`cascade_home::PidController` from `include/cascade/home_pid.hpp` to approach the
+estimated floor height of 3.8 in. If there is no simultaneous fresh B press, R1
+may open the claw once when the request starts. It does not force the claw open
+again while the return is active. B remains live and can open or close H during
+either return stage; on a simultaneous fresh B/R1 tick, B has priority. Holding
+R1 does not restart the request, and a button held on driver entry is consumed.
+Disabled or autonomous B/R1 presses do not queue driver actions. L1/L2 manual
+input retains priority and cancels the return. The existing persistent 10-ms
+sampler remains the sole lift-output writer; disable, cancellation, stale inputs
+or invalid height feedback stop the request. Autonomous height requests retain
+the separate existing `cascade_home::Controller` and their voltage settings;
+this change does not tune them.
 
 The method uses constant voltage followed by QUICK PID within one continuous
 return request. Above 5 in of remaining estimated distance, FULL commands 12000 mV
@@ -80,10 +84,11 @@ FULL-to-QUICK descent and a direct QUICK start, the threshold transition and
 original deadline. In particular, verify that the remaining 5 in is sufficient
 to arrest the loaded descent without bottom impact; no such stopping-distance
 or no-oscillation result is established. Do not infer a smooth handoff from host
-tests. Verify R1 held/re-press behavior, B/claw timing, L1/L2 takeover,
-disable/re-enable, sensor loss and timeout. Check that the claw actually opens
-before descent; there is no jaw-arrival feedback. Host tests cannot establish
-these physical outcomes. Tune only from recorded measurements.
+tests. Verify R1 held/re-press behavior, B during both FULL and QUICK, simultaneous
+B/R1 priority, the one-time start-open action, L1/L2 takeover, disable/re-enable,
+sensor loss and timeout. B can now close the claw while the cascade is descending;
+there is no jaw-arrival, clearance or pressure feedback. Host tests cannot
+establish these physical outcomes. Tune only from recorded measurements.
 
 ## Historical autonomous implementation
 

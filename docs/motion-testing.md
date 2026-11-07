@@ -113,7 +113,9 @@ LemLib arcade response. It checks mode, health, run generation and ownership at
 an old stick command. Disabled/startup callbacks may also issue explicit zeros.
 Run cancellation invalidates queued/active generations. Driver handoff requires
 both idle worker and a zero acknowledgement for the cancelled generation within
-250 ms. A failure inhibits driver outputs until restart. It must not be bypassed.
+250 ms. A failure inhibits drivetrain and cascade motor outputs until restart;
+it must not be bypassed for motors. Enabled-driver B claw input remains serviced
+because it has a separate pneumatic owner and cannot command the drivetrain.
 
 Final motion pose is sampled after the output task acknowledges the stop request;
 later coast movement is measured separately. The 5 ms output scheduling and

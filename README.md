@@ -40,8 +40,8 @@ Driver sticks remain left Y forward/back, right X turn, with the same LemLib
 curves, deadband, full output and coast response. All three cascade motors run
 together at independently signed 12 V with L1/L2. Both held or released means
 zero/coast. Directions are compile-time settings; B no longer reverses motors.
-B toggles the manual claw once per press outside the Y macro. Y returns the
-cascade to its starting height with the claw open. A/X/R1/R2/d-pad shortcuts are
+B toggles the manual claw once per enabled-driver press. R1 starts the cascade
+return, and R2 toggles the paired pneumatic toggles. A/X/Y/d-pad shortcuts are
 inactive and available for future macros.
 X no longer captures diagnostics, and the cascade CSV writer task is removed.
 The controller LCD keeps height above floor in inches and `Angle` (continuous
@@ -68,57 +68,51 @@ the closed value; `initialize()` ensures startup-closed idempotently, and repeat
 calls do not change its retained state. `open()`, `close()`, `toggle()` and `position()` expose
 the mechanism interface. Position is a command, not sensed jaw confirmation.
 There is no distance sensor, automatic capture, cooldown or claw background task.
-Elims releases after an acknowledged-stopped drive attempt, including timeout/fault; the Y
-return-to-bottom macro can also request opening. First B after startup opens H.
+Elims releases after an acknowledged-stopped drive attempt, including
+timeout/fault. A fresh R1 return request can also open H once at its start. First
+B after startup opens H.
 
-B rising edges are processed in the 10 ms driver loop independently of driving
-and drive diagnostics. Holding B never repeats. Driver entry consumes an
-already-held B, so it must be released and pressed again; inactive presses do
-not queue. Disable, autonomous entry/exit and driver exit retain the last valve
-command. Restarting the program commands the claw closed. The CASCADE Brain tab
-shows the commanded claw state; the controller's height/angle feed is retained.
-During Y, B edges are consumed without toggling, so the claw cannot
-close during travel or execute a queued toggle afterward. After Y finishes or
-is cancelled, a fresh B press resumes toggling.
+B rising edges are processed in the 10 ms driver loop independently of R1 state
+and drivetrain handoff health. Holding B never repeats. Driver entry consumes
+an already-held B, so it must be released and pressed again; disabled or
+autonomous presses do not queue. A fresh B press toggles even while an R1 return
+is active. If fresh B and R1 edges arrive on the same tick, B wins: R1 does not
+overwrite that claw choice. Otherwise R1 may open H once when the request is
+started, but it does not continually force H open during travel. Disable,
+autonomous entry/exit and driver exit retain the last valve command. Restarting
+the program commands the claw closed. The CASCADE Brain tab shows the commanded
+claw state; the controller's height/angle feed is retained.
+
+Driver entry now claims H for the current PROS task. While that claim is active,
+claw commands from a stale autonomous task are ignored. After autonomous mode
+is verified enabled, `autonomous()` releases driver ownership with
+`beginAutonomousControl()`; releasing ownership does not change the valve
+command. This is an ownership guard, not a scheduling-latency guarantee.
+
+The normal PROS build and 20 focused host tests passed: one real-`opcontrol`
+test under AddressSanitizer/UndefinedBehaviorSanitizer, 15
+drive/cascade/manual-claw tests including stale-task ownership, two toggle tests
+and two voltage tests. Host coverage does not prove physical claw clearance,
+pneumatic response or mode-transition timing.
 
 Physically verify the corrected valve polarity before acceptance: B must alternate
 open and closed. Retaining the command during disable does not remove
 stored pneumatic energy. Keep hands clear; no software jaw-arrival or air-pressure
 confirmation exists. Manual claw tests use a host-only valve fake, not hardware.
 
-### Y: return cascade to starting height
+### R1: return cascade to starting height
 
-A new Y press opens claw H before sending macro lift voltage and returns the
-cascade to 6 inches using the live compensated estimator. Driving stays usable.
-The claw remains open during travel and is left open at the end; no piston travel
-delay or arrival confirmation is assumed. Down remains unassigned. Y held when
-driver control begins, or pressed during an active macro/drive diagnostic, is
-consumed without queuing or restarting the timeout.
+R1 uses the current two-stage return controller documented in
+[Elims opener — current R1 cascade return](docs/elims-opener.md#current-driver-method-r1-cascade-return).
+L1/L2 manual input retains priority and cancels the return. A held R1 on driver
+entry does not start a request; it must be released and pressed again. Disabled
+or autonomous presses do not queue a later request.
 
-The nonblocking controller uses 12 V toward the target, reducing to a provisional
-3 V within 3 inches. It stops at the first estimate in the 5.5–6.5-inch band,
-without settling or reverse corrections. A starting estimate below 5.5 inches
-requests upward motion; one already within the band completes without motion.
-The adapter applies the same individual motor reversals as manual control. L1
-or L2 cancels Y immediately and resumes existing manual control, taking priority
-over simultaneous Y. Both lift buttons cancel and command zero. Manual control
-remains independent of encoder health and has no new height limits.
-
-A 10-second timeout, invalid/lost encoder reference or feedback older than 100 ms
-stops automatic motor commands. Disable, autonomous entry, driver exit and drive
-diagnostics cancel the macro; it never resumes automatically. Existing motor
-coast behavior is preserved: zero voltage does not promise mechanical holding.
-The Brain reports return status. Skipping the tolerance band by crossing the
-target stops with `OVERSHOT`, not `COMPLETE`. Normal completion is an estimator
-threshold event; coast-down can still change the final physical height.
-
-Test from several safe starting heights, measure the final height after stopping,
-and require actual error within ±0.5 inch before accepting this macro. Verify
-L1/L2 takeover, Y/B held-button behavior, disable, sensor loss and timeout. Confirm
-positive voltage raises and negative lowers before a sustained trial. Stop
-immediately if direction is wrong or the mechanism binds. Voltages and approach
-distance are configurable in the cascade subsystem configuration; physical
-accuracy, stopping distance and piston operation are not established by host tests.
+R1's one-time start action is not a claw lock. B remains live throughout the
+return and has priority on a simultaneous fresh B/R1 tick. The operator can
+therefore close the claw while the cascade is descending. There is no software
+clearance, jaw-position or pneumatic-pressure confirmation; physically validate
+that combination with hands clear before competition use.
 
 ### Cascade calibration
 
@@ -134,7 +128,7 @@ rotation = relative input / 2. Height uses the initial two-point measurement
 below, with a retained 2-inch string-slack/mechanical-play allowance and no reversal-backlash
 model. Encoder faults invalidate diagnostics, not manual control;
 lost references require restarting fully down. No manual height limits run;
-Y's automatic target is the configured starting height.
+R1's automatic target is the configured starting height.
 
 The operator reported P10 readings of 255.8 and 1598.4 degrees at heights of
 6 and 38 inches. This gives 1342.6 input degrees for 32 inches, or
@@ -177,7 +171,7 @@ Do not hard-code 255.8 degrees as a permanent zero. On the next run, check that
 The startup spin experiment, its registry entry, buffered spin recorder and
 Brain touch RUN launcher have been removed. There is no controller diagnostic
 route shortcut. Driver drive commands come from split-stick arcade only.
-The existing L1/L2 cascade controls, B manual claw and Y cascade return remain.
+The existing L1/L2 cascade controls, B manual claw and R1 cascade return remain.
 
 Only `autonomous()` dispatches a selected route; `runRoutine()` also rejects
 disabled or non-autonomous mode. Selection alone never starts motion. Default
@@ -232,9 +226,11 @@ The supported Point, Turn and Pose paths do not acquire a long-lived lock in a
 deletable competition callback. Acquisition and driver handoff are bounded to
 250 ms; cancellation leaves the persistent worker to release its own lock.
 Handoff waits for a generation-specific motor-zero acknowledgement. A failed
-handoff latches driver inhibition until restart, rather than allowing competing
-owners. RTOS/motor stop timing and repeated disable/re-enable remain physical
-acceptance tests; host checks alone are not proof of safety.
+handoff latches drivetrain and cascade inhibition until restart, rather than
+allowing competing motor owners. Enabled-driver B claw input remains serviced;
+this exception does not bypass the motor fault. RTOS/motor stop timing and
+repeated disable/re-enable remain physical acceptance tests; host checks alone
+are not proof of safety.
 
 [Jerry (73) route and physical acceptance checklist](docs/elims-path73.md).
 The prior [Jerry (72) pose approach](docs/elims-opener.md) is a historical record,
@@ -286,7 +282,7 @@ cascade, without changing the claw command. Each mechanism has a single owner
 in `src/subsystems/`; no old wrist/claw owner is linked. `make print-drive-sources` lists the exact source
 allowlist. Build with normal PROS Build / `make`, then verify with
 `python3 -m unittest discover -s tests -p 'test_*.py'`. Host checks cover hardware, navigation
-gates, fixed all-three commands, B claw toggling, Y return-home and claw-open priority,
+gates, fixed all-three commands, B claw toggling, R1 return-home and B priority,
 valve polarity/mode retention,
 encoder references, firmware isolation and exact
 preservation of the team LemLib sources.

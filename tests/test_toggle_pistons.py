@@ -35,7 +35,7 @@ class TogglePistonsTests(unittest.TestCase):
         self.assertLess(auton.index("togglePistons.deploy()"), auton.index("runRoutine("))
         driver = source.split("void opcontrol() {", 1)[1]
         self.assertIn("togglePistons.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1)", driver)
-        self.assertLess(driver.index("togglePistons.beginDriverControl"), driver.index("while (driverEnabled() && motionIdle)"))
+        self.assertLess(driver.index("togglePistons.beginDriverControl"), driver.index("while (driverEnabled())"))
         self.assertIn("togglePistons.updateDriverInput(driverEnabled(),", driver)
         for call in ("togglePistons.raise()", "togglePistons.deploy()", "togglePistons.initialize()"):
             self.assertNotIn(call, driver)

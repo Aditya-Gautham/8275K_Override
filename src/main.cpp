@@ -193,6 +193,7 @@ void competition_initialize() {
 }
 void autonomous() {
     if (!robot::autonomousEnabled()) return;
+    manualClaw.beginAutonomousControl(); // Permit route commands; do not move the piston here.
     togglePistons.deploy(); // Release air; bands lower both toggles before the route.
     cancelRoutine();
     stopAll();
@@ -213,14 +214,18 @@ void opcontrol() {
     bool homeWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     std::uint32_t wake = pros::millis();
-    while (driverEnabled() && motionIdle) {
+    while (driverEnabled()) {
+        // B is independent of cascade state and drivetrain handoff health.
+        const bool clawToggled = manualClaw.updateDriverInput(driverEnabled(),
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
+        if (!motionIdle) {
+            // Keep motor controls inhibited, but never gate the manual claw on them.
+            pros::Task::delay_until(&wake, drive_bringup::updateMs);
+            continue;
+        }
         const bool homeHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
         const bool homePressed = homeHeld && !homeWasHeld;
         homeWasHeld = homeHeld; // ignored/held presses are never queued
-        const bool homeWasActive = cascade_bringup::returnHomeActive();
-        // Consume B edges during R1 return, without allowing the claw to close in transit.
-        manualClaw.updateDriverInput(driverEnabled() && !homeWasActive && !homePressed,
-            controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
         togglePistons.updateDriverInput(driverEnabled(),
             controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
         int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
@@ -230,8 +235,9 @@ void opcontrol() {
         motiontest::driverArcade(throttle, steer); // same LemLib response; serialized ownership
         const bool liftUp = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) == 1;
         const bool liftDown = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2) == 1;
-        // Open before issuing macro lift voltage; no piston-arrival feedback exists.
-        if (!liftUp && !liftDown && (homePressed || homeWasActive) &&
+        // R1 opens once at request time. A simultaneous B press takes priority;
+        // never force the claw open again while the cascade is returning.
+        if (!liftUp && !liftDown && homePressed && !clawToggled &&
             manualClaw.position() != robot::subsystems::ClawPosition::Open)
             manualClaw.open();
         cascade_bringup::updateDriverInputs({driverEnabled(), liftUp, liftDown}, homePressed);

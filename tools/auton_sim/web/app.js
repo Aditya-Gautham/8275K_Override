@@ -7,11 +7,35 @@ import {renderSurface,renderGoal,renderLoader,renderToggle,renderPiece} from './
 import {createRobotModel} from './robot-model.mjs';
 import {RobotCollisionPreview} from './robot-collisions.mjs';
 import {defaultFieldRotation,routineFieldPreset,rotationToggleState} from './field-settings.mjs';
+import {createRealPlayback} from './real-playback.mjs';
+
+const realPlayback=createRealPlayback();
 
 const $=id=>document.getElementById(id),escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Video review must still work if this browser cannot initialize the 3D renderer.
+// Normal workspace handlers replace these once the full simulator has loaded.
+document.querySelectorAll('[data-workspace]').forEach(b=>b.onclick=()=>{
+  const id=b.dataset.workspace;
+  document.querySelectorAll('[data-workspace]').forEach(tab=>{
+    const selected=tab.dataset.workspace===id;tab.setAttribute('aria-selected',selected);
+    tab.tabIndex=selected?0:-1;$(tab.dataset.workspace).hidden=!selected;
+  });
+  document.querySelector('footer').hidden=id==='real';if(id!=='real')realPlayback.pause();
+});
+const initialState=fetch('/api/state').then(r=>{if(!r.ok)throw Error('Unable to load simulator run.');return r.json();}).then(data=>{
+  realPlayback.setRun(data.run);$('buildStatus').textContent=`Move list ready · source ${data.run.sourceSha256.slice(0,8)}`;return data;
+});
+initialState.catch(error=>{$('buildStatus').textContent=error.message;});
 const viewport=$('viewport'), scene=new THREE.Scene();scene.background=new THREE.Color('#151e28');
 const camera=new THREE.PerspectiveCamera(40,1,.1,1500);camera.up.set(0,0,1);camera.position.set(145,-180,175);
-const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(viewport.clientWidth,viewport.clientHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;viewport.appendChild(renderer.domElement);
+let renderer;
+try{renderer=new THREE.WebGLRenderer({antialias:true});}
+catch(error){console.warn('3D unavailable; using the same run in 2D Playback.',error);}
+if(!renderer){
+  const {startPlanPlayback}=await import('./plan-playback.mjs');
+  await startPlanPlayback({initialState,realPlayback});
+}else{
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(viewport.clientWidth,viewport.clientHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;viewport.appendChild(renderer.domElement);
 const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,0,0);controls.enableDamping=false;controls.minDistance=4;controls.maxDistance=650;
 controls.mouseButtons={LEFT:null,MIDDLE:THREE.MOUSE.PAN,RIGHT:THREE.MOUSE.ROTATE};
 // OrbitControls switches rotate to pan for Ctrl/meta-right; matches Onshape default.
@@ -213,6 +237,7 @@ async function load(runData){
   const nextModel=await createRobotModel(),nextPreview=await RobotCollisionPreview.create(runData.field,nextModel.model);
   collisionPreview?.dispose();collisionPreview=nextPreview;robotModel=nextModel;contacts=new Set();
   run=runData;pause();frameIndex=0;time=0;currentLine=0;currentEvent=-1;
+  realPlayback.setRun(run);
   metrics=deriveMetrics(run.frames);charts=createCharts(run.frames,metrics,seek);$('peakSpeed').textContent=fmt(finitePeak(metrics,'speed'),' in/s');
   buildScene();$('timeline').max=run.frames.length-1;$('duration').textContent=`${(run.frames.at(-1).t/1000).toFixed(2)} s`;
   $('timeLimit').textContent=`${run.settings.preset==='skills'?60:15} s nominal period · 5 ms recorded physics frames`;
@@ -285,6 +310,8 @@ function setTabs(attribute,id){
 }
 function switchWorkspace(id){
   if(id!=='recording'&&recording.busy)recording.stop('Left recording tab — partial clip');
+  if(id==='real')pause();else realPlayback.pause();
+  document.querySelector('footer').hidden=id==='real';
   workspace=id;setTabs('data-workspace',id);
   if(id==='playback'||id==='recording'){$(id).prepend(viewport);resizeViewport();}
   if(id==='metrics')updateMetrics();
@@ -307,7 +334,7 @@ $('play').onclick=()=>{if(frameIndex===run.frames.length-1)showFrame(0);playing=
 $('previousFrame').onclick=()=>{pause();showFrame(frameIndex-1);};$('nextFrame').onclick=()=>{pause();showFrame(frameIndex+1);};
 const jump=direction=>{const points=run.events.filter(e=>['motion-start','lift-start','delay','claw'].includes(e.type));const e=direction>0?points.find(e=>e.t>time):points.findLast(e=>e.t<time);if(e)seek(e.t);};
 $('previousCommand').onclick=()=>jump(-1);$('nextCommand').onclick=()=>jump(1);$('nextRelease').onclick=()=>{const e=run.events.find(e=>e.type==='release'&&e.t>time);if(e)seek(e.t);};
-window.addEventListener('keydown',e=>{if(!run||['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY','VIDEO'].includes(e.target.tagName)||!$('loading').hidden)return;if(e.key.toLowerCase()==='f'&&['playback','recording'].includes(workspace))fit();if(e.code==='Space'){e.preventDefault();$('play').click();}if(e.key==='ArrowRight'){e.preventDefault();$('nextFrame').click();}if(e.key==='ArrowLeft'){e.preventDefault();$('previousFrame').click();}});
+window.addEventListener('keydown',e=>{if(!run||['INPUT','SELECT','TEXTAREA','BUTTON','SUMMARY','VIDEO'].includes(e.target.tagName)||!$('loading').hidden)return;if(workspace==='real'){realPlayback.keyboard(e);return;}if(e.key.toLowerCase()==='f'&&['playback','recording'].includes(workspace))fit();if(e.code==='Space'){e.preventDefault();$('play').click();}if(e.key==='ArrowRight'){e.preventDefault();$('nextFrame').click();}if(e.key==='ArrowLeft'){e.preventDefault();$('previousFrame').click();}});
 const raycaster=new THREE.Raycaster();let press;
 renderer.domElement.addEventListener('pointerdown',e=>{if(e.button===0)press=[e.clientX,e.clientY];});
 renderer.domElement.addEventListener('pointerup',e=>{if(e.button!==0||!press||Math.hypot(e.clientX-press[0],e.clientY-press[1])>4)return;const r=renderer.domElement.getBoundingClientRect();raycaster.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1),camera);const hit=raycaster.intersectObjects(pickables,false)[0];if(hit){selection=hit.object.userData.id;$('selection').value=selection;updateInspect(run.frames[frameIndex]);}press=null;});
@@ -318,7 +345,9 @@ new ResizeObserver(()=>{if(run&&workspace==='metrics')updateMetrics();}).observe
 function animate(timestamp){
   requestAnimationFrame(animate);let reachedEnd=false;
   if(playing&&run){const next=time+Math.min(100,timestamp-last)*+$('speed').value;const i=indexAt(next);showFrame(i);time=next;if(i>=run.frames.length-1){pause();reachedEnd=true;}}
-  last=timestamp;controls.update();renderer.render(scene,camera);
+  last=timestamp;
+  // Leave GPU time to the real video while the 3D viewport is hidden.
+  if(workspace==='playback'||workspace==='recording'){controls.update();renderer.render(scene,camera);}
   if(recording.state==='recording'){
     copyVideoFrame();$('recordElapsed').textContent=`${(recording.snapshot().elapsedMs/1000).toFixed(1)} s`;
     // Let captureStream encode the final rendered pose before stopping.
@@ -326,7 +355,8 @@ function animate(timestamp){
   }
 }
 requestAnimationFrame(animate);
-try{const data=await(await fetch('/api/state')).json();token=data.token;$('routine').innerHTML=data.routines.map(r=>`<option>${escape(r)}</option>`).join('');await load(data.run);fit();}
+try{const data=await initialState;token=data.token;$('routine').innerHTML=data.routines.map(r=>`<option>${escape(r)}</option>`).join('');await load(data.run);fit();}
 catch(error){$('buildStatus').textContent=error.message;$('buildStatus').classList.add('error');}
 // Read-only probe for browser smoke tests; no path to robot or simulator commands.
 window.simulatorDebug=()=>({frame:frameIndex,time,playing,workspace,camera:camera.position.toArray(),target:controls.target.toArray(),objects:objects.size,complete:run?.complete,routine:run?.routine,settings:run?.settings,metric:metrics[frameIndex],charts:document.querySelectorAll('.chartCard canvas').length});
+}
