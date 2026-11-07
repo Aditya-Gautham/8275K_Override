@@ -310,7 +310,7 @@ void swingBenchmark() {
 }
 
 void soloAWP() {
-    startPose(17.3, -14.5, 217);
+    startPose(7.3, -14.5, 215);
     distanceOdom.syncToPods();
     cascade_bringup::startMoveToHeight(8);
     //chassis.moveToPoint(5, -10, 1500, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});

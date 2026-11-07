@@ -9,7 +9,7 @@ namespace setup_recorder {
 // reference). frontMm is NaN: no front distance has been recorded for this
 // setup, so that row is ignored. Record one and put it here to add the check.
 struct AlignmentTarget {
-    double x = 17.3, y = -14.5, heading = 217;
+    double x = 7.3, y = -14.5, heading = 215;
     double frontMm = unknown;
 };
 struct AlignmentTolerance {
