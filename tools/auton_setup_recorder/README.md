@@ -20,21 +20,30 @@ These provisional tolerances are not independently measured physical accuracy.
 
 ## Use
 
-1. Put the tracking center on the **reference spot, (-6.25, -16, 180°)**,
-   nose facing -Y (the same spot for every auton).
-2. Start slot 8. Tap the auton you are about to run. The list and its start
-   poses come from `include/robot/auton_starts.hpp`, which the host tests keep
-   identical to `startPose()` in `src/autons.cpp`.
-3. Press **START** with the robot still on the reference. A timed run or a
-   field autonomous start presses START too. The odometry pose is seeded to the
-   reference at that moment; sensors must be reporting (`sensors: OK`).
-4. Push the robot. The screen shows current / target / error for X, Y and
-   heading, plus robot-relative directions: **PUSH FWD/BACK**, **SLIDE
-   LEFT/RIGHT**, **TURN CW/CCW**. The front-distance row is only used when a
-   target records one (none of the current autons do).
-5. All checks inside tolerance for **500 ms** turns the screen green. Leave the
-   robot still, switch to the match program and run the same auton.
-   **RESELECT** returns to the list; START from there re-seeds the reference.
+1. Put the tracking center at **(-6.25, -16, 180°)** using the same field
+   reference as the recording; nose faces -Y. These are the supplied route-frame
+   coordinates, not an instruction to subtract another 48 inches.
+2. Start slot 8 there, briefly stationary so the initial sensor baseline is taken.
+   The display opens immediately; there are no buttons or calibration waits.
+3. Push/turn toward the target. Each row shows **current, target, current-minus-
+   target error** and is red outside tolerance or green inside it. Heading error
+   wraps correctly through 0/360°. Translation errors use the field X/Y axes.
+4. All four checks must stay in tolerance continuously for **500 ms**. The screen
+   then flashes bright green for 200 ms and stays green/ALIGNED. Any required
+   check leaving tolerance removes green immediately at the next display update.
+   There is no retained pass after the robot moves out of range.
+5. Leave the robot still and switch to competition firmware. **Pose is not
+   transferred between programs.** The competition routine initializes its own
+   intended starting pose in its own coordinate frame; do not copy these numbers
+   into a tuned route unless the frames agree. That integration is unchanged. Its startup
+   pneumatics may move mechanisms, so verify switching programs does not disturb
+   setup. This tool does not remove stored air/band energy or motor HOLD settings.
+
+The evaluator runs every 10 ms and the display refreshes every 100 ms. Sensor
+errors only make relevant comparisons red; they do not open a fault screen or
+lock the UI. A red/green comparison is advisory, never a motor command. Front
+alone does not establish complete absolute 2D pose; X/Y and
+heading depend on the manually established initial reference and odometry.
 
 ## Build/upload
 

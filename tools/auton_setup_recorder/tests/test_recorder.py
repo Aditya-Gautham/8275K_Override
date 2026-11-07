@@ -50,13 +50,8 @@ class RecorderTests(unittest.TestCase):
         main = (ROOT / "src/main.cpp").read_text()
         for forbidden in ("move_voltage", "setBrakeMode", "DigitalOut", "runRoutine(", "chassis.calibrate"):
             self.assertNotIn(forbidden, main)
-        for callback in ("disabled", "competition_initialize", "opcontrol"):
+        for callback in ("disabled", "competition_initialize", "autonomous", "opcontrol"):
             self.assertIn(f'extern "C" void {callback}() {{}}', main)
-        # a timed run / field autonomous only presses START; it never moves anything
-        self.assertIn('extern "C" void autonomous() { startRequested.store(true); }', main)
-        self.assertIn("aligner = Aligner(session.begin(), alignmentTolerance);", main)
-        self.assertIn("lemlib::setPose(lemlib::Pose(referenceX, referenceY, referenceHeading));", main)
-        self.assertIn('#include "guide.hpp"', main)
         self.assertIn("lemlib::update(); // Prime", main)
         self.assertNotIn("prepareSensors", main)
         self.assertNotIn("imu.reset(", main)
@@ -79,13 +74,12 @@ class RecorderTests(unittest.TestCase):
         self.assertIn("$(SRCDIR)/recorder_r4.cpp", (ROOT / "Makefile").read_text())
 
     def test_alignment_tolerances_and_stability(self):
-        for source in ("tests/alignment_tests.cpp", "tests/guide_tests.cpp"):
-            with tempfile.TemporaryDirectory(prefix="8275k-align-test-") as tmp:
-                binary = str(Path(tmp) / "test")
-                subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
-                                "-I", str(ROOT / "include"), "-I", str(TEAM / "include"),
-                                str(ROOT / source), "-o", binary], check=True)
-                subprocess.run([binary], check=True)
+        with tempfile.TemporaryDirectory(prefix="8275k-align-test-") as tmp:
+            binary = str(Path(tmp) / "test")
+            subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "include"), str(ROOT / "tests/alignment_tests.cpp"),
+                            "-o", binary], check=True)
+            subprocess.run([binary], check=True)
 
     def test_linked_firmware_is_sensor_only(self):
         elf = ROOT / "bin/monolith.elf"

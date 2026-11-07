@@ -1,0 +1,29 @@
+{
+  "py/object": "pros.conductor.project.Project",
+  "py/state": {
+    "project_name": "8275K Auton Setup AWP",
+    "target": "v5",
+    "templates": {
+      "kernel": {
+        "py/object": "pros.conductor.templates.local_template.LocalTemplate",
+        "name": "kernel",
+        "version": "4.2.2",
+        "target": "v5",
+        "location": "../../firmware",
+        "metadata": {
+          "output": "bin/monolith.bin"
+        },
+        "system_files": [],
+        "user_files": [],
+        "supported_kernels": null
+      }
+    },
+    "upload_options": {
+      "description": "8275K sensor-only setup aligner, AWP side (slot 7)",
+      "icon": "pizza",
+      "slot": 7,
+      "after": "screen"
+    },
+    "use_early_access": false
+  }
+}

@@ -37,14 +37,10 @@ class Aligner {
                                    usable && std::isfinite(error) && std::fabs(error) <= tolerance};
         };
         auto rangeUsable = [](const Range& r) { return r.connected && r.valid && r.mm >= 20 && r.mm <= 2000; };
-        // A NaN front target means "no front distance recorded for this
-        // setup": the row is ignored (always within) and shown as --.
-        const bool frontIgnored = !std::isfinite(target_.frontMm);
         state_.checks = {{check(s.x, target_.x, tolerance_.positionIn, s.poseValid),
                           check(s.y, target_.y, tolerance_.positionIn, s.poseValid),
                           check(s.heading, target_.heading, tolerance_.headingDeg, s.poseValid, true),
-                          frontIgnored ? AlignmentCheck {unknown, target_.frontMm, unknown, tolerance_.distanceMm, true}
-                                       : check(s.ranges[0].mm, target_.frontMm, tolerance_.distanceMm, rangeUsable(s.ranges[0]))}};
+                          check(s.ranges[0].mm, target_.frontMm, tolerance_.distanceMm, rangeUsable(s.ranges[0]))}};
         state_.allInRange = true;
         for (const auto& c : state_.checks) state_.allInRange &= c.within;
         if (!state_.allInRange) { timing_ = false; state_.aligned = false; }

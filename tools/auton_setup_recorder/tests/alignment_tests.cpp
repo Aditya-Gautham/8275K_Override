@@ -52,11 +52,6 @@ int main() {
         Aligner test; assert(!test.update(s).allInRange);
         s.timestampMs = 500; assert(!test.update(s).aligned);
     }
-    // NaN front target: the front row is ignored, even with the sensor missing
-    AlignmentTarget noFront; noFront.frontMm = unknown;
-    s = ideal(0); s.ranges[0] = {9999, false, false};
-    Aligner optional(noFront); assert(optional.update(s).allInRange && optional.update(s).checks[3].within);
-    s.timestampMs = 500; assert(optional.update(s).aligned);
     Aligner rollover;
     s = ideal(0xffffff00); assert(!rollover.update(s).aligned);
     s.timestampMs = uint32_t(0xffffff00u + 500u); assert(rollover.update(s).aligned);
