@@ -4,8 +4,8 @@
 #include <limits>
 
 namespace setup_recorder {
-// AWP-side reference spot: same X as the slot-8 tool, Y -7.25, nose facing -Y.
-inline constexpr double referenceX = -6.25, referenceY = -7.25, referenceHeading = 180;
+// AWP-side reference spot: the slot-8 reference mirrored to +X, nose facing -Y.
+inline constexpr double referenceX = 6.25, referenceY = -16, referenceHeading = 180;
 inline constexpr int backDistancePort = 15; // Recorder-local hardware update; parent config remains untouched.
 inline constexpr double unknown = std::numeric_limits<double>::quiet_NaN();
 struct Range {

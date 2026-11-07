@@ -6,7 +6,7 @@ using namespace setup_recorder;
 Snapshot ideal(uint32_t time) {
     Snapshot s;
     s.timestampMs = time;
-    s.x = 5; s.y = -14.5; s.heading = 180; s.poseValid = true;
+    s.x = 8; s.y = -14.5; s.heading = 210; s.poseValid = true;
     s.ranges[0] = {9999, false, false}; // front is not recorded for this setup s.ranges[1] = {9999, false, false};
     s.ranges[2] = {9999, false, false}; s.ranges[3] = {9999, true, true};
     return s;
@@ -20,7 +20,7 @@ int main() {
     s.timestampMs = 600; assert(a.update(s).alignedAtMs == 500);
     s.ranges[0] = {169, true, true}; // any front reading is ignored
     assert(a.update(s).aligned && a.update(s).checks[3].within);
-    s.x = 5.6; // leaving X tolerance drops green and restarts the stable window
+    s.x = 8.6; // leaving X tolerance drops green and restarts the stable window
     assert(!a.update(s).aligned && !a.update(s).checks[0].within);
     s = ideal(1000); assert(!a.update(s).aligned);
     s.timestampMs = 1499; assert(!a.update(s).aligned);
