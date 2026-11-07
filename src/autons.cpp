@@ -310,7 +310,7 @@ void swingBenchmark() {
 }
 
 void soloAWP() {
-    startPose(8, -14.5, 210);
+    startPose(17.3, -14.5, 217);
     distanceOdom.syncToPods();
     cascade_bringup::startMoveToHeight(8);
     //chassis.moveToPoint(5, -10, 1500, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
@@ -338,7 +338,7 @@ void soloAWP() {
     pros::delay(100);
     cascade_bringup::startMoveToHeight(12);
     //chassis.turnToPoint(12, -8, 1500, {.minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(12.5, -9.5, 1500, {.minSpeed = 60, .earlyExitRange = 4, .pidSelector = 1});
+    chassis.moveToPoint(14.5, -9.5, 1500, {.minSpeed = 60, .earlyExitRange = 4, .pidSelector = 1});
     // backward to the first goal again, score the combo
     chassis.turnToPoint(20, -2, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 4, .pidSelector = 1});
     chassis.moveToPoint(20, -2, 450, {.forwards = false, .minSpeed = 75, .earlyExitRange = 2});
@@ -351,7 +351,7 @@ void soloAWP() {
     cascade_bringup::stop();
     // cross to the other side, lower for the second pickup
     //chassis.turnToPoint(-12, -7, 1500, {.minSpeed = 25, .earlyExitRange = 2});
-    chassis.moveToPoint(5, -5, 1500, {.minSpeed = 120, .earlyExitRange = 5});
+    /*chassis.moveToPoint(5, -5, 1500, {.minSpeed = 120, .earlyExitRange = 5});
     chassis.moveToPoint(-12, -9, 1500, {.minSpeed = 40, .earlyExitRange = 4, .pidSelector = 1});
     cascade_bringup::startMoveToHeight(3);
     // backward to the second pin cone combo, swing onto it, grab
