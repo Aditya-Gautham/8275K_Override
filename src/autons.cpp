@@ -784,7 +784,7 @@ void forward48() {
 /**
  * The pods-vs-distance-sensors experiment. Place the robot anywhere with a
  * known pose (a corner jig is ideal), update setPose below, run, and watch
- * the COMPARE tab: cyan = pods, orange = distance odometry.
+ * the USB line at the end: pods vs distance odometry.
  *
  * Drives a 36" square twice — enough turning to accumulate real odom error —
  * then returns to start, where physical truth is easy to measure. The final
@@ -814,7 +814,10 @@ void compareDrive() {
         chassis.turnToHeading(0, 1500);
         chassis.waitUntilDone();
     }
-    ui::takeSnapshot(); // freeze final estimates on the COMPARE tab
+    // final estimates on USB (the COMPARE tab was removed from the brain UI)
+    const auto pods = chassis.getPose(), dist = distanceOdom.getPose();
+    std::printf("COMPARE pods (%.1f, %.1f, %.0f)  dist (%.1f, %.1f, %.0f)\n", pods.x, pods.y, pods.theta,
+                dist.x, dist.y, dist.theta);
 }
 
 /**

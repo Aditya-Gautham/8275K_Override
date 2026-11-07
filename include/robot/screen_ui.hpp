@@ -17,9 +17,6 @@
  *             motors (plugged in, temps), controller. Red = NO-GO, yellow =
  *             look at it, all green = GO.
  *   MOTORS  — live per-motor data + the last Drive Diag result.
- *   COMPARE — the pods-vs-distance-sensor odometry tool. Live field map with
- *             both pose estimates + trails, divergence stats (now/max/RMS),
- *             per-sensor accept/reject status, and SYNC / RST / SNAP buttons.
  *   RESULTS — read-only labeled motion outcomes; opens automatically for tests.
  *   RANGE   — distance-sensor mount check: raw reading, the distance from the
  *             tracking center to the wall that the mount offsets imply, and
@@ -42,7 +39,7 @@ namespace wallloc { struct ResetReport; }
 
 namespace ui {
 
-enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_COMPARE, TAB_CASCADE, TAB_RESULTS, TAB_RANGE, TAB_ALIGN };
+enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_CASCADE, TAB_RESULTS, TAB_RANGE, TAB_ALIGN };
 
 // Read-only snapshot from the driver tick; rendering never resets pose or commands motors.
 void updateAlignment(const setup_recorder::AlignmentState& state, bool referenceValid, bool referenceLost);
@@ -63,7 +60,7 @@ void publishDriveDiag(const DriveDiagResult& result);
 /** Start the UI task (call once from initialize, after devices exist). */
 void start();
 
-/** Force a tab (e.g. COMPARE when autonomous starts). */
+/** Force a tab (e.g. RESULTS when a test run starts). */
 void setTab(Tab tab);
 
 // Retain a final odometry snapshot on all three controller rows until driver
@@ -89,8 +86,6 @@ void clearSetupPose();
 /** Alliance color chosen on the SELECT tab (defaults to red). */
 bool isRedAlliance();
 
-/** Freeze the current compare numbers into the snapshot row (also on touch). */
-void takeSnapshot();
 
 
 } // namespace ui

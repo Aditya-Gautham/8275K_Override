@@ -76,7 +76,7 @@ inline constexpr float IMU_SCALE = 3600.0f / IMU_DEG_PER_10_TURNS;
 inline constexpr bool PODS_INSTALLED = true;
 
 // Negative port = rotation sensor reversed.
-// POD DIRECTION CHECK (watch the COMPARE tab pose): push the robot forward ->
+// POD DIRECTION CHECK (watch the SELECT tab pose readout): push the robot forward ->
 // pods Y must increase; rotate/push so the horizontal wheel rolls right ->
 // X term must behave. If an axis moves backward, negate that port.
 inline constexpr int VERTICAL_POD_PORT = drive_bringup::pending::verticalPodPort;

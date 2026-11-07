@@ -35,14 +35,7 @@ constexpr int SCREEN_W = 480, SCREEN_H = 240;
 constexpr int TAB_H = 30;
 
 // compare-tab field map (right side, square)
-constexpr int MAP_SIZE = 198;
-constexpr int MAP_X1 = SCREEN_W - MAP_SIZE - 6;
-constexpr int MAP_Y1 = TAB_H + 4;
-constexpr int MAP_X2 = MAP_X1 + MAP_SIZE;
-constexpr int MAP_Y2 = MAP_Y1 + MAP_SIZE;
-constexpr float MAP_SCALE = MAP_SIZE / (2.0f * field::HALF);
 
-constexpr int TRAIL_LEN = 96;
 
 // colors (raw 0xRRGGBB so we don't fight the pros::Color enum)
 constexpr uint32_t COL_BG = 0x000000;
@@ -52,9 +45,6 @@ constexpr uint32_t COL_DIM = 0x808080;
 constexpr uint32_t COL_GOOD = 0x30d158;
 constexpr uint32_t COL_WARN = 0xffd60a;
 constexpr uint32_t COL_BAD = 0xff453a;
-constexpr uint32_t COL_PODS = 0x40c8ff; // cyan — pod odometry
-constexpr uint32_t COL_DIST = 0xff9f0a; // orange — distance-sensor odometry
-constexpr uint32_t COL_FIELD = 0x3a3a3a;
 constexpr uint32_t COL_RED = 0xd0342c;
 constexpr uint32_t COL_BLUE = 0x2c6fd0;
 
@@ -74,30 +64,12 @@ distance_reset_notice::History distanceResetHistory; // UI task owns selection/h
 setup_recorder::AlignmentState alignmentState;
 bool alignmentReferenceValid = false, alignmentReferenceLost = false;
 
-struct TrailPoint {
-        int16_t x, y;
-};
-
-TrailPoint podTrail[TRAIL_LEN], distTrail[TRAIL_LEN];
-int trailHead = 0, trailCount = 0;
-
-struct Snapshot {
-        bool valid = false;
-        lemlib::Pose pods {0, 0, 0};
-        lemlib::Pose dist {0, 0, 0};
-        float divergence = 0;
-};
-
-Snapshot snapshot;
 DriveDiagResult diagResult; // last "Drive Diag" run, shown on MOTORS
 pros::Mutex uiMutex;
 
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
-int mapX(float fieldX) { return MAP_X1 + int((fieldX + field::HALF) * MAP_SCALE); }
-
-int mapY(float fieldY) { return MAP_Y1 + int((field::HALF - fieldY) * MAP_SCALE); }
 
 void pen(uint32_t c) { pros::screen::set_pen(pros::Color(c)); }
 
@@ -129,10 +101,10 @@ void button(int x1, int y1, int x2, int y2, uint32_t fill, uint32_t text, const 
 // ---------------------------------------------------------------------------
 // tab bar
 // ---------------------------------------------------------------------------
-constexpr int TAB_COUNT = 8;
+constexpr int TAB_COUNT = 7;
 
 void drawTabs() {
-    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "COMPARE", "LIFT", "RESULTS", "RANGE", "ALIGN"};
+    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "LIFT", "RESULTS", "RANGE", "ALIGN"};
     for (int i = 0; i < TAB_COUNT; i++) {
         const int x1 = i * (SCREEN_W / TAB_COUNT), x2 = x1 + SCREEN_W / TAB_COUNT - 1;
         button(x1, 0, x2, TAB_H - 1, i == activeTab ? COL_PANEL : COL_BG,
@@ -547,159 +519,6 @@ void drawMotors() {
              mismatch < 0 ? "LEFT" : "RIGHT");
 }
 
-// ---------------------------------------------------------------------------
-// COMPARE tab
-// ---------------------------------------------------------------------------
-void drawFieldMap(const lemlib::Pose& pods, const lemlib::Pose& dist) {
-    // frame + tiles
-    pen(COL_FIELD);
-    pros::screen::draw_rect(MAP_X1, MAP_Y1, MAP_X2, MAP_Y2);
-    // quadrant diagonals + midfield diamond (visual reference only)
-    pros::screen::draw_line(MAP_X1, MAP_Y1, MAP_X2, MAP_Y2);
-    pros::screen::draw_line(MAP_X1, MAP_Y2, MAP_X2, MAP_Y1);
-    const int md = int(field::MIDFIELD_HALF_DIAG * MAP_SCALE);
-    const int cx = mapX(0), cy = mapY(0);
-    pros::screen::draw_line(cx - md, cy, cx, cy - md);
-    pros::screen::draw_line(cx, cy - md, cx + md, cy);
-    pros::screen::draw_line(cx + md, cy, cx, cy + md);
-    pros::screen::draw_line(cx, cy + md, cx - md, cy);
-    // toggles: bands centered on each wall
-    pen(COL_WARN);
-    const int th = int(field::TOGGLE_HALF_LENGTH * MAP_SCALE);
-    pros::screen::draw_line(cx - th, MAP_Y1, cx + th, MAP_Y1);
-    pros::screen::draw_line(cx - th, MAP_Y2, cx + th, MAP_Y2);
-    pros::screen::draw_line(MAP_X1, cy - th, MAP_X1, cy + th);
-    pros::screen::draw_line(MAP_X2, cy - th, MAP_X2, cy + th);
-    // goals
-    pen(COL_FIELD);
-    for (const field::Goal& g : field::GOALS)
-        pros::screen::draw_circle(mapX(g.x), mapY(g.y), std::max(2, int(g.radius * MAP_SCALE)));
-
-    // trails
-    for (int i = 0; i < trailCount; i++) {
-        pen(COL_PODS);
-        pros::screen::draw_pixel(podTrail[i].x, podTrail[i].y);
-        pen(COL_DIST);
-        pros::screen::draw_pixel(distTrail[i].x, distTrail[i].y);
-    }
-
-    // robots: circle + heading tick
-    auto glyph = [](const lemlib::Pose& p, uint32_t color) {
-        const int rx = mapX(p.x), ry = mapY(p.y);
-        const float th = p.theta * float(M_PI) / 180.0f;
-        pen(color);
-        pros::screen::draw_circle(rx, ry, 5);
-        pros::screen::draw_line(rx, ry, rx + int(9 * std::sin(th)), ry - int(9 * std::cos(th)));
-    };
-    glyph(pods, COL_PODS);
-    glyph(dist, COL_DIST);
-}
-
-// compare-tab buttons (left panel bottom)
-constexpr int CB_Y1 = SCREEN_H - 40, CB_Y2 = SCREEN_H - 12;
-constexpr int CB_W = 72, CB_GAP = 6, CB_X = 6;
-
-void drawCompare() {
-    if (!robot::navigationReady()) {
-        if (robot::odometryReady()) {
-            const auto p = chassis.getPose();
-            label(8, 50, COL_WARN, "RAW ODOMETRY - DISPLAY ONLY");
-            label(8, 80, COL_TEXT, "Raw X: %+.3f in    Y: %+.3f in", p.x, p.y);
-            label(8, 110, COL_TEXT, "Heading: %+.1f deg (continuous)", p.theta);
-            label(8, 140, COL_DIM, "Offsets: vertical %.2f | horizontal %.2f in",
-                  cfg::VERTICAL_POD_OFFSET, cfg::HORIZONTAL_POD_OFFSET);
-            label(8, 170, COL_DIM, "No spin test. No startup/driver autonomous launch.");
-            return;
-        }
-        label(8, 50, COL_WARN, "ODOMETRY NOT CALIBRATED FOR REBUILT ROBOT");
-        label(8, 75, COL_TEXT, "IMU P2 | vertical pod P6 | horizontal pod P5");
-        label(8, 100, COL_DIM, "Enter measured geometry and verify pod signs first.");
-        label(8, 125, COL_DIM, "Wall range ports/mounts also remain unconfigured.");
-        return;
-    }
-    const lemlib::Pose pods = chassis.getPose();
-    const lemlib::Pose dist = distanceOdom.getPose();
-    const DistanceOdom::Divergence div = distanceOdom.getDivergence();
-
-    // push trails
-    if (trailCount < TRAIL_LEN) trailCount++;
-    podTrail[trailHead] = {int16_t(mapX(pods.x)), int16_t(mapY(pods.y))};
-    distTrail[trailHead] = {int16_t(mapX(dist.x)), int16_t(mapY(dist.y))};
-    trailHead = (trailHead + 1) % TRAIL_LEN;
-
-    drawFieldMap(pods, dist);
-
-    // left panel numbers
-    int y = TAB_H + 6;
-    label(6, y, COL_PODS, "PODS %6.1f %6.1f %5.1f", pods.x, pods.y, pods.theta);
-    y += 16;
-    label(6, y, COL_DIST, "DIST %6.1f %6.1f %5.1f", dist.x, dist.y, dist.theta);
-    y += 20;
-    label(6, y, div.dist > 3 ? COL_BAD : (div.dist > 1.5f ? COL_WARN : COL_GOOD),
-          "delta %4.1f\"  max %4.1f\"", div.dist, div.maxDist);
-    y += 16;
-    label(6, y, COL_TEXT, "rms %4.2f\"  conf +/-%3.1f\"", div.rms, std::sqrt(distanceOdom.getVariance()));
-    y += 20;
-
-    // per-sensor rows: name, status/last reading, acceptance %
-    for (int i = 0; i < cfg::DS_COUNT; i++) {
-        const DistanceOdom::SensorDiag d = distanceOdom.getDiag(i);
-        const float pct = d.nAttempted ? 100.0f * d.nAccepted / d.nAttempted : 0;
-        uint32_t c = COL_DIM;
-        char status[16];
-        if (d.obs.status == wallloc::Status::Disabled) {
-            snprintf(status, sizeof(status), "--");
-        } else if (!d.obs.ok()) {
-            snprintf(status, sizeof(status), "%s", wallloc::statusLabel(d.obs.status));
-            c = COL_WARN;
-        } else if (!d.accepted) {
-            snprintf(status, sizeof(status), "OUT %+.1f", d.innovation);
-            c = COL_BAD;
-        } else {
-            snprintf(status, sizeof(status), "%5.1f\"", d.obs.measured);
-            c = COL_GOOD;
-        }
-        label(6, y, c, "%s %-9s %3.0f%%", cfg::DISTANCE_SENSOR_NAMES[i], status, pct);
-        y += 15;
-    }
-
-    // snapshot (two short lines: ends above the buttons, left of the map)
-    if (snapshot.valid) {
-        y += 4;
-        label(6, y, COL_TEXT, "SNAP d=%.1f\"", snapshot.divergence);
-        label(6 + 104, y, COL_PODS, "P %.1f, %.1f", snapshot.pods.x, snapshot.pods.y);
-        y += 14;
-        label(6 + 104, y, COL_DIST, "D %.1f, %.1f", snapshot.dist.x, snapshot.dist.y);
-    }
-
-    static const char* caps[3] = {"SYNC", "RST", "SNAP"};
-    for (int i = 0; i < 3; i++) {
-        const int x1 = CB_X + i * (CB_W + CB_GAP);
-        button(x1, CB_Y1, x1 + CB_W, CB_Y2, COL_PANEL, COL_TEXT, caps[i]);
-    }
-}
-
-void touchCompare(int x, int y) {
-    if (!robot::navigationReady()) return;
-    if (y < CB_Y1 || y > CB_Y2) return;
-    for (int i = 0; i < 3; i++) {
-        const int x1 = CB_X + i * (CB_W + CB_GAP);
-        if (!inRect(x, y, x1, CB_Y1, x1 + CB_W, CB_Y2)) continue;
-        if (i == 0) { // SYNC: put both estimators at the same pose, restart stats
-            distanceOdom.syncToPods();
-            distanceOdom.resetStats();
-            trailCount = 0;
-            trailHead = 0;
-        } else if (i == 1) { // RST: clear stats + trails only
-            distanceOdom.resetStats();
-            trailCount = 0;
-            trailHead = 0;
-        } else { // SNAP
-            takeSnapshot();
-        }
-        return;
-    }
-}
 
 // Read-only calibration panel; the cascade adapter is the only motor owner.
 void drawCascade() {
@@ -969,8 +788,6 @@ void uiTask() {
                 // lock the selector once the match is running
                 if (!pros::competition::is_connected() || pros::competition::is_disabled())
                     touchSelect(touch.x, touch.y);
-            } else if (activeTab == TAB_COMPARE) {
-                touchCompare(touch.x, touch.y);
             } else if (activeTab == TAB_RESULTS) {
                 touchResults(touch.x,touch.y); // Read-only pagination, including after disable.
             }
@@ -999,7 +816,6 @@ void uiTask() {
             case TAB_SELECT: drawSelect(); break;
             case TAB_PREMATCH: drawPrematch(); break;
             case TAB_MOTORS: drawMotors(); break;
-            case TAB_COMPARE: drawCompare(); break;
             case TAB_CASCADE: drawCascade(); break;
             case TAB_RESULTS: drawResults(); break;
             case TAB_RANGE: drawRange(); break;
@@ -1068,14 +884,6 @@ void clearSetupPose() { setupArmed.store(false); }
 
 bool isRedAlliance() { return allianceRed; }
 
-
-void takeSnapshot() {
-    snapshot.pods = chassis.getPose();
-    snapshot.dist = distanceOdom.getPose();
-    const DistanceOdom::Divergence div = distanceOdom.getDivergence();
-    snapshot.divergence = div.dist;
-    snapshot.valid = true;
-}
 
 void publishDriveDiag(const DriveDiagResult& result) {
     uiMutex.take(TIMEOUT_MAX);
