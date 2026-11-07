@@ -310,9 +310,10 @@ void swingBenchmark() {
 }
 
 void soloAWP() {
-    startPose(17.3, -14.5, 217);
+    startPose(7.3, -14.5, 215);
     distanceOdom.syncToPods();
     cascade_bringup::startMoveToHeight(8);
+    pros::delay(200);
     //chassis.moveToPoint(5, -10, 1500, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
     // backward to the first goal, score preload
     //chassis.turnToPoint(18, -2, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
