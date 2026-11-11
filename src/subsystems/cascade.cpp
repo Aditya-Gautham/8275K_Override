@@ -19,6 +19,7 @@ pros::Motor motors[3] {{motorPorts[0], pros::MotorGears::green},
                        {motorPorts[2], pros::MotorGears::red}};
 pros::Rotation rotation(rotationPort);
 pros::Mutex mutex;
+pros::Mutex heightRequestMutex; // Protect only request copies/phase publication, never lift travel.
 cascade_manual::Controller control(initialReversals);
 cascade_home::PidController returnHome(returnHomeConfig);
 cascade_home::Controller autonomousHeight(autonomousHeightConfig);
@@ -109,19 +110,26 @@ void sample() {
         diagnostics.autonomousHeight = autonomousHeight.state();
         diagnostics.returnHome = returnHome.state();
     }
-    const bool request = heightPending.exchange(false);
+    bool request = false;
     const bool wasActive = autonomousHeight.state().active();
-    if (request) {
-        activeHeightEpoch = requestedHeightEpoch.load();
-        auto config = autonomousHeightConfig; // raise 70% / lower 15%: see cascade_config.hpp
-        config.targetHeightIn = requestedHeight.load(); config.timeoutMs = requestedTimeout.load();
-        if (const int raiseMv = requestedRaiseMv.load(); raiseMv > 0) config.raiseMv = raiseMv;
-        config.minVoltageMv = requestedMinVoltageMv.load();
-        config.maxVoltageMv = requestedMaxVoltageMv.load();
-        diagnostics.autonomousTargetIn = config.targetHeightIn;
-        autonomousHeight = cascade_home::Controller(config);
-        returnHome.cancel();
-        diagnostics.returnHome = returnHome.state();
+    // A new target may arrive while the old controller runs. Copy the complete
+    // target/timeout/voltage snapshot together; never wait in the sampler.
+    if (heightRequestMutex.take(0)) {
+        request = heightPending.exchange(false);
+        if (request) {
+            activeHeightEpoch = requestedHeightEpoch.load();
+            observedEpoch = activeHeightEpoch; // May have arrived after this tick's initial epoch read.
+            auto config = autonomousHeightConfig; // raise 70% / lower 15%: see cascade_config.hpp
+            config.targetHeightIn = requestedHeight.load(); config.timeoutMs = requestedTimeout.load();
+            if (const int raiseMv = requestedRaiseMv.load(); raiseMv > 0) config.raiseMv = raiseMv;
+            config.minVoltageMv = requestedMinVoltageMv.load();
+            config.maxVoltageMv = requestedMaxVoltageMv.load();
+            diagnostics.autonomousTargetIn = config.targetHeightIn;
+            autonomousHeight = cascade_home::Controller(config);
+            returnHome.cancel();
+            diagnostics.returnHome = returnHome.state();
+        }
+        heightRequestMutex.give();
     }
     if (request || wasActive) {
         const bool enabled = autonomousEnabled() && activeHeightEpoch == heightEpoch.load();
@@ -136,7 +144,12 @@ void sample() {
             diagnostics.autonomousHeight = autonomousHeight.state(); diagnostics.control = control.state();
         }
         apply(diagnostics.control);
-        heightPhase.store(diagnostics.autonomousHeight.phase); // publish after zero on completion/fault
+        // Do not let the replaced controller overwrite the new request's state.
+        if (heightRequestMutex.take(0)) {
+            if (activeHeightEpoch == requestedHeightEpoch.load() && activeHeightEpoch == heightEpoch.load())
+                heightPhase.store(diagnostics.autonomousHeight.phase); // after zero on completion/fault
+            heightRequestMutex.give();
+        }
     } else {
         const unsigned token = manualEpoch.load();
         cascade_manual::DriverInputs gated{manualEnabled.load() && token == heightEpoch.load() &&
@@ -192,13 +205,24 @@ bool startHeightRequest(double floorHeightIn, uint32_t timeoutMs, int raiseMv,
                         int minVoltageMv, int maxVoltageMv) {
     if (!autonomousEnabled() || !std::isfinite(floorHeightIn) || !std::isfinite(static_cast<float>(floorHeightIn)) ||
         timeoutMs == 0 || timeoutMs > 10000 || raiseMv < 0 || raiseMv > 12000 ||
-        minVoltageMv < 0 || minVoltageMv > maxVoltageMv || maxVoltageMv > 12000 ||
-        heightPending.load() || heightPhase.load() == cascade_home::Phase::Running) {
+        minVoltageMv < 0 || minVoltageMv > maxVoltageMv || maxVoltageMv > 12000) {
         heightStartRejected.store(true);
         return false;
     }
+    // Latest valid command wins, including a request not yet consumed. A short
+    // bounded publication lock prevents mixed targets/limits; no motor I/O here.
+    unsigned previous = heightEpoch.load();
+    if (!heightRequestMutex.take(10)) {
+        heightStartRejected.store(true);
+        return false;
+    }
+    if (!autonomousEnabled() || !heightEpoch.compare_exchange_strong(previous, previous + 1)) {
+        heightRequestMutex.give();
+        heightStartRejected.store(true);
+        return false; // Stop/disable during handoff wins over this request.
+    }
     heightStartRejected.store(false);
-    const unsigned token = heightEpoch.load();
+    const unsigned token = previous + 1;
     requestedHeight.store(static_cast<float>(floorHeightIn)); requestedTimeout.store(timeoutMs);
     requestedRaiseMv.store(raiseMv);
     requestedMinVoltageMv.store(minVoltageMv); requestedMaxVoltageMv.store(maxVoltageMv);
@@ -206,6 +230,7 @@ bool startHeightRequest(double floorHeightIn, uint32_t timeoutMs, int raiseMv,
     requestedHeightEpoch.store(token);
     heightPhase.store(cascade_home::Phase::Running);
     heightPending.store(true);
+    heightRequestMutex.give();
     return autonomousEnabled() && heightEpoch.load() == token;
 }
 } // namespace
@@ -242,7 +267,7 @@ bool heightMotionHealthy() {
 
 bool waitForHeight() {
     const unsigned token = requestedHeightEpoch.load();
-    while (heightMotionHealthy() &&
+    while (heightEpoch.load() == token && heightMotionHealthy() &&
            (heightPending.load() || heightPhase.load() == cascade_home::Phase::Running)) pros::delay(10);
     const bool completed = heightMotionHealthy() && heightEpoch.load() == token &&
                            heightPhase.load() == cascade_home::Phase::Completed;

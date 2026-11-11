@@ -141,9 +141,11 @@ void finishRun() {
 }
 namespace cascade_bringup {
 static bool start(double target,unsigned timeout,int overrideMv,int minMv,int maxMv) {
-    if(!std::isfinite(target)||timeout==0||timeout>10000||overrideMv<0||overrideMv>12000||minMv<0||minMv>maxMv||maxMv>12000||sim::liftPending||sim::lift.state().active()) {
-        sim::event("warning","Cascade request REJECTED (busy or invalid); existing request retained","REJECTED"); return false;
+    if(!std::isfinite(target)||timeout==0||timeout>10000||overrideMv<0||overrideMv>12000||minMv<0||minMv>maxMv||maxMv>12000) {
+        sim::event("warning","Cascade request REJECTED (invalid); existing request retained","REJECTED"); return false;
     }
+    if(sim::liftPending||sim::lift.state().active())
+        sim::event("lift-replace","Previous cascade target replaced by latest height command","REPLACED");
     auto c=autonomousHeightConfig; c.targetHeightIn=target; c.timeoutMs=timeout; if(overrideMv>0)c.raiseMv=overrideMv;
     c.minVoltageMv=minMv;c.maxVoltageMv=maxMv;
     sim::targetHeight=target;sim::lift=cascade_home::Controller(c); sim::liftPending=true;sim::liftLine=sim::line;

@@ -85,6 +85,6 @@ void unsupportedDemo() {
 void busyLift() {
     chassis.setPose(0,0,0);
     cascade_bringup::startMoveToHeight(20,1000);
-    cascade_bringup::startMoveToHeight(6,1000); // Must reject, not replace.
+    cascade_bringup::startMoveToHeight(6,1000); // Latest target replaces the pending raise.
     waitAuton(1500);
 }

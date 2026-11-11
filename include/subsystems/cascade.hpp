@@ -31,6 +31,8 @@ struct HeightMoveOptions {
 };
 // Enabled-autonomous only. Nonblocking start for parallel lift/drive, followed
 // by waitForHeight() before release. The persistent sampler owns motor outputs.
+// A valid new request replaces the pending/running target on the next sampler
+// tick, with its own timeout and voltage options. Invalid requests leave it intact.
 // raiseMv > 0 overrides the config's raise speed for this request only
 // (lowering keeps AUTON_LIFT_LOWER_MV). Rejected outside 0..12000.
 bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs = 10000, int raiseMv = 0);
@@ -43,7 +45,7 @@ bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptio
 // Expect an inch or so of coast past the target at this speed.
 bool startRaiseFullSpeed(double floorHeightIn, uint32_t timeoutMs = 10000);
 bool heightMotionHealthy(); // Pending/running/completed, same request generation.
-bool waitForHeight(); // False on timeout/fault/cancel/mode change; never re-starts.
+bool waitForHeight(); // False on replacement/timeout/fault/cancel/mode change; never re-starts.
 // Blocking convenience retained for sequential routines.
 bool moveToHeight(double floorHeightIn, uint32_t timeoutMs = 10000, HeightMoveOptions options = {});
 void stop();

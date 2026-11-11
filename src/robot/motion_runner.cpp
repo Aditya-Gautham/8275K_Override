@@ -11,6 +11,7 @@
 #include "subsystems/claw.hpp" // manualClaw.service(): scheduled open/close fire from the output task
 
 namespace motiontest {
+void executeScriptMotion(MotionRequest request); // Match the definition's namespace below.
 namespace {
 pros::Mutex stateLock; // acquired only by persistent tasks, never competition callbacks
 Generation generation;
@@ -79,7 +80,6 @@ bool publishAndWait(std::uint32_t token) {
     if (!autonomousEnabled()) cancel();
     return runStopped.load() && autonomousEnabled() && generation.matches(token);
 }
-void executeScriptMotion(MotionRequest request);
 void scriptEntry(void*) { job.routine(); scriptFinished.store(true); }
 void runRoutineScript() {
     scriptAsync.store(false); scriptPending.store(false); scriptExecuting.store(false); scriptFinished.store(false);

@@ -4,9 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <functional>
 #include "subsystems/cascade.hpp"
 
-namespace pros { uint32_t millis() { return 1234; } }
+namespace pros { uint32_t clockNow = 1234; uint32_t millis() { return clockNow; } }
 namespace cascade_bringup {
 bool enabled = true;
 bool autonomousEnabled() { return enabled; }
@@ -16,6 +17,18 @@ std::atomic<float> requestedHeight{0};
 std::atomic<uint32_t> requestedTimeout{0}, requestedStarted{0};
 std::atomic<int> requestedRaiseMv{0}, requestedMinVoltageMv{0}, requestedMaxVoltageMv{12000};
 std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Idle};
+struct RequestMutex {
+    bool available = true, held = false;
+    std::function<void()> onTake;
+    bool take(unsigned timeout) {
+        assert(timeout == 10 && !held);
+        if (!available) return false;
+        held = true;
+        if (onTake) onTake();
+        return true;
+    }
+    void give() { assert(held); held = false; }
+} heightRequestMutex;
 int waitCalls = 0;
 bool waitForHeight() {
     ++waitCalls;
@@ -55,15 +68,23 @@ int main() {
     assert(requestedMinVoltageMv == 2000 && requestedMaxVoltageMv == 6000);
     assert(requestedHeight == 12 && requestedTimeout == 1500 && requestedRaiseMv == 0);
     assert(heightPending && requestedHeightEpoch == heightEpoch && requestedStarted == 1234);
-    // A busy request cannot replace any part of that snapshot.
-    assert(!startMoveToHeight(25, 2000, {.minVoltage = 3, .maxVoltage = 4}));
-    assert(requestedHeight == 12 && requestedMinVoltageMv == 2000 && requestedMaxVoltageMv == 6000);
+    // A valid new target replaces the WHOLE pending snapshot, then a running one.
+    const auto firstToken = requestedHeightEpoch.load();
+    pros::clockNow = 1300;
+    assert(startMoveToHeight(25, 2000, {.minVoltage = 3, .maxVoltage = 4}));
+    assert(requestedHeight == 25 && requestedMinVoltageMv == 3000 && requestedMaxVoltageMv == 4000);
+    assert(requestedTimeout == 2000 && requestedStarted == 1300 && requestedHeightEpoch != firstToken);
     heightPending.store(false); // Simulate consumer accepting it: phase still Running.
-    assert(!startMoveToHeight(25, 2000, {.minVoltage = 3, .maxVoltage = 4}));
+    const auto secondToken = requestedHeightEpoch.load();
+    pros::clockNow = 1400;
+    assert(startMoveToHeight(12, 1500, {.minVoltage = 2, .maxVoltage = 6}));
     assert(requestedHeight == 12 && requestedMaxVoltageMv == 6000);
+    assert(requestedTimeout == 1500 && requestedStarted == 1400 && requestedHeightEpoch != secondToken);
+    assert(heightPending && !heightStartRejected && !heightRequestMutex.held);
 
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
+    const auto validToken = heightEpoch.load();
     for (const auto invalid : {HeightMoveOptions{-1, 6}, HeightMoveOptions{7, 6},
                                HeightMoveOptions{0, 13}, HeightMoveOptions{0, -1},
                                HeightMoveOptions{nan, 6}, HeightMoveOptions{0, nan},
@@ -71,7 +92,20 @@ int main() {
         assert(!startMoveToHeight(99, 1000, invalid));
         assert(heightStartRejected && requestedHeight == 12);
         assert(requestedMinVoltageMv == 2000 && requestedMaxVoltageMv == 6000);
+        assert(heightEpoch == validToken && requestedHeightEpoch == validToken);
     }
+    // Infrastructure/mode failure must not corrupt the current request.
+    heightRequestMutex.available = false;
+    assert(!startMoveToHeight(99));
+    assert(requestedHeight == 12 && heightEpoch == validToken);
+    heightRequestMutex.available = true;
+    heightRequestMutex.onTake = [] { ++heightEpoch; }; // A concurrent stop wins.
+    assert(!startMoveToHeight(99));
+    assert(!heightRequestMutex.held && requestedHeightEpoch == validToken);
+    heightRequestMutex.onTake = [] { enabled = false; };
+    assert(!startMoveToHeight(99));
+    assert(!heightRequestMutex.held && requestedHeight == 12);
+    heightRequestMutex.onTake = {}; enabled = true;
     endRequest();
     assert(!startMoveToHeight(12, 1500, -1));
     assert(!startMoveToHeight(12, 1500, 12001));

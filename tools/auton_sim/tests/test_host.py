@@ -1,6 +1,7 @@
 import math
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parents[1]
@@ -116,11 +117,43 @@ class HostTests(unittest.TestCase):
         self.assertLess(end['x'],-20)
         self.assertGreater(end['y'],20)
 
-    def test_busy_rejected(self):
+    def test_latest_pending_lift_target_replaces_old(self):
         trace=execute(SOURCE,'busyLift',trace_only=True)
-        self.assertEqual(len([e for e in trace['events'] if e['type']=='lift-start']),1)
-        self.assertTrue(any(e['state']=='REJECTED' for e in trace['events']))
-        self.assertEqual(trace['frames'][-1]['targetHeight'],20)
+        self.assertEqual(len([e for e in trace['events'] if e['type']=='lift-start']),2)
+        self.assertTrue(any(e['state']=='REPLACED' for e in trace['events']))
+        self.assertFalse(any(e['state']=='REJECTED' for e in trace['events']))
+        self.assertEqual(trace['frames'][-1]['targetHeight'],6)
+
+    def test_running_lift_replacement_has_fresh_limits_and_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'replacement.cpp'
+            source.write_text('''void replacementTest() {
+                chassis.setPose(0,0,0);
+                cascade_bringup::startMoveToHeight(40,300, {.minVoltage=4,.maxVoltage=4});
+                pros::delay(200);
+                cascade_bringup::startMoveToHeight(0,500, {.minVoltage=2,.maxVoltage=2});
+                pros::delay(100);
+                cascade_bringup::startMoveToHeight(99,500, {.minVoltage=7,.maxVoltage=6});
+                pros::delay(500);
+                cascade_bringup::stop();
+                cascade_bringup::startMoveToHeight(20,500, {.minVoltage=3,.maxVoltage=3});
+                pros::delay(100);
+                cascade_bringup::stop();
+            }''')
+            trace=execute(source,'replacementTest',trace_only=True)
+        self.assertTrue(trace['complete'])
+        frames={f['t']: f for f in trace['frames']}
+        self.assertEqual(frames[100]['liftMv'],4000)
+        self.assertEqual(frames[210]['liftMv'],-2000) # Reverse on next lift tick.
+        self.assertEqual(frames[400]['targetHeight'],0) # Invalid request did not replace it.
+        self.assertEqual(frames[400]['liftMv'],-2000) # Old 300 ms timeout did not end it.
+        self.assertEqual(frames[700]['liftState'],'RETURNING')
+        self.assertEqual(frames[710]['liftState'],'TIMEOUT') # 500 ms from the new controller start.
+        self.assertEqual(frames[710]['liftMv'],0) # Stops override the positive minimum.
+        self.assertEqual(frames[850]['liftMv'],3000) # A request after stop still runs.
+        self.assertEqual(frames[910]['liftMv'],0)
+        self.assertEqual(len([e for e in trace['events'] if e['state']=='REPLACED']),1)
+        self.assertEqual(len([e for e in trace['events'] if e['state']=='REJECTED']),1)
 
     def test_unsupported_keeps_partial_trace(self):
         trace=execute(SOURCE,'unsupportedDemo',trace_only=True)

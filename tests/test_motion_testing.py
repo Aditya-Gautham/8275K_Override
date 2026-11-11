@@ -44,6 +44,8 @@ class MotionTests(unittest.TestCase):
 
     def test_direct_script_ownership_and_dynamic_records(self):
         runner=(ROOT/"src/robot/motion_runner.cpp").read_text()
+        # The worker's forward declaration must resolve to the outer definition.
+        self.assertIn("void executeScriptMotion(MotionRequest request);",runner.split("namespace {",1)[0])
         self.assertIn("scriptThread() && job.routine",runner) # the route task posts, the worker executes
         self.assertIn("if (allowed() && job.routine) runRoutineScript();",runner)
         self.assertIn("if (!waitForScriptMotions()) return; // LemLib semantics",runner)
