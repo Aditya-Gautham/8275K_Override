@@ -158,7 +158,7 @@ void assertNoFutureRelease(double height = 10) {
 
 void profile() {
     boot();
-    assert(scoringLowerConfig.coarseVoltageMv == 7000);
+    assert(scoringLowerConfig.coarseVoltageMv == 6000);
     assert(scoringLowerConfig.quickDistanceIn == 5);
     assert(scoringLowerConfig.quickMinVoltageMv == 2000);
     assert(returnHomeConfig.coarseVoltageMv == 12000); // No driver retune.
@@ -166,7 +166,7 @@ void profile() {
                               pros::MotorBrake::hold};
     for (unsigned i = 0; i < 3; ++i) cascade_bringup::motors[i].mode = original[i];
     start();
-    assertCommand(-7000);
+    assertCommand(-6000);
     assertBrake(pros::MotorBrake::coast);
     const auto brakeWrites = cascade_bringup::motors[0].modeWrites;
     at(17);
@@ -176,7 +176,7 @@ void profile() {
     assert(manualClaw.position() == ClawPosition::Open);
     assert(status().autonomousHeight.active());
     assert(std::fabs(status().autonomousTargetIn - bottomHeightIn) < 0.0001);
-    assertCommand(-7000); // Release did not end or slow the bottom return.
+    assertCommand(-6000); // Release did not end or slow the bottom return.
     const auto delayCount = fixture::delays;
     assert(waitForClawRelease() && fixture::delays == delayCount);
     at(17);
@@ -227,7 +227,7 @@ void alreadyBelow() {
     start();
     assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
     assert(status().autonomousHeight.active());
-    assertCommand(-7000);
+    assertCommand(-6000);
 }
 
 void bottom(double height) {
@@ -315,7 +315,7 @@ void directClose() {
     assert(clawReleaseStatus() == ReleaseStatus::Superseded);
     assert(!waitForClawRelease());
     assert(status().autonomousHeight.active());
-    assertCommand(-7000);
+    assertCommand(-6000);
     assert(manualClaw.position() == ClawPosition::Closed && openWrites() == 0);
     at(8, 20);
     at(4.0);
@@ -351,7 +351,7 @@ void cancelRestart(bool active = false) {
     assert(requestedHeightEpoch.load() != first);
     at(14, 20);
     assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
-    assertCommand(-7000);
+    assertCommand(-6000);
     at(10);
     at(6);
     assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
@@ -410,7 +410,7 @@ void replace(bool pending) {
     assert(requestedHeightEpoch.load() != oldToken);
     at(14, 20);
     assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
-    assertCommand(-7000);
+    assertCommand(-6000);
     at(6, 30);
     assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
     assert(status().autonomousHeight.active());
@@ -436,7 +436,7 @@ void replacedWaiter() {
     assert(requestedHeightEpoch.load() != oldToken);
     assert(heightMotionHealthy() && clawReleaseStatus() == ReleaseStatus::Pending);
     at(14, 20);
-    assertCommand(-7000);
+    assertCommand(-6000);
     assert(openWrites() == 0);
     at(6, 30);
     assert(waitForClawRelease() && openWrites() == 1);

@@ -40,8 +40,10 @@ class ProgSkillsTests(unittest.TestCase):
         source = (ROOT / "src/autons.cpp").read_text()
         skills = source.split("void progSkills() {", 1)[1].split(
             "\n// test / tuning routines", 1)[0].strip()
-        # The initial copy is intentionally allowed to diverge as Skills is tuned.
-        self.assertIn("startPose(", skills)
+        # Four Pin establishes the pose; Skills continues without a second seed.
+        self.assertIn("if (!runFourPinSkillsOpener()) return;", skills)
+        self.assertNotIn("startPose(", skills)
+        self.assertNotIn("distanceOdom.syncToPods();", skills)
         self.assertIn("chassis.moveToPoint(", skills)
         self.assertNotIn("soloAWP();", skills)
 

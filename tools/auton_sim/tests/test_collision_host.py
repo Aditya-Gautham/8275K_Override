@@ -62,8 +62,9 @@ class CollisionHostTests(unittest.TestCase):
         self.assertEqual(r['frames'][-1]['right'],0)
 
     def test_default_and_guide_exclusion(self):
-        self.assertEqual(validate({})['robotCollisions'],'fixed')
-        self.assertFalse(validate({'matchloaderDock':True})['matchloaderDock'])
+        self.assertEqual(validate({})['robotCollisions'],'off')
+        self.assertEqual(validate({'robotCollisions':'fixed'})['robotCollisions'],'fixed')
+        self.assertFalse(validate({'robotCollisions':'fixed','matchloaderDock':True})['matchloaderDock'])
         self.assertTrue(validate({'robotCollisions':'off','matchloaderDock':True})['matchloaderDock'])
         with self.assertRaises(ValueError):validate({'robotCollisions':'maybe'})
 

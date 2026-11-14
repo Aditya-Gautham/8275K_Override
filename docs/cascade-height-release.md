@@ -6,11 +6,11 @@ The earlier opt-in bottom-return helper copied driver R1's fixed 12 V descent.
 That could command full voltage when releasing a score well above the bottom:
 its PID transition is measured from the bottom, not from the release height.
 The operator initially requested 8 V for scoring, then reduced that request to
-7 V. This is a voltage change, not a new trajectory or a claim that either
-setting has been physically validated.
+7 V and now 6 V. This is a voltage change, not a new trajectory or a claim that
+these settings have been physically validated.
 
 `scoringLowerConfig` copies the existing return profile and changes only its
-fixed descent voltage to 7 V. Driver R1 remains unchanged at 12 V. Both profiles
+fixed descent voltage to 6 V. Driver R1 remains unchanged at 12 V. Both profiles
 switch to the existing quick PID within 5 inches of the calibrated bottom. The
 quick PID retains its 2 V minimum for target-directed output, 12 V maximum and
 existing gains. It is not a constant 2 V phase; opposing damping is not boosted
@@ -67,7 +67,7 @@ so normal end-of-route cleanup does not cut its descent short.
 
 ## Validation
 
-Host tests should cover the 7 V phase, transition into the unchanged quick PID,
+Host tests should cover the 6 V phase, transition into the unchanged quick PID,
 strict threshold comparison, one-shot release, continuation toward bottom,
 queued-release cancellation, output acknowledgement, immediate replacement,
 driver B, disable, timeout, sensor faults, and unchanged ordinary voltage moves.
@@ -84,9 +84,14 @@ The unrelated existing selector-capacity regression still fails because the
 current worktree has 16 routines but the selector exposes 15 slots; that was
 present before this change and has not been modified here.
 
-For the 7 V adjustment, the PROS build, all 29 full-adapter scenarios, the
+For the earlier 7 V adjustment, the PROS build, all 29 full-adapter scenarios, the
 two-stage controller test and all 3 simulator release tests passed. Documentation
 review confirmed that driver R1 and the quick PID settings remain unchanged.
+
+The current 6 V request changes only the scoring descent's fixed-voltage phase.
+The near-bottom quick PID, height-triggered claw release, and driver R1 behavior
+remain unchanged. The earlier results above are historical evidence, not
+physical validation of the 6 V setting.
 
 Physical acceptance remains pending: verify release height with a ruler and a
 representative load, confirm that the pin stays seated during descent, observe

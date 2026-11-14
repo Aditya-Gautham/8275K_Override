@@ -40,6 +40,9 @@ void rightQual();
 // skills
 void skills();
 void progSkills();
+// Run Four Pin, drain its final drive motion, and restore synchronous Skills
+// calls without resetting the actual pose. Autonomous route context only.
+bool runFourPinSkillsOpener();
 
 // test / diagnostic routines
 void forward48();

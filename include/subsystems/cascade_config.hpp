@@ -42,11 +42,11 @@ inline constexpr cascade_estimation::Config encoderConfig {-1, inchesPerInputRev
 inline constexpr cascade_home::PidConfig returnHomeConfig {encoderConfig.bottomHeightIn, 0.5,
                                                           700, 0, 200, 800, 12000, 50, 10000, 100, 0,
                                                           5.0, {800, 0, 240}, 2000, 12000};
-// Opt-in scoring descent only: 7 V until the last 5 in above bottom, then the
+// Opt-in scoring descent only: 6 V until the last 5 in above bottom, then the
 // same QUICK PID (2 V target-drive minimum). Driver R1 remains unchanged.
 inline constexpr cascade_home::PidConfig scoringLowerConfig = [] {
     auto config = returnHomeConfig;
-    config.coarseVoltageMv = 7000;
+    config.coarseVoltageMv = 6000;
     return config;
 }();
 // Autonomous height requests (startMoveToHeight): constant speed, no

@@ -85,8 +85,9 @@ class HostTests(unittest.TestCase):
         self.assertEqual(validate({})['fieldRotationDeg'],0)
         self.assertEqual(validate({})['firstGoalId'],'R-W')
         self.assertFalse(validate({})['matchloaderDock'])
-        self.assertEqual(validate({})['robotCollisions'],'fixed')
-        self.assertFalse(validate({'preset':'skills'})['matchloaderDock'])
+        self.assertEqual(validate({})['robotCollisions'],'off')
+        self.assertTrue(validate({'preset':'skills'})['matchloaderDock'])
+        self.assertFalse(validate({'preset':'skills','robotCollisions':'fixed'})['matchloaderDock'])
         self.assertTrue(validate({'preset':'skills','robotCollisions':'off'})['matchloaderDock'])
         for preset, rotation in [('skills',90), ('match',0), ('sandbox',0)]:
             self.assertEqual(validate({'preset':preset})['fieldRotationDeg'],rotation)

@@ -16,7 +16,7 @@ class HeightReleaseTests(unittest.TestCase):
             source.write_text('void heightTest() {' + body + '}')
             return execute(source, 'heightTest', {'robotCollisions':'off'}, trace_only=True)
 
-    def test_coarse_7v_release_while_lowering_and_quick_2v_floor(self):
+    def test_coarse_6v_release_while_lowering_and_quick_2v_floor(self):
         trace = self.run_code('''
             cascade_bringup::moveToHeight(28, 3000, {.minVoltage=12,.maxVoltage=12});
             manualClaw.close();
@@ -33,7 +33,7 @@ class HeightReleaseTests(unittest.TestCase):
         opened = releases[0]['t']
         at_open = next(f for f in trace['frames'] if f['t'] == opened)
         self.assertLess(at_open['height'], 20)
-        self.assertEqual(at_open['liftMv'], -7000)
+        self.assertEqual(at_open['liftMv'], -6000)
         self.assertGreater(at_open['height'], 8.8)
         moving = [f for f in trace['frames'] if f['t'] >= opened and f['liftMv'] < 0]
         self.assertTrue(any(f['height'] <= 8.8 and f['liftMv'] == -2000 for f in moving))

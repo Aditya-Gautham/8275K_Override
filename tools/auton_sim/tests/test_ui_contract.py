@@ -25,6 +25,7 @@ class UIContractTests(unittest.TestCase):
             self.assertIn('syncCollisionControl',script)
             self.assertIn('contacts',script)
         self.assertEqual(self.ids['robotCollisions'][0],'select')
+        self.assertIn('<option value="off" selected>', (WEB/'index.html').read_text())
         self.assertIn('recorded blocking', (WEB/'index.html').read_text())
 
     def setUp(self):

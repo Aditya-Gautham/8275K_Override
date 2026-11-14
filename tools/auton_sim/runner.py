@@ -141,7 +141,7 @@ int main(int argc, char** argv) {{
 
 def validate(options):
     defaults = {"driveScale": 1.0, "driveResponseMs": 80.0, "liftUpIps": 24.0, "liftDownIps": 24.0,
-                "maxSeconds": 120, "robotCollisions": "fixed", "routeOffsetY": -48.0, "gripOffsetZ": 0.0,
+                "maxSeconds": 120, "robotCollisions": "off", "routeOffsetY": -48.0, "gripOffsetZ": 0.0,
                 "gripOffsetMeasured": False, "captureRadius": 2.0, "captureHalfHeight": 2.0,
                 "preset": "match", "preload": "none", "interactionMode": "nearest-combo", "scoreRadius": 6.0,
                 "firstGoalId": "R-W", "firstGoalStartingPins": 4,

@@ -138,7 +138,7 @@
             <label>Lift lower at 12 V (in/s)<input id="liftDownIps" type="number" min="1" max="100" step="any" required></label>
           </div></section>
           <section class="configCard"><h2>Robot collision response</h2>
-            <label>Robot collisions<select id="robotCollisions"><option value="fixed">Fixed field</option><option value="off">Off · comparison / legacy</option></select></label>
+            <label>Robot collisions<select id="robotCollisions"><option value="fixed">Fixed field</option><option value="off" selected>Off · comparison / legacy</option></select></label>
             <p>Fixed field blocks the existing drivetrain and aligner shapes against walls, goals and matchloader structures. Red is recorded blocking contact; orange overlaps with toggles/pieces are nonblocking. The controller keeps running until its normal exit or timeout. No upper-mechanism, tipping, traction or impact-force validation.</p>
           </section>
           <section class="configCard"><h2>Matchloader docking <span class="pill assumed">Assumed guide</span></h2><div class="settingsGrid">

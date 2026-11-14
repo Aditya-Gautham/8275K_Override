@@ -43,6 +43,41 @@ run to load the new assisted-claw settings and host adapter.
 
 ## Route selection
 
+### Combined Four Pin → Prog Skills
+
+```sh
+python3 tools/auton_sim.py --routine progSkills --preset skills
+```
+
+The host compiles the current `progSkills()` and its locally defined callees,
+including `runFourPinSkillsOpener()` and `fourPinStack()`. Boolean returns,
+arguments, conditionals, and waits execute as C++, not as a flattened waypoint
+list. The opener uses asynchronous motion; its helper drains the last drive
+request and restores synchronous calls before Skills continues. All calls share
+one simulated pose, clock, cascade, and claw. The handoff does not seed a second
+pose or substitute the opener's requested endpoint for its actual result.
+
+Select Prog Skills and **Rebuild** after editing the route. Existing playback is
+a saved run, not a live view of the source. Definitions and motion calls inside
+helpers retain their original source-line links. No robot source edit is needed
+to simulate this calling convention.
+
+Collisions default to **Off** so the full route loads without a startup-overlap
+abort. Enable **Robot Configuration → Robot collisions → Fixed field** and
+rebuild when checking clearance. Fixed-field collisions apply to a nested routine's starting pose. With
+the current `fourPinStack()` start `(7.8, -14.5, 215°)` and route Y offset `-48`,
+the simulated chassis overlaps the south wall at startup. This is a geometry
+fault, not an unsupported function call. The simulator does not silently move
+the robot or fall back to collision Off when Fixed field is selected.
+The default collision-off preview is not evidence of physical clearance. Confirm the starting pose,
+route frame, and collision geometry before relying on collision-enabled runs.
+
+Nested-call regressions (including the current combined route):
+
+```sh
+python3 -m unittest discover -s tools/auton_sim/tests -p 'test_function_calls.py'
+```
+
 ### Pure Pursuit Benchmark
 
 ```sh
@@ -182,8 +217,8 @@ hardware functions without adapters fail to compile. They are not silently run.
 
 ### Closed-loop fixed-field collisions
 
-**Robot Configuration → Robot collisions → Fixed field** is the default for new
-runs. Choose **Off** for the previous collision-free comparison. Recordings with
+**Robot Configuration → Robot collisions → Off** is the default for new
+runs. Choose **Fixed field** to opt into contact-aware simulation. Recordings with
 no collision-mode metadata remain Off; viewing them does not run new physics.
 Restart an older server, then **Rebuild & simulate** to generate contact-aware frames.
 
