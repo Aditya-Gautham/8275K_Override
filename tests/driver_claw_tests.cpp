@@ -74,6 +74,7 @@ inline void setTab(Tab) {}
 }
 namespace robot {
 inline bool testAutonActive() { return false; }
+bool autonomousEnabled() { return false; }
 }
 namespace motiontest {
 inline bool prepareDriver() { return fixture::handoffOk; }
@@ -100,6 +101,7 @@ inline void cancelRoutine() {}
 inline void stopAll() { fixture::homeActive = false; }
 
 void fixture::advance() {
+    manualClaw.serviceOutput(); // Pump the real output owner's next tick.
     snapshots.push_back({manualClaw.position(), homeActive, hWrites()});
     ++index;
     assert(index < 1000); // A stuck loop fails instead of hanging a test run.
@@ -114,6 +116,7 @@ void run(std::vector<fixture::Input> inputs, bool handoff = true, bool startOpen
     fixture::snapshots.clear(); fixture::index = fixture::driveUpdates = fixture::liftUpdates = fixture::homeStarts = 0;
     fixture::handoffOk = handoff; fixture::homeActive = false;
     if (startOpen) manualClaw.open(); else manualClaw.close();
+    manualClaw.serviceOutput();
     pros::adi::valveWrites.clear();
     opcontrol();
 }
@@ -121,6 +124,11 @@ void expect(unsigned index, ClawPosition position, unsigned writes) {
     assert(index < fixture::snapshots.size());
     assert(fixture::snapshots[index].claw == position);
     assert(fixture::snapshots[index].hWrites == writes);
+}
+bool serviceClaw(std::uint32_t now) {
+    const bool fired = manualClaw.service(now);
+    manualClaw.serviceOutput(); // Scheduled intent and actual valve output are separate.
+    return fired;
 }
 int main() {
     manualClaw.initialize(); togglePistons.initialize();
@@ -162,19 +170,19 @@ int main() {
     assert(fixture::driveUpdates == 0 && fixture::liftUpdates == 0);
 
     // Scheduled open/close for routes: fires on service() once due, i.e. during the motion the route is blocked in.
-    manualClaw.beginAutonomousControl(); manualClaw.close(); pros::adi::valveWrites.clear();
+    manualClaw.beginAutonomousControl(); manualClaw.close(); manualClaw.serviceOutput(); pros::adi::valveWrites.clear();
     manualClaw.openIn(200);
-    assert(manualClaw.scheduledPending() && !manualClaw.service(1000)); // first service stamps due = 1200
-    assert(!manualClaw.service(1199) && manualClaw.position() == ClawPosition::Closed && pros::adi::valveWrites.empty());
-    assert(manualClaw.service(1200) && manualClaw.position() == ClawPosition::Open && pros::adi::valveWrites.size() == 1);
-    assert(!manualClaw.service(5000) && !manualClaw.scheduledPending()); // one-shot
-    manualClaw.closeIn(0); assert(manualClaw.service(6000) && manualClaw.position() == ClawPosition::Closed); // zero delay: next tick
+    assert(manualClaw.scheduledPending() && !serviceClaw(1000)); // first service stamps due = 1200
+    assert(!serviceClaw(1199) && manualClaw.position() == ClawPosition::Closed && pros::adi::valveWrites.empty());
+    assert(serviceClaw(1200) && manualClaw.position() == ClawPosition::Open && pros::adi::valveWrites.size() == 1);
+    assert(!serviceClaw(5000) && !manualClaw.scheduledPending()); // one-shot
+    manualClaw.closeIn(0); assert(serviceClaw(6000) && manualClaw.position() == ClawPosition::Closed); // zero delay: next tick
     manualClaw.openIn(50); manualClaw.closeIn(50); // a new call replaces the pending one
-    assert(!manualClaw.service(7000) && manualClaw.service(7050) && manualClaw.position() == ClawPosition::Closed);
-    manualClaw.openIn(50); manualClaw.cancelScheduled(); assert(!manualClaw.service(9000) && manualClaw.position() == ClawPosition::Closed);
+    assert(!serviceClaw(7000) && serviceClaw(7050) && manualClaw.position() == ClawPosition::Closed);
+    manualClaw.openIn(50); manualClaw.cancelScheduled(); assert(!serviceClaw(9000) && manualClaw.position() == ClawPosition::Closed);
     manualClaw.openIn(10); manualClaw.beginDriverControl(false); // driver entry drops it
-    assert(!manualClaw.scheduledPending() && !manualClaw.service(99999) && manualClaw.position() == ClawPosition::Closed);
+    assert(!manualClaw.scheduledPending() && !serviceClaw(99999) && manualClaw.position() == ClawPosition::Closed);
     manualClaw.beginAutonomousControl(); manualClaw.openIn(1); // due across the millis rollover
-    assert(!manualClaw.service(0xfffffffeu) && manualClaw.service(0) && manualClaw.position() == ClawPosition::Open);
+    assert(!serviceClaw(0xfffffffeu) && serviceClaw(0) && manualClaw.position() == ClawPosition::Open);
     std::puts("Real driver B: R1 priority, in-transit toggles, lift/drive isolation, held edges, disable and scheduled open/close: PASS");
 }

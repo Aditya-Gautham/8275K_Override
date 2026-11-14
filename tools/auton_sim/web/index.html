@@ -30,9 +30,9 @@
   <section id="playback" class="workspace" role="tabpanel" aria-labelledby="tab-playback">
     <section id="viewport" aria-label="3D field and simulated robot">
       <div class="viewbar"><div class="buttonGroup" aria-label="Camera presets"><button data-view="iso">3D</button><button data-view="top">Top</button><button data-view="side">Side</button></div><button id="fit">Fit field</button><button id="focus">Focus selected</button><label><input type="checkbox" id="trail" checked> Path</label><label title="Hide distant objects around the selection"><input type="checkbox" id="localView">Isolate area</label><label class="fovControl">FOV <input id="cameraFov" type="range" min="15" max="100" step="1" value="40" aria-label="Camera field of view in degrees"><output id="fovValue">40°</output></label></div>
-      <div class="modelBadge">Robot CAD · visual-only contacts · <span id="fieldBasis">dimension-based field</span></div>
+      <div class="modelBadge">Robot CAD · drivetrain/aligner contact model · <span id="fieldBasis">dimension-based field</span></div>
       <div id="poseHud">—</div>
-      <div id="legend">Red = current overlap · orange = rear grip · cyan dot = odometry origin</div>
+      <div id="legend">Red = recorded blocking contact (response on) · orange = nonblocking overlap / rear grip · cyan = odometry origin</div>
       <details id="cameraHelp"><summary>Camera & keyboard controls</summary><p>Right-drag to orbit · middle-drag or Ctrl + right-drag to pan · scroll to zoom. Click an object to inspect it.<br>Space: play/pause · ← / →: one frame · F: fit field.</p></details>
     </section>
     <aside>
@@ -48,7 +48,7 @@
           <div class="stat"><span>Claw command</span><strong id="clawNow">—</strong><small id="heldNow">—</small></div>
         </div>
         <dl id="robotNow"></dl>
-        <div class="collisionPanel"><label><input type="checkbox" id="collisionWireframe"> Collision wireframe</label><p id="collisionNow" role="status">Loading CAD contact preview…</p><small>Current frame only; no collision log or motion response. Aligner + drivetrain, not whole-robot clearance.</small></div>
+        <div class="collisionPanel"><label><input type="checkbox" id="collisionWireframe"> Collision wireframe</label><p id="collisionNow" role="status">Loading CAD contact status…</p><small>Fixed field: recorded blocking contacts follow the timeline. Off: overlap preview only. Aligner + drivetrain, not whole-robot clearance.</small></div>
         <div class="sectionHeading"><h2>Inspect an object</h2><button id="inspectFocus" class="textButton">Zoom to it</button></div>
         <label class="sr-only" for="selection">Selection</label><select id="selection"></select>
         <h3 id="selectionTitle">Robot center</h3><dl id="selectionValues"></dl>
@@ -128,7 +128,7 @@
       <div class="configLayout">
         <div>
           <section class="configCard"><h2>Robot geometry <span class="pill">Read-only</span></h2><p>Current source configuration and agreed visualization dimensions. Not proof of physical calibration.</p><dl id="modelDetails"></dl></section>
-          <section class="configCard"><h2>Model boundaries</h2><ul><li>The colored robot is the imported STEP assembly in a fixed pose. Collision preview covers separate drivetrain shapes and the detailed concave aligner only. Red overlap does not stop motion and is not logged. The optional guided docking stop remains a separate assumption.</li><li>Odometry origin is 1 inch from the CAD origin away from the aligner, with no sideways offset. The CAD +X/intake end is treated as forward. Floor is set by the six drive-wheel bottoms.</li><li>Odometry is ideal. Sensor noise, drift, string slack and wheel slip are not modeled.</li><li>Objects have gravity and contacts. Field clusters, grip behavior, friction and masses are provisional.</li><li>The height reference is the <strong>top of the moving carriage</strong>, not the claw or pin tip. The separate ruler follows height; the CAD assembly does not articulate.</li></ul><p>Check route intent and sequence order here. Validate timing, reach, clearance, and accuracy on the robot.</p></section>
+          <section class="configCard"><h2>Model boundaries</h2><ul><li>The colored robot is a fixed STEP assembly. Fixed-field response uses 302 drivetrain/concave-aligner proxies on a planar dynamic body; upper mechanisms are excluded. Contacts are logged and constrain motion. Toggles and loose objects never block the robot. Collision Off retains the old overlap preview and optional guided docking stop. Robot restitution is zero, friction is 0.55, and mass/inertia are uncalibrated geometry-based assumptions. No tipping, climbing, traction, or impact-force prediction.</li><li>Odometry origin is 1 inch from the CAD origin away from the aligner, with no sideways offset. The CAD +X/intake end is treated as forward. Floor is set by the six drive-wheel bottoms.</li><li>Odometry is ideal. Sensor noise, drift, string slack and wheel slip are not modeled.</li><li>Objects have gravity and contacts. Field clusters, grip behavior, friction and masses are provisional.</li><li>The height reference is the <strong>top of the moving carriage</strong>, not the claw or pin tip. The separate ruler follows height; the CAD assembly does not articulate.</li></ul><p>Check route intent and sequence order here. Validate timing, reach, clearance, and accuracy on the robot.</p></section>
         </div>
         <div>
           <section class="configCard"><h2>Motion response <span class="pill assumed">Assumed</span></h2><div class="settingsGrid">
@@ -137,6 +137,10 @@
             <label>Lift rise at 12 V (in/s)<input id="liftUpIps" type="number" min="1" max="100" step="any" required></label>
             <label>Lift lower at 12 V (in/s)<input id="liftDownIps" type="number" min="1" max="100" step="any" required></label>
           </div></section>
+          <section class="configCard"><h2>Robot collision response</h2>
+            <label>Robot collisions<select id="robotCollisions"><option value="fixed">Fixed field</option><option value="off">Off · comparison / legacy</option></select></label>
+            <p>Fixed field blocks the existing drivetrain and aligner shapes against walls, goals and matchloader structures. Red is recorded blocking contact; orange overlaps with toggles/pieces are nonblocking. The controller keeps running until its normal exit or timeout. No upper-mechanism, tipping, traction or impact-force validation.</p>
+          </section>
           <section class="configCard"><h2>Matchloader docking <span class="pill assumed">Assumed guide</span></h2><div class="settingsGrid">
             <label class="checkLabel"><input id="matchloaderDock" type="checkbox"> Enable guided matchloader stop</label>
             <label>Dock robot-center X (route inches)<input id="dockX" type="number" min="-144" max="144" step="any" required></label>

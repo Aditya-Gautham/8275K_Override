@@ -17,6 +17,8 @@ void event(const char* type, const std::string& text, const char* state="");
 void initialize(double driveScale, double liftUp, double liftDown, unsigned limitMs, double responseMs,
                 bool dockingEnabled=false, double dockX=58.8, double dockY=-11.3);
 void finishRun();
+void cancelMotion();
+void enableCollisionPhysics();
 void frame();
 void delay(unsigned ms);
 [[noreturn]] void unsupported(const char* name);

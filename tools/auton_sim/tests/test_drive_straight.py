@@ -14,7 +14,7 @@ class StraightDriveTests(unittest.TestCase):
         for name, distance in CASES.items():
             with self.subTest(routine=name):
                 trace = execute(FIXTURES, name, {"preset": "sandbox", "matchloaderDock": False,
-                                                "routeOffsetY": 0}, trace_only=True)
+                                                "routeOffsetY": 0, "robotCollisions":"off"}, trace_only=True)
                 self.assertTrue(trace["complete"])
                 self.assertFalse(trace["config"]["dockingEnabled"])
                 motions = straight_motions(trace)

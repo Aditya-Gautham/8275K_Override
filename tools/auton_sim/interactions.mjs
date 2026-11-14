@@ -27,6 +27,29 @@ export function nearestGoal(goals,point,radius=Infinity) {
   return goal && distance(goal,point)<=radius ? {goal,distanceIn:distance(goal,point)} : null;
 }
 
+// Explicit rehearsal intent from the existing "Knock over top cup" comment.
+// Match executed OPEN -> driveStraight -> CLOSE -> reverse point move -> OPEN,
+// not source line numbers or every close near a goal. This is NOT collision proof.
+export function cupKnockoverSequences(trace) {
+  const lines=(trace.source??'').split('\n');
+  const commands=trace.events.filter(e=>e.type==='claw'&&['OPEN','CLOSED'].includes(e.state));
+  const sequences=[];
+  const failed=m=>['TIMEOUT','CANCELLED','EXECUTION_FAULT','SENSOR_FAULT','SKIPPED'].includes(m.exit);
+  for(let i=0;i<trace.motions.length;i++) {
+    const away=trace.motions[i],ram=trace.motions[i+1];
+    if(!/^\s*chassis\.driveStraight\s*\(/.test(lines[away.line-1]??'') ||
+       !/\/\/\s*Knock over top cup\b/i.test(lines[away.line-2]??''))continue;
+    const index=commands.findLastIndex(c=>c.t<=away.start);
+    const release=commands[index],close=commands[index+1],finish=commands[index+2];
+    if(release?.state!=='OPEN'||close?.state!=='CLOSED'||!ram||ram.kind!=='POINT'||ram.forwards!==false||
+       close.t<away.end||close.t>ram.start)continue;
+    const completed=finish?.state==='OPEN'&&finish.t>=ram.end&&
+      finish.t<=(trace.motions[i+2]?.start??Infinity)&&!failed(away)&&!failed(ram);
+    sequences.push({release,close,finish:completed?finish:null});
+  }
+  return sequences;
+}
+
 // Unlimited operator supply is an explicit rehearsal assumption. Only a nearby
 // loader can supply a combo; this does not replace field pickups elsewhere.
 export function matchloadCombo(loader,serial,d,suppliedAtMs=0){

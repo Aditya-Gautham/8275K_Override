@@ -62,7 +62,7 @@ def decode_frame(line):
     elif kind == "MOTION":
         if value.get("exit") not in TERMINAL | {"RUNNING", "PENDING"} or not 1 <= value.get("id", 0) <= 64:
             raise ValueError("bad motion")
-        if record!=value["id"] or value.get("kind") not in {"POINT","TURN","POSE","SWING"} or not isinstance(value.get("label"),str):
+        if record!=value["id"] or value.get("kind") not in {"POINT","TURN","POSE","SWING","PATH"} or not isinstance(value.get("label"),str):
             raise ValueError("bad motion identity")
     required={"META":("seed",),"MOTION":("start","end","target"),"SAMPLE":("pose","target"),
               "MOTOR":("velocity_rpm","voltage_v","current_a","temperature_c")}.get(kind,())
@@ -104,7 +104,7 @@ def derive(samples, motions, start_ms):
         row.update(dict.fromkeys(fields))
         valid = s["valid"] & 1 and finite(*p)
         motion = motions.get(s["step"])
-        if not motion or motion["kind"]=="POINT": row["target_heading_deg"]=None
+        if not motion or motion["kind"] in {"POINT","PATH"}: row["target_heading_deg"]=None
         origin = motion.get("start") if motion else None
         if valid and origin and finite(*origin):
             dx, dy = p[0] - origin[0], p[1] - origin[1]
@@ -112,7 +112,7 @@ def derive(samples, motions, start_ms):
             row.update(progress_in=dx*math.sin(angle)+dy*math.cos(angle),
                        sideways_drift_in=dx*math.cos(angle)-dy*math.sin(angle),
                        displacement_in=math.hypot(dx,dy), heading_change_deg=p[2]-origin[2])
-            if motion["kind"] in {"POINT","POSE"} and finite(*target[:2]):
+            if motion["kind"] in {"POINT","POSE","PATH"} and finite(*target[:2]):
                 row["position_error_in"] = math.hypot(target[0]-p[0], target[1]-p[1])
         continuous = (valid and previous is not None and previous["valid"] & 1 and
                       s["seq"] == previous["sample_seq"]+1 and
@@ -307,6 +307,9 @@ class Collector:
                 heading_error=[abs(math.remainder(m["target"][2]-r["heading_deg"],360)) for r in trace if m["kind"] in {"TURN","POSE","SWING"} and finite(r["heading_deg"],m["target"][2]) and r["valid"]&1]
                 row["max_heading_error_deg"]=max(heading_error,default=None)
                 row["heading_metric"]="TARGET_ERROR" if m["kind"] in {"TURN","POSE","SWING"} else "START_HEADING_MINUS_END"
+                if m["kind"]=="PATH":
+                    row["heading_metric"]="NO_FINAL_HEADING_TARGET"
+                    row["target_heading_deg"]=None
                 if m["kind"] in {"TURN","SWING"} and finite(*m.get("start",[]),*m.get("target",[])):
                     delta=math.remainder(m["target"][2]-m["start"][2],360)
                     if m.get("direction")==1 and delta<0: delta+=360

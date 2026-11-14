@@ -21,6 +21,26 @@ int main() {
     assert(config.kP == 700 && config.kI == 0 && config.kD == 200);
     assert(config.quickGains.kP == 800 && config.quickGains.kI == 0 && config.quickGains.kD == 240);
     assert(config.coarseVoltageMv == 12000 && config.quickMinVoltageMv == 2000 && config.maxVoltageMv == 12000);
+    // Scoring uses its own 7 V coarse descent; driver R1 remains unchanged.
+    auto scoring = cascade_bringup::scoringLowerConfig;
+    assert(scoring.coarseVoltageMv == 7000 && scoring.quickDistanceIn == 5);
+    assert(scoring.quickMinVoltageMv == 2000);
+    assert(scoring.quickGains.kP == config.quickGains.kP &&
+           scoring.quickGains.kI == config.quickGains.kI &&
+           scoring.quickGains.kD == config.quickGains.kD);
+    scoring.targetHeightIn = 6; // Exactly representable coordinates for the boundary.
+    PidController scoringHandoff(scoring);
+    step(scoringHandoff, 0, 20, true);
+    assert(scoringHandoff.stage() == PidStage::Coarse && scoringHandoff.state().commandMv == -7000);
+    step(scoringHandoff, 100, 11.1);
+    assert(scoringHandoff.stage() == PidStage::Coarse && scoringHandoff.state().commandMv == -7000);
+    step(scoringHandoff, 200, 11);
+    assert(scoringHandoff.stage() == PidStage::Quick);
+    PidController scoringFloor(scoring);
+    step(scoringFloor, 0, 6.7, true);
+    assert(scoringFloor.state().commandMv == -2000);
+    step(scoringFloor, 10, 6.4);
+    assert(scoringFloor.state().phase == Phase::Completed && scoringFloor.state().commandMv == 0);
     auto boundaryConfig = config;
     boundaryConfig.targetHeightIn = 6; // Exact host-test coordinates for the live 5-inch threshold.
     PidController fiveInchHandoff(boundaryConfig);

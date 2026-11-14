@@ -2,7 +2,7 @@
 // Canvas 2D needs no WebGL. Robot/piece symbols are NOT collision geometry.
 import {deriveMetrics,finitePeak} from './metrics.mjs';
 import {createCharts} from './charts.mjs';
-import {defaultFieldRotation,routineFieldPreset,rotationToggleState} from './field-settings.mjs';
+import {defaultFieldRotation,routineFieldPreset,rotationToggleState,routineFrameSettings,routineLabel} from './field-settings.mjs';
 
 export function frameAt(frames,time){
   let lo=0,hi=frames.length-1;
@@ -28,8 +28,8 @@ export async function startPlanPlayback({initialState,realPlayback}){
   for(const el of document.querySelectorAll('[data-view]')){el.disabled=el.dataset.view!=='top';el.onclick=()=>{zoom=false;draw();};}
   for(const id of ['localView','cameraFov','collisionWireframe','tab-recording']){$(id).disabled=true;$(id).title='Unavailable in the 2D compatibility view';}
   document.querySelector('.fovControl').hidden=true;
-  $('collisionNow').textContent='3D CAD contacts unavailable in 2D; no clearance verdict.';
-  $('collisionNow').nextElementSibling.textContent='Robot and field symbols are a simplified top-down view, not collision checks.';
+  $('collisionNow').textContent='Loading recorded collision status…';
+  $('collisionNow').nextElementSibling.textContent='Recorded CAD contacts are replayed here; the 2D arrow gives no clearance verdict. Ignored overlap previews require the 3D view.';
   $('recordStatus').textContent='Recording requires the 3D renderer. Real video labeling is available in Real Playback.';
   $('selection').innerHTML='<option value="robot">Robot / odometry center</option>';
   $('selectionEvidence').textContent='The triangle is a heading marker, not a measured robot footprint. Route, heading, timestamps, lift and object positions come from the same simulation used by 3D Playback.';
@@ -58,7 +58,7 @@ export async function startPlanPlayback({initialState,realPlayback}){
     for(const t of run.field.toggles??[]){const v=noseVector(t.heading??0),d=run.field.dimensions.toggleLength/2;line([[t.x-v.x*d,t.y-v.y*d],[t.x+v.x*d,t.y+v.y*d]],'#bbc4ce',3);}
     for(let k=0;k<run.objectIds.length;k++){const xyz=run.objectStates[index]?.[k];if(!xyz)continue;const q=p(xyz[0],xyz[1]),o=run.field.objects.find(o=>o.id===run.objectIds[k]);ctx.fillStyle=color(o?.color);ctx.beginPath();ctx.arc(q.x,q.y,Math.max(2,1.5*scale),0,2*Math.PI);ctx.fill();}
     if($('trail').checked)line(run.frames.filter((_,i)=>i%4===0||i===run.frames.length-1).map(f=>[f.x,f.y+offset]),'#68d4e7',1.5);
-    const q=p(f.x,f.y+offset);ctx.save();ctx.translate(q.x,q.y);ctx.rotate(f.heading*Math.PI/180);ctx.fillStyle='#96edfa';ctx.strokeStyle='#101922';ctx.lineWidth=2;
+    const q=p(f.x,f.y+offset);ctx.save();ctx.translate(q.x,q.y);ctx.rotate(f.heading*Math.PI/180);ctx.fillStyle=f.contacts?.length?'#ff5353':'#96edfa';ctx.strokeStyle='#101922';ctx.lineWidth=2;
     ctx.beginPath();ctx.moveTo(0,-12);ctx.lineTo(8,9);ctx.lineTo(0,5);ctx.lineTo(-8,9);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
     if(f.grip){const g=p(f.grip[0],f.grip[1]);ctx.fillStyle='#ffb457';ctx.beginPath();ctx.arc(g.x,g.y,3,0,2*Math.PI);ctx.fill();}
   }
@@ -74,6 +74,10 @@ export async function startPlanPlayback({initialState,realPlayback}){
     $('poseHud').textContent=`X ${fmt(f.x)} · Y ${fmt(f.y+(run.settings.routeOffsetY??0))} in · ${fmt(f.heading)}°`;
     $('heightNow').textContent=fmt(f.height,' in');$('heightTarget').textContent=`Target ${fmt(f.targetHeight,' in')}`;
     $('clawNow').textContent=f.clawClosed?'Closed':'Open';$('heldNow').textContent=f.heldIds?.length?`Holding ${f.heldIds.length} objects`:'No object held';
+    $('collisionNow').textContent=run.settings.robotCollisions==='fixed'?
+      (f.contacts?.length?`Recorded blocking contact: ${[...new Set(f.contacts.map(c=>c.obstacleId))].join(', ')}`:'Fixed-field response on · no recorded contact at this frame'):
+      'Collision response off · legacy recording / comparison';
+    $('collisionNow').classList.toggle('contact',!!f.contacts?.length);
     dl('robotNow',[['Field position',`${fmt(f.x)}, ${fmt(f.y+(run.settings.routeOffsetY??0))} in`],['Nose heading',fmt(f.heading,'°')],['Lift state',f.liftState],['View','2D · same simulated frames']]);
     dl('selectionValues',[['Left / right output',`${fmt(f.left)} / ${fmt(f.right)}`]]);
     dl('mechanismValues',[['Carriage height',fmt(f.height,' in')],['Lift command',fmt(f.liftMv/1000,' V')],['Claw command',f.clawClosed?'Closed':'Open']]);
@@ -102,6 +106,7 @@ export async function startPlanPlayback({initialState,realPlayback}){
   function restore(){
     $('routine').value=run.routine;$('preset').value=run.settings.preset;
     for(const [k,v]of Object.entries(run.settings)){const el=$(k);if(el)el.type==='checkbox'?el.checked=v:el.value=v;}
+    $('robotCollisions').value=run.settings.robotCollisions??'off';syncCollisionControl();
     Object.assign($('rotateField90'),rotationToggleState(run.settings.fieldRotationDeg??0));$('pending').hidden=true;
     $('configStatus').textContent='Settings match this playback.';
   }
@@ -115,20 +120,26 @@ export async function startPlanPlayback({initialState,realPlayback}){
     for(const el of document.querySelectorAll('[data-time]'))el.onclick=()=>seek(+el.dataset.time);
     for(const el of document.querySelectorAll('#code .line'))el.onclick=()=>{const e=run.events.find(e=>e.line===+el.id.slice(5));if(e)seek(e.t);};
     $('modelNotesTitle').textContent='Model assumptions are included below';$('peakSpeed').textContent=fmt(finitePeak(metrics,'speed'),' in/s');
-    dl('modelDetails',[['View','2D compatibility; no CAD contacts'],['Motion data','Same saved simulation frames'],['Field inside',fmt(run.field.dimensions.inside,' in')],['Field rotation',fmt(run.field.rotationDeg,'°')]]);
+    dl('modelDetails',[['View','2D compatibility; recorded CAD contacts'],['Motion data','Same saved simulation frames'],['Field inside',fmt(run.field.dimensions.inside,' in')],['Field rotation',fmt(run.field.rotationDeg,'°')]]);
     $('buildStatus').textContent=`${run.complete?'Route executed':'Partial run'} · ${run.motions.length} motions · 2D (WebGL unavailable)`;
     restore();show(0);
   }
   const dirty=()=>{$('pending').hidden=false;$('configStatus').textContent='Unapplied edits · current playback is unchanged.';};
+  function syncCollisionControl(){const fixed=$('robotCollisions').value==='fixed';$('matchloaderDock').disabled=fixed;if(fixed)$('matchloaderDock').checked=false;}
+  $('robotCollisions').onchange=()=>{syncCollisionControl();dirty();};
   $('configForm').oninput=dirty;$('discardSettings').onclick=restore;
   $('rotateField90').onchange=()=>{$('fieldRotationDeg').value=$('rotateField90').checked?90:0;dirty();};
   $('fieldRotationDeg').onchange=()=>{Object.assign($('rotateField90'),rotationToggleState(+$('fieldRotationDeg').value));dirty();};
   const preset=()=>{$('fieldRotationDeg').value=defaultFieldRotation($('preset').value);Object.assign($('rotateField90'),rotationToggleState(+$('fieldRotationDeg').value));dirty();};
-  $('preset').onchange=preset;$('routine').onchange=()=>{const p=routineFieldPreset($('routine').value);if(p){$('preset').value=p;preset();}else dirty();};
+  $('preset').onchange=preset;$('routine').onchange=()=>{
+    const routine=$('routine').value,p=routineFieldPreset(routine);if(p){$('preset').value=p;preset();}
+    for(const [key,value]of Object.entries(routineFrameSettings(routine))){const el=$(key);el.type==='checkbox'?el.checked=value:el.value=value;}
+    dirty();
+  };
   async function rebuild(){
     if(busy||!run)return;if(!$('configForm').checkValidity()){switchWorkspace('configuration');$('configForm').reportValidity();return;}
     const settings={...run.settings};for(const k of Object.keys(settings)){const el=$(k);if(el)settings[k]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;}
-    settings.fieldRotationDeg=+$('fieldRotationDeg').value;settings.preset=$('preset').value;
+    settings.fieldRotationDeg=+$('fieldRotationDeg').value;settings.preset=$('preset').value;settings.robotCollisions=$('robotCollisions').value;
     busy=true;pause();$('simulate').disabled=$('apply').disabled=true;$('loading').hidden=false;
     try{const res=await fetch('/api/simulate',{method:'POST',headers:{'Content-Type':'application/json','X-Sim-Token':token},body:JSON.stringify({routine:$('routine').value,settings})});const data=await res.json();if(!res.ok||data.error)throw Error(data.error??'Simulation failed');load(data.run);}
     catch(e){$('buildStatus').textContent=`Rebuild failed: ${e.message} · previous run retained`;}
@@ -143,6 +154,6 @@ export async function startPlanPlayback({initialState,realPlayback}){
     if(playing&&run){const next=Math.min(run.frames.at(-1).t,time+Math.min(100,now-last)*+$('speed').value);show(frameAt(run.frames,next));time=next;if(index===run.frames.length-1)pause();}
     last=now;requestAnimationFrame(animate);
   }
-  try{const data=await initialState;token=data.token;$('routine').innerHTML=data.routines.map(r=>`<option>${esc(r)}</option>`).join('');load(data.run);requestAnimationFrame(animate);}
+  try{const data=await initialState;token=data.token;$('routine').innerHTML=data.routines.map(r=>`<option value="${esc(r)}">${esc(routineLabel(r))}</option>`).join('');load(data.run);requestAnimationFrame(animate);}
   catch(e){$('buildStatus').textContent=`Playback failed: ${e.message}`;$('buildStatus').classList.add('error');}
 }

@@ -41,10 +41,11 @@ export async function createRobotModel(){
   const origin=new THREE.Mesh(new THREE.SphereGeometry(.18,12,8),new THREE.MeshBasicMaterial({color:0x80efff,depthTest:false}));
   origin.position.z=.15;origin.renderOrder=20;group.add(origin);
   group.add(new THREE.ArrowHelper(new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,3.2),4,0x80efff,1,.6));
-  return {group,model,showContacts(contacts,wireframe){
+  return {group,model,showContacts(contacts,wireframe,nonblocking=new Set()){
     for(const [id,{fill,wire,part}]of overlays){
-      const hit=contacts.has(id);fill.visible=hit;wire.visible=wireframe||hit;
-      wire.material.color.setHex(hit?0xff3434:part.category==='aligner'?0xffb44d:0x68d4e7);
+      const hit=contacts.has(id),ignored=nonblocking.has(id);fill.visible=hit||ignored;wire.visible=wireframe||hit||ignored;
+      fill.material.color.setHex(hit?0xff2424:0xffad32);
+      wire.material.color.setHex(hit?0xff3434:ignored?0xffad32:part.category==='aligner'?0xffb44d:0x68d4e7);
     }
   }};
 }

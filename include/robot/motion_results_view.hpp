@@ -60,7 +60,7 @@ inline Row format(const motiontest::MotionResult& result) {
         std::strcpy(row.motion,"TURN");char heading[12];number(heading,request.target.heading);
         std::snprintf(row.target,sizeof(row.target),"%s deg",heading);
     } else {
-        std::strcpy(row.motion,"MOVE");char x[12],y[12];number(x,request.target.x);number(y,request.target.y);
+        std::strcpy(row.motion,request.kind==motiontest::Kind::Path?"PATH":"MOVE");char x[12],y[12];number(x,request.target.x);number(y,request.target.y);
         std::snprintf(row.target,sizeof(row.target),"(%s, %s)",x,y);
     }
     if(result.exit==motiontest::Exit::Pending) std::strcpy(row.status,"--");

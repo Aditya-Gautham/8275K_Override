@@ -363,6 +363,8 @@ MotionResult runMotion(const MotionRequest& request) {
         p.chasePoint = request.chasePoint; p.clampDistance = request.clampDistance;
         if (request.holdHeading) p.lockedHeading = request.target.heading;
         chassis.moveToPoint(request.target.x, request.target.y, request.timeoutMs, p, false);
+    } else if (request.kind == Kind::Path) {
+        chassis.follow(*request.path, request.lookaheadIn, request.timeoutMs, request.forwards, false);
     } else if (request.kind == Kind::Pose) {
         lemlib::MoveToPoseParams p;
         p.forwards = request.forwards; p.maxSpeed = request.maxSpeed; p.minSpeed = request.minSpeed;
@@ -394,6 +396,7 @@ MotionResult runMotion(const MotionRequest& request) {
     row.positionError = !angularOnly(request.kind) ? std::hypot(request.target.x - row.end.x, request.target.y - row.end.y) : NAN;
     row.headingError = wrappedError(request.kind != Kind::Point || request.holdHeading ?
                                    request.target.heading : row.start.heading, row.end.heading);
+    if (request.kind == Kind::Path) row.headingError = NAN; // Path speed samples do not specify final heading.
     // One human-readable line per motion over USB (`pros terminal`): what it
     // aimed at, where it ended (route frame), the errors and how it exited.
     std::printf("MOTION %02d %-5s target (%.1f, %.1f, %.0f)  end (%.1f, %.1f, %.0f)  err %.1f in %+.1f deg  %s %ums\n",
@@ -443,7 +446,8 @@ void executeScriptMotion(MotionRequest request) {
     }
     request.id = index + 1;
     if (!request.label[0]) {
-        if (request.kind == Kind::Swing) std::snprintf(request.label,sizeof(request.label),"Swing %c %.2f deg",request.lockedSide == 0 ? 'L' : 'R',request.target.heading);
+        if (request.kind == Kind::Path) std::snprintf(request.label,sizeof(request.label),"Path %.2f,%.2f",request.target.x,request.target.y);
+        else if (request.kind == Kind::Swing) std::snprintf(request.label,sizeof(request.label),"Swing %c %.2f deg",request.lockedSide == 0 ? 'L' : 'R',request.target.heading);
         else if (request.kind == Kind::Turn) std::snprintf(request.label,sizeof(request.label),"Turn %.2f deg",request.target.heading);
         else std::snprintf(request.label,sizeof(request.label),"Move %.2f,%.2f",request.target.x,request.target.y);
     }

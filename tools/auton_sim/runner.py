@@ -10,7 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-ALIASES = {"progskills": "progSkills", "awp": "soloAWP", "elim": "elims"}
+ALIASES = {"progskills": "progSkills", "awp": "soloAWP", "elim": "elims", "fourpinstack": "fourPinStack"}
 HELPERS = {"startPose", "waitAuton", "routeReady", "wallReset"}
 
 
@@ -41,7 +41,40 @@ def routines(source):
             re.match(r'void\s+\w+\s*\(\s*\)', text[a:b])]
 
 
-def generate(source, routine):
+def routine_options(routine, options=None):
+    options = dict(options or {})
+    if routine in ('purePursuitBenchmark', 'purePursuitReverseBenchmark'):
+        # This export is already field-centered, unlike the shifted Skills route.
+        for key, value in {'routeOffsetY': 0, 'matchloaderDock': False,
+                           'preset': 'match', 'fieldRotationDeg': 0}.items():
+            options.setdefault(key, value)
+    return options
+
+
+def path_assets(text, selected_text):
+    """Resolve referenced PROS ASSET(name_txt) exports from this repo's static/.
+
+    Embed exact bytes in the host executable; no USB, hardware linker, or guessed
+    geometry. Missing/ambiguous files fail explicitly. Unused assets stay unused.
+    """
+    root = (ROOT / 'static').resolve()
+    assets = {}
+    for name in re.findall(r'\bASSET\s*\(\s*([A-Za-z_]\w*)\s*\)', masked(text)):
+        if name in assets or not re.search(r'\b' + re.escape(name) + r'\b', selected_text):
+            continue
+        matches = [p for p in root.glob('*.txt') if re.sub(r'\W', '_', p.name) == name]
+        if len(matches) != 1:
+            raise ValueError(f'Path asset {name}: expected one matching .txt file in {root}')
+        path = matches[0].resolve()
+        if path.parent != root:
+            raise ValueError(f'Path asset {name} must stay inside static/')
+        if not 0 < path.stat().st_size <= 1024 * 1024:
+            raise ValueError(f'Path asset {name} must contain 1 byte to 1 MiB')
+        assets[name] = (path, path.read_bytes())
+    return assets
+
+
+def generate(source, routine, *, asset_snapshot=None):
     text = source.read_text()
     clean = masked(text)
     found = functions(text)
@@ -58,6 +91,15 @@ def generate(source, routine):
         pending += [c for c in re.findall(r'\b(\w+)\s*\(', clean[a:b])
                     if c in found and c not in selected and c != name and c not in HELPERS]
     blocks, declarations = [], []
+    selected_text = '\n'.join(clean[found[name][0]:found[name][1]] for name in selected)
+    assets = path_assets(text, selected_text)
+    if asset_snapshot is not None:
+        asset_snapshot.update(assets)
+    asset_code = []
+    for name, (_, data) in assets.items():
+        asset_code.append('static uint8_t sim_bytes_' + name + '[] = {' +
+                          ','.join(str(b) for b in data) + '};\n' +
+                          f'static asset {name} = {{sim_bytes_{name}, sizeof(sim_bytes_{name})}};')
     call_pattern = re.compile(r'\b(?:chassis\.\w+|manualClaw\.\w+|togglePistons\.\w+|'
                               r'distanceOdom\.\w+|cascade_bringup::\w+|pros::delay|'
                               r'startPose|waitAuton|wallReset|motiontest::(?:whenWithin|chainNextMotion))\s*\(')
@@ -80,14 +122,16 @@ def generate(source, routine):
             block = block[:offset] + addition + block[offset:]
         block = block.replace('pros::delay(', 'sim::delay(')
         blocks.append(f'#line {text.count(chr(10), 0, a)+1} {json.dumps(str(source))}\n{block}\n')
-    return '#include "runtime.hpp"\n' + '\n'.join(declarations + blocks) + f'''
+    return '#include "runtime.hpp"\n' + '\n'.join(asset_code + declarations + blocks) + f'''
 #line 1 "auton_sim_generated_main"
 int main(int argc, char** argv) {{
-    if(argc!=9) return 2;
+    if(argc!=9 && argc!=10) return 2;
+    if(argc==10 && std::string(argv[9])=="fixed") sim::enableCollisionPhysics();
     sim::initialize(std::stod(argv[1]),std::stod(argv[2]),std::stod(argv[3]),std::stoul(argv[4]),std::stod(argv[5]),
                     std::stoi(argv[6])!=0,std::stod(argv[7]),std::stod(argv[8]));
     try {{ {routine}(); sim::finishRun(); }}
     catch(const std::exception& e) {{
+        sim::cancelMotion();
         motiontest::stopOutput(); cascade_bringup::stop();
         sim::event("error",e.what(),"STOPPED"); sim::frame(); return 3;
     }}
@@ -97,7 +141,7 @@ int main(int argc, char** argv) {{
 
 def validate(options):
     defaults = {"driveScale": 1.0, "driveResponseMs": 80.0, "liftUpIps": 24.0, "liftDownIps": 24.0,
-                "maxSeconds": 120, "routeOffsetY": -48.0, "gripOffsetZ": 0.0,
+                "maxSeconds": 120, "robotCollisions": "fixed", "routeOffsetY": -48.0, "gripOffsetZ": 0.0,
                 "gripOffsetMeasured": False, "captureRadius": 2.0, "captureHalfHeight": 2.0,
                 "preset": "match", "preload": "none", "interactionMode": "nearest-combo", "scoreRadius": 6.0,
                 "firstGoalId": "R-W", "firstGoalStartingPins": 4,
@@ -125,6 +169,10 @@ def validate(options):
         raise ValueError('gripOffsetMeasured must be boolean')
     if not isinstance(defaults['matchloaderDock'], bool):
         raise ValueError('matchloaderDock must be boolean')
+    if defaults['robotCollisions'] not in ('fixed', 'off'):
+        raise ValueError('robotCollisions must be fixed or off')
+    if defaults['robotCollisions'] == 'fixed':
+        defaults['matchloaderDock'] = False # Never combine physical contact with artificial snapping.
     if defaults['interactionMode'] not in ('nearest-combo', 'physics'):
         raise ValueError('Invalid interactionMode')
     if defaults['firstGoalId'] not in ('R-S','R-W','B-N','B-E','N-S','N-E','N-N','N-W','CENTER','SANDBOX'):
@@ -136,17 +184,18 @@ def validate(options):
 
 
 MOTION_SOURCES = ['chassis/motions/'+n+'.cpp' for n in
-                  ('moveToPoint', 'moveToPose', 'turnToHeading', 'turnToPoint', 'swingToHeading')]
+                  ('moveToPoint', 'moveToPose', 'turnToHeading', 'turnToPoint', 'swingToHeading', 'pursuit')]
 MOTION_SOURCES += ['pid.cpp', 'util.cpp', 'pose.cpp', 'exitcondition.cpp', 'timer.cpp']
 
 
 def execute(source, routine, options=None, *, trace_only=False):
     source = Path(source).resolve()
     initial_source = source.read_bytes()
-    options = validate(options or {})
+    options = validate(routine_options(routine, options))
     cache = HERE / '.cache'
     cache.mkdir(exist_ok=True)
-    generated = generate(source, routine)
+    assets = {}
+    generated = generate(source, routine, asset_snapshot=assets)
     # Cache by all local headers/compiled sources: changes never reuse stale gains.
     inputs = [HERE/'host/runtime.cpp', *[ROOT/'src/lemlib'/p for p in MOTION_SOURCES],
               *sorted((HERE/'host').rglob('*.hpp')), *sorted((HERE/'host').rglob('*.h')),
@@ -161,7 +210,7 @@ def execute(source, routine, options=None, *, trace_only=False):
         compiler = shutil.which('clang++') or shutil.which('g++')
         if not compiler:
             raise RuntimeError('Install a C++20 compiler (macOS: xcode-select --install)')
-        command = [compiler, '-std=c++20', '-O2', '-Wno-reorder-init-list',
+        command = [compiler, '-std=c++20', '-O2', '-pthread', '-Wno-reorder-init-list',
                    '-I', str(HERE/'host/include'), '-I', str(HERE/'host'),
                    '-I', str(ROOT/'include'), '-I', str(ROOT/'include/lemlib'),
                    str(generated_path), str(HERE/'host/runtime.cpp'),
@@ -169,17 +218,36 @@ def execute(source, routine, options=None, *, trace_only=False):
         result = subprocess.run(command, capture_output=True, text=True, timeout=60)
         if result.returncode:
             raise RuntimeError('Host route compile failed; robot code is unchanged.\n'+result.stderr[-10000:])
-    result = subprocess.run([str(binary), str(options['driveScale']), str(options['liftUpIps']),
-                             str(options['liftDownIps']), str(int(options['maxSeconds']*1000)),str(options['driveResponseMs']),
-                             str(int(options['matchloaderDock'])),str(options['dockX']),str(options['dockY'])],
-                            capture_output=True, text=True, timeout=30)
+    host_args = [str(options['driveScale']), str(options['liftUpIps']), str(options['liftDownIps']),
+                 str(int(options['maxSeconds']*1000)),str(options['driveResponseMs']),
+                 str(int(options['matchloaderDock'])),str(options['dockX']),str(options['dockY'])]
+    collision_hash = None
+    if options['robotCollisions'] == 'fixed':
+        node = shutil.which('node')
+        if not node or not (HERE/'node_modules/@dimforge/rapier3d-compat').exists():
+            raise RuntimeError('Collision physics needs Node and the installed simulator dependencies')
+        collision_inputs = ['collision-runner.mjs','collision-world.mjs','robot-geometry.mjs','physics.mjs',
+                            'field.mjs','web/field-geometry.mjs','web/assets/robot-collision.json','package-lock.json']
+        collision_hash = hashlib.sha256(json.dumps(options,sort_keys=True).encode()+
+                                        b''.join((HERE/p).read_bytes() for p in collision_inputs)).hexdigest()
+        command = [node,str(HERE/'collision-runner.mjs'),str(binary),json.dumps(options),*host_args,'fixed']
+        result = subprocess.run(command,capture_output=True,text=True,cwd=HERE,
+                                timeout=max(45,options['maxSeconds']*2+25))
+    else:
+        result = subprocess.run([str(binary),*host_args],capture_output=True,text=True,timeout=30)
     if result.returncode not in (0, 3):
         raise RuntimeError('Host route execution failed: '+result.stderr[-2000:])
     records = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
     if source.read_bytes() != initial_source:
         raise RuntimeError('Auton source changed while compiling; rebuild to use one consistent snapshot')
+    if any(path.read_bytes() != data for path, data in assets.values()):
+        raise RuntimeError('Path asset changed while compiling; rebuild to use one consistent snapshot')
     trace = {'schema': 1, 'routine': ALIASES.get(routine.lower(), routine), 'sourceName': str(source), 'source': initial_source.decode(),
              'sourceSha256': hashlib.sha256(initial_source).hexdigest(), 'buildHash': key,
+             'collisionHash': collision_hash,
+             'pathAssets': [{'symbol': name, 'file': str(path.relative_to(ROOT)),
+                             'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+                            for name, (path, data) in assets.items()],
              'settings': options, 'complete': result.returncode == 0,
              'frames': [], 'events': [], 'motions': []}
     for record in records:

@@ -84,7 +84,7 @@ class MotionTests(unittest.TestCase):
     def test_autonomous_cascade_lift_ownership(self):
         adapter=(ROOT/"src/subsystems/cascade.cpp").read_text()
         wait=adapter[adapter.index("bool startHeightRequest("):adapter.index("void stop()")]
-        start=adapter[adapter.index("bool startHeightRequest("):adapter.index("bool heightMotionHealthy()")]
+        start=adapter[adapter.index("bool startHeightRequest("):adapter.index("ReleaseStatus clawReleaseStatus()")]
         self.assertIn("!autonomousEnabled()",wait)
         self.assertIn("heightEpoch.load() == token",wait)
         self.assertIn("cascade_home::Phase::Completed",wait)
@@ -100,7 +100,7 @@ class MotionTests(unittest.TestCase):
         self.assertIn("autonomousEnabled() && activeHeightEpoch == heightEpoch.load()",sample)
         self.assertLess(sample.index("apply(diagnostics.control)"),sample.index("heightPhase.store"))
         stop=adapter[adapter.index("void stop()"):adapter.index("Diagnostics status()")]
-        self.assertIn("++heightEpoch",stop)
+        self.assertIn("heightEpoch.fetch_add(1)",stop)
         self.assertNotIn("mutex.take",stop)
         driver=adapter[adapter.index("void updateDriverInputs("):adapter.index("bool startMoveToHeight(")]
         self.assertNotIn("mutex.take",driver)
@@ -108,7 +108,7 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(adapter.count("motors[i].move_voltage"),1)
         self.assertIn("uint32_t(input.timestampMs - manualUpdated.load()) <= 50",sample)
         self.assertIn("if (observedEpoch != epoch)",sample)
-        self.assertLess(sample.index("autonomousHeight.cancel(); returnHome.cancel(); control.stop();"),
+        self.assertLess(sample.index("autonomousHeight.cancel(); autonomousLower.cancel(); returnHome.cancel(); control.stop();"),
                         sample.index("heightPending.exchange(false)"))
         main=(ROOT/"src/main.cpp").read_text()
         self.assertNotIn("cascade_bringup::status()",main[main.index("void opcontrol() {"):])

@@ -32,7 +32,8 @@ If the browser cannot create a WebGL context, Playback automatically uses a
 labeled Canvas 2D top-down view. It replays the same saved positions, headings,
 timestamps and mechanism states; it does not change the simulation. Playback,
 scrubbing, route/code, metrics, rebuild and Real Playback labeling remain usable.
-The 2D robot/piece symbols are not CAD collision geometry; 3D contact preview,
+The 2D robot/piece symbols are not CAD collision geometry; recorded blocking
+contacts still display in 2D. The ignored-overlap preview,
 orbit/side views and simulator video recording are unavailable in that mode.
 Browsers with working WebGL retain the original 3D renderer.
 The first compile takes a few seconds; subsequent runs reuse a content-hashed host
@@ -40,7 +41,41 @@ build. The selected auton, compiled headers, and motion sources affect the hash.
 Restart an already-running server after updating these files, then rebuild the
 run to load the new assisted-claw settings and host adapter.
 
-### Load another autonomous function
+## Route selection
+
+### Pure Pursuit Benchmark
+
+```sh
+python3 tools/auton_sim.py --routine purePursuitBenchmark --port 8767
+```
+
+Or select **Pure Pursuit Benchmark** in the routine dropdown and rebuild.
+Restart an existing server after this update so its Python runner includes path
+assets. Both 3D and 2D playback use field-centered coordinates for this benchmark
+(Y offset 0), and restore the existing -48-inch route frame for Skills/match routes.
+
+The benchmark imports `static/pure_pursuit_benchmark.txt` from Jerry export (9).
+It starts at (-53, -60.5, 90), turns toward the first forward path segment, then
+calls `chassis.follow(asset, 6, 4000, true)`. The 6-inch lookahead is unchanged;
+the timeout is a ceiling, not a requested duration. No mechanism actions are added.
+The simulator compiles the same pursuit controller as the robot and embeds exact
+asset bytes; changing either invalidates its build cache.
+
+The first zero-speed sample, (0, -60.5), is the terminal sample. Later
+zero-speed points extend lookahead geometry only. Completion remains LemLib's
+nearest-terminal-sample exit, **not** guaranteed endpoint/heading settling.
+The third CSV column is motor-command speed, not heading; the 180-degree Jerry
+end marker is not a final-heading command. Simulation timing and accuracy remain
+illustrative rather than physical acceptance. LemLib/Dawgma credits remain in
+the pursuit sources and the existing LemLib MIT license is unchanged.
+
+Validate a future export without changing anything:
+
+```sh
+python3 tools/import_jerry_path.py '/path/to/path.jerryio.txt' --check
+```
+
+### Custom local route
 
 ```sh
 python3 tools/auton_sim.py --source /absolute/path/my_autons.cpp --routine myAuton
@@ -114,16 +149,24 @@ compiles them with `host/runtime.cpp` and the repo's **unmodified**:
 - `robot/motion_config.hpp`, drivetrain geometry and cascade configuration;
 - pure `cascade_home::Controller` from `cascade/return_home.hpp`.
 
-The facade follows this fork's synchronous script motion semantics even when a
-call omits `async=false`. It does **not** emulate the whole PROS task scheduler or
-claim to validate real hardware cancellation. Motion control updates every 10 ms;
-the host clock integrates tank kinematics and records every 5 ms.
+The facade defaults to this fork's synchronous script motion semantics even when
+a call omits `async=false`. A route can opt into `motiontest::asyncMotions(true)`:
+lift/claw commands and delays then run during driving, while the next chassis
+motion waits for the previous one. `waitUntil(distance)` and `waitUntilDone()`
+use the actual controller's progress/completion, including early exits/timeouts.
+The host-only cooperative worker runs the unchanged controllers and yields at
+their delays; virtual time, not operating-system timing, schedules execution.
+The last outstanding motion finishes before the run ends. This does **not**
+emulate the whole PROS scheduler or validate real hardware cancellation.
+Motion control updates every 10 ms; host kinematics record on a 5 ms grid, also
+including shorter intervals when an exact route delay falls between grid ticks.
 The host adapter supports the route's one-shot `chainNextMotion()` markers:
 Point/Turn early exits retain output for the next controller, with the shared
 50 ms handoff deadline; unmarked endpoints and failed exits command zero.
 Cascade requests
-continue during drive motions and waits. A busy lift request is rejected, just as
-in the current adapter, until stopped/completed. Request-specific voltage bounds,
+continue during drive motions and waits. The latest valid height request replaces
+a pending/running lift target with its own timeout and voltage options; invalid
+requests retain the accepted target. Request-specific voltage bounds,
 first crossing/tolerance stops and timeouts are retained. R1's driver-only home PID
 is not substituted for the autonomous constant-voltage controller.
 
@@ -137,9 +180,73 @@ hardware functions without adapters fail to compile. They are not silently run.
 
 ## Model, assumptions, and known limits
 
+### Closed-loop fixed-field collisions
+
+**Robot Configuration → Robot collisions → Fixed field** is the default for new
+runs. Choose **Off** for the previous collision-free comparison. Recordings with
+no collision-mode metadata remain Off; viewing them does not run new physics.
+Restart an older server, then **Rebuild & simulate** to generate contact-aware frames.
+
+The C++ host still executes the real, unchanged LemLib algorithms at 10 ms. Their
+commands feed the existing first-order drivetrain response. A persistent Node
+process runs Rapier and exchanges step requests/replies on dedicated pipes
+(child fd 3/4); stdout carries telemetry separately. C++ waits for the resolved
+pose before updating ideal odometry and running the next controller update.
+Physics advances at most 5 ms at a time, with smaller substeps limiting maximum
+shape-surface travel to 0.1 inch, including rotational travel. CCD is also enabled.
+COM velocity is compensated so free-space movement applies at the odometry
+origin, not the geometry-derived center of mass. `setPose()` changes only the
+estimate after startup. It cannot move the physical body through an obstacle.
+
+`robot-geometry.mjs` constructs the same **302 separate shapes** for the response
+backend and browser preview (24 drivetrain, 278 aligner). The concave aligner's
+openings stay empty. One dynamic body locks Z, pitch and roll; it can translate
+and rotate horizontally. Only walls, goals and matchloader structures block it.
+Field toggle bars remain visible and nonblocking. Existing pin/cup interactions
+run afterward on the resolved trajectory, unchanged: loose pieces do not push
+the robot, and the robot is not a general loose-object pusher.
+
+Robot contacts use zero restitution and friction 0.55. Geometry-derived mass and
+inertia are uncalibrated assumptions, not measurements of the complete robot.
+The 0.01-inch contact skin, 12 solver iterations and contact natural frequency
+1000 are **numerical solver choices**, not measured impact/compliance parameters.
+The stiffer contact avoids the engine's default soft contact yielding to repeated
+velocity commands. This does not model traction, tipping, climbing, upper-mechanism
+clearance, suspension, wheel slip or real impact forces.
+
+Starting penetration over 0.005 inch fails explicitly with the part and obstacle
+IDs. No hidden repositioning is performed. A physics failure, malformed/nonfinite
+reply, missing process or five-second response timeout ends the run with an error;
+there is no collision-free fallback. Penetration exceeding 0.1 inch is also an
+explicit simulation fault. Ordinary blocked moves keep their original timeout
+and controller exit logic: contact is not automatic success or a reroute.
+
+Exports retain per-frame contacts, actual velocities, maximum penetration and
+contact start/end events with simulation time, source line and both object IDs.
+Frames highlight any blocking contact during their preceding physics interval;
+events preserve the finer substep time. An active contact when recording ends is
+`CONTACT_AT_END`, not a falsely reported separation. Red is recorded blocking
+contact; orange is an ignored toggle/piece overlap. With Off, red reverts to the
+legacy query-only preview. A `CONTACT_TIMEOUT` warning states correlation, not
+proof that contact was the timeout's sole cause.
+
+The collision module, registration JSON, field geometry, engine lockfile and
+configuration are hashed/recorded with runs; a rebuild rereads them. Real robot
+code, PID settings, routes and mechanism logic are not changed by this mode.
+
+Run the repeatable evidence suite (writes only ignored `runs/collision-validation/`):
+
+```sh
+python3 tools/auton_sim/validate_collisions.py
+```
+
+It freezes a source snapshot, runs Pure Pursuit Benchmark, Prog Skills and Four
+Pin with response Off/Fixed, then a 60-second blocked-motion stress case. Inspect
+`summary.json` and individual playback files; timeouts are reported, not hidden.
+
 ### Guided matchloader stop
 
-Skills defaults to an optional, **assumed guided stop** at robot-center route
+In **collision Off only**, Skills defaults to an optional, **assumed guided stop** at robot-center route
 coordinates `(58.8, -11.3)` supplied by the operator. This is field `(58.8, -59.3)`
 with the current -48-inch display offset. Enable/disable or edit it under Robot
 Configuration. It does not change robot firmware, route targets, PID gains or
@@ -154,9 +261,9 @@ Contact never automatically resets odometry. The route's existing `setPose()`
 performs that correction. A reset made before contact emits a warning and does
 not teleport the physical robot. This remains true for resets away from the dock.
 Events and the Overview panel distinguish contact from a mere position reset.
-General body collision **response**, bumper compliance, wheel slip and docking
-forces remain unmodeled. The separate CAD contact preview below never changes
-this stop model. Changing field rotation does not rotate these route-frame coordinates.
+Fixed-field response forcibly disables this fixture; real modeled geometric
+contact replaces artificial centering. Bumper compliance, wheel slip and measured
+docking forces remain unmodeled. Changing field rotation does not rotate these route-frame coordinates.
 
 ### Robot and lift
 
@@ -180,13 +287,13 @@ this stop model. Changing field rotation does not rotate these route-frame coord
   empty. No full-robot convex hull is used. The upper structure and mechanisms
   are visual only; channel holes, tire rollers and compliance are not represented
   by the simpler drivetrain collision shapes.
-- Current intersections turn the affected proxy regions **red**, even with the
+- In **collision Off**, current intersections turn the affected proxy regions **red**, even with the
   wireframe hidden. They are queried in a separate, unstepped Rapier world with
   one robot rigid body and multiple sensor colliders. Field geometry and replayed
   object poses are shared with the existing simulator. Floor contact and objects
   currently carried by the claw are excluded. Contact sets are discarded on
-  each frame: **no collision history, CSV records, events, warnings, or added
-  fields in playback exports**. The optional existing video recorder naturally
+  each frame: no collision history for Off-mode recordings. Fixed-field mode
+  instead displays recorded blocking contacts as described above. The video recorder naturally
   records whatever is visible, including red highlights.
 - These queries never alter robot trajectories, odometry, PID behavior, object
   physics, or the guided docking assumption. Scrubbing recomputes the current
@@ -443,15 +550,15 @@ python3 -B -m unittest discover -s tools/auton_sim/tests -p 'test_*.py' -v
 cd tools/auton_sim && npm test
 ```
 
-Tests cover source extraction, loop/hook execution, busy lift rejection, source
+Tests cover source extraction, loop/hook execution, latest lift request replacement, source
 errors, actual-motion concurrency, finite frames, reproducibility, coordinate
 conversion, gravity, contact and hollow goals/cups. See `VALIDATION.md` for the
 actual checks performed. No firmware flashing, PID retuning, commits or pushes.
 
 Future work: measured lift/drive response and grip offset; exact field clusters;
 timed/finite human-feed scenarios; physical registration/clearance checks and broader
-collision coverage if needed. The imported CAD and compound contact preview are
-not a collision-response or compliance model.
+collision coverage if needed. The imported geometry and planar contact response
+remain an uncalibrated approximation, not a compliance or impact-force model.
 
 ## Credits
 
@@ -461,6 +568,8 @@ not a collision-response or compliance model.
   existing `tests/motion_fakes` pattern rather than importing another framework.
 - Three.js 0.180.0 (MIT), Rapier JS 0.17.3 (Apache-2.0); their licenses are shipped
   with the pinned npm packages. Dependencies are not incorporated into firmware.
+  The response design follows Rapier's [dynamic-body and CCD documentation](https://rapier.rs/docs/user_guides/javascript/rigid_bodies/),
+  checked against the installed 0.17.3 API. No engine upgrade was made.
 - User-supplied Onshape STEP assembly and aligner-identification screenshot remain
   the robot geometry sources. Open Cascade's [XDE workflow](https://github.com/Open-Cascade-SAS/OCCT/wiki/xde)
   preserves assembly placements/colors through `cadquery-ocp` 8.0.1.1.0; this is an

@@ -3,13 +3,14 @@
 #include <cmath>
 #include <cstdint>
 #include "robot/motion_config.hpp"
+#include "lemlib/pursuit.hpp"
 
 namespace motiontest {
 struct Pose { float x = 0, y = 0, heading = 0; };
-enum class Kind { Point, Turn, Pose, Swing };
+enum class Kind { Point, Turn, Pose, Swing, Path };
 inline bool angularOnly(Kind kind) { return kind == Kind::Turn || kind == Kind::Swing; }
 inline const char* kindName(Kind kind) {
-    return kind == Kind::Point ? "POINT" : kind == Kind::Turn ? "TURN" : kind == Kind::Swing ? "SWING" : "POSE";
+    return kind == Kind::Point ? "POINT" : kind == Kind::Turn ? "TURN" : kind == Kind::Swing ? "SWING" : kind == Kind::Path ? "PATH" : "POSE";
 }
 inline motion_config::Gains gainsFor(Kind kind, int selector) {
     return angularOnly(kind) ? motion_config::turn(selector) : motion_config::translation(selector);
@@ -50,6 +51,8 @@ struct MotionRequest {
     float lead = 0.6f, horizontalDrift = 0; // Pose only; zero drift uses chassis configuration.
     bool chainToNext = false; // Explicit script opt-in; retain output only on EarlyExit.
     bool holdHeading = false; // Point only: target.heading is a captured compass heading.
+    std::shared_ptr<const lemlib::pursuit::Path> path; // Owned immutable payload; not a borrowed asset buffer.
+    float lookaheadIn = 10; // Path only. No stationary heading target or PID selector.
 };
 struct MotionResult {
     MotionRequest request{};
@@ -70,13 +73,15 @@ struct Results {
 };
 inline bool finitePose(Pose p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.heading); }
 inline bool validRequest(const MotionRequest& r) {
-    return (r.kind == Kind::Point || r.kind == Kind::Turn || r.kind == Kind::Pose || r.kind == Kind::Swing) && finitePose(r.target) && r.timeoutMs > 0 && r.timeoutMs <= motion_config::maxRunMs &&
+    return (r.kind == Kind::Point || r.kind == Kind::Turn || r.kind == Kind::Pose || r.kind == Kind::Swing || r.kind == Kind::Path) && finitePose(r.target) && r.timeoutMs > 0 && r.timeoutMs <= motion_config::maxRunMs &&
         r.pidSelector >= 0 && r.pidSelector <= (r.kind == Kind::Swing ? 0 : r.kind == Kind::Turn ? 3 : 1) &&
         (r.kind != Kind::Swing || (r.lockedSide >= 0 && r.lockedSide <= 1)) &&
         std::isfinite(r.maxSpeed) && r.maxSpeed > 0 && r.maxSpeed <= 127 &&
         std::isfinite(r.minSpeed) && r.minSpeed >= 0 && r.minSpeed <= r.maxSpeed &&
         std::isfinite(r.earlyExitRange) && r.earlyExitRange >= 0 && r.direction >= 0 && r.direction <= 2 &&
         (!r.holdHeading || (r.kind == Kind::Point && !r.chasePoint)) &&
+        (r.kind != Kind::Path || (r.path && r.path->valid() && std::isfinite(r.lookaheadIn) && r.lookaheadIn > 0 &&
+         r.pidSelector == 0 && r.target.x == r.path->endpoint().x && r.target.y == r.path->endpoint().y)) &&
         (r.kind != Kind::Pose || (std::isfinite(r.lead) && r.lead >= 0 && r.lead <= 1 &&
          std::isfinite(r.horizontalDrift) && r.horizontalDrift >= 0));
 }

@@ -48,6 +48,7 @@ void turn180();
 void turn135();
 void turn45();
 void swingBenchmark();
+void purePursuitBenchmark();
 void compareDrive();
 void driveDiag();
 void autonNone();

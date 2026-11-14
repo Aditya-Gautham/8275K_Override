@@ -3,9 +3,18 @@ export const defaultFieldRotation = preset => preset === 'skills' ? 90 : 0;
 
 export function routineFieldPreset(routine) {
   if (['progSkills', 'skills'].includes(routine)) return 'skills';
-  if (['elims', 'soloAWP', 'leftQual', 'rightQual'].includes(routine)) return 'match';
+  if (['elims', 'soloAWP', 'fourPinStack', 'leftQual', 'rightQual', 'purePursuitBenchmark'].includes(routine)) return 'match';
   return null; // Diagnostics/custom routes retain the operator's selected field.
 }
+
+export function routineFrameSettings(routine) {
+  if (routine === 'purePursuitBenchmark') return {routeOffsetY: 0, matchloaderDock: false};
+  // Restore the existing route frame when returning from the field-centered test.
+  if (routineFieldPreset(routine)) return {routeOffsetY: -48};
+  return {};
+}
+
+export const routineLabel = routine => routine === 'purePursuitBenchmark' ? 'Pure Pursuit Benchmark' : routine;
 
 export const rotationToggleState = degrees => ({
   checked: degrees === 90,

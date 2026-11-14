@@ -66,7 +66,7 @@ test('far-away closes do not draw from loader; contact-physics mode is not silen
 test('not-yet-supplied objects cannot create current-frame CAD contact highlights',async()=>{
   const field=makeField('sandbox');field.goals=[];
   field.objects=[{id:'future',kind:'pin',x:0,y:0,z:3.27}];
-  const model={colliders:[{id:'box',type:'box',size:[2,2,2],center:[0,0,3.27]}]};
+  const model={units:'inches',colliders:[{id:'box',type:'box',size:[2,2,2],center:[0,0,3.27]}]};
   const p=await RobotCollisionPreview.create(field,model),f={x:0,y:0,heading:0};
   try{
     assert.equal(p.update(f,[null],['future'],0).size,0);

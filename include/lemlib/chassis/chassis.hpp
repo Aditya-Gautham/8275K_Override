@@ -6,6 +6,7 @@
 #include "pros/rtos.hpp"
 #include "pros/imu.hpp"
 #include "lemlib/asset.hpp"
+#include "lemlib/pursuit.hpp"
 #include "lemlib/chassis/trackingWheel.hpp"
 #include "lemlib/pose.hpp"
 #include "lemlib/pid.hpp"
@@ -762,14 +763,18 @@ class Chassis {
          */
         void driveStraight(float inches, int timeout, MoveToPointParams params = {}, bool async = true);
         /**
-         * @brief Move the chassis along a path
+         * @brief Follow a Jerry.io LemLib path through the autonomous motion owner.
          *
          * @param path the path asset to follow
          * @param lookahead the lookahead distance. Units in inches. Larger values will make the robot move
          * faster but will follow the path less accurately
          * @param timeout the maximum time the robot can spend moving
          * @param forwards whether the robot should follow the path going forwards. true by default
-         * @param async whether the function should be run asynchronously. true by default
+         * @param async compatibility argument; route scheduling follows motiontest::asyncMotions().
+         * Calls outside the registered autonomous worker cannot launch movement.
+         * The first zero-speed point is the endpoint; heading is not locked.
+         * Stops by default; chainNextMotion() opts into a bounded outgoing
+         * handoff on a successful terminal exit. Faults/timeouts still stop.
          *
          * @b Example
          * @code {.cpp}
@@ -789,6 +794,10 @@ class Chassis {
          * @endcode
          */
         void follow(const asset& path, float lookahead, int timeout, bool forwards = true, bool async = true);
+        // Same owned worker path; reverseOrder reuses an asset end-to-start.
+        void follow(const asset& path, float lookahead, int timeout, pursuit::FollowOptions options);
+        // Prepared-path overload used by the persistent motion worker. No borrowed file data.
+        void follow(const pursuit::Path& path, float lookahead, int timeout, bool forwards, bool async);
         /**
          * @brief Control the robot during the driver using the tank drive control scheme. In this control scheme one
          * joystick axis controls the left motors' forward and backwards movement of the robot, while the other joystick

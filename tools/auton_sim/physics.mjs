@@ -2,7 +2,7 @@
 import RAPIER from '@dimforge/rapier3d-compat/rapier.es.js';
 import {makeField,dimensions} from './field.mjs';
 import {goalRadius,pinProfile,cupProfile} from './web/field-geometry.mjs';
-import {nearestPickup,nearestGoal,matchloadCombo} from './interactions.mjs?v=matchload-1';
+import {nearestPickup,nearestGoal,matchloadCombo,cupKnockoverSequences} from './interactions.mjs?v=matchload-1';
 import {configureGoalStacks,goalStackLayout} from './stacks.mjs';
 const M=.0254, RAD=Math.PI/180;
 // All physics runs in meters, seconds, kilograms; recording/UI remains inches.
@@ -108,6 +108,10 @@ export async function simulate(trace) {
   const items=field.objects.map(o=>addObject(world,o));
   const warnings=[],events=trace.events.slice(),states=[];
   const placements=[],scoredIds=new Set(),goalLevels=new Map();
+  const removedIds=new Set();
+  const knockovers=assisted?cupKnockoverSequences(trace):[];
+  const emptyCloses=new Map(knockovers.map(s=>[s.close,s]));
+  const knockoverFinishes=new Map(knockovers.filter(s=>s.finish).map(s=>[s.finish,s]));
   const goalContents=new Map();
   // Already-scored scenario pieces are fixed illustrative fixtures. They must
   // neither fall out of the display stack nor become candidates for pickup.
@@ -120,7 +124,10 @@ export async function simulate(trace) {
   }
   let assistedHeld=[];
   const warn=(t,code,text,line=0)=>{warnings.push({t,code,text,line});};
-  warn(0,'MODEL','Robot collision response is disabled. The browser may show current-frame CAD drivetrain/aligner overlaps in red; contacts are not logged and do not alter this route. No whole-robot clearance verdicts.');
+  const robotCollision=settings.robotCollisions==='fixed';
+  warn(0,'MODEL',robotCollision?
+    'Fixed-field collision response ON: drivetrain and rear-aligner proxies against walls, goals and loader structures. Red indicates recorded contact; orange overlaps are nonblocking. Floor, tipping, upper mechanisms, toggle hinges and loose-object pushing are not modeled. Drive response and geometry-derived mass/inertia are provisional, not measured traction/impact physics.':
+    'Robot collision response is disabled. The browser may show current-frame CAD drivetrain/aligner overlaps in red; contacts are not logged and do not alter this route. No whole-robot clearance verdicts.');
   if(trace.config.dockingEnabled)warn(0,'DOCKING_MODEL',`Assumed guided matchloader stop at route (${trace.config.dockX}, ${trace.config.dockY}) inches. Contact requires approaching from higher Y, within ±${trace.config.dockHalfWidthIn} inch of dock X and ±${trace.config.dockHeadingToleranceDeg}° nose heading. Contact centers X and blocks reverse travel; ideal tracking pods follow constrained travel. No automatic odometry reset, heading alignment, wheel-slip or general robot collision model.`);
   warn(0,'TIMING','Drive response, lift rates, object mass/contact and grasp dynamics are assumed, not hardware predictions.');
   if(!settings.gripOffsetMeasured)warn(0,'GRIP_HEIGHT',`Grip Z offset ${settings.gripOffsetZ} in is unmeasured. Pickup/scoring warnings are provisional.`);
@@ -163,7 +170,7 @@ export async function simulate(trace) {
         pickup={objects:supplied,distanceIn:loader.distanceIn,loaderId:loader.goal.id};
         events.push({t:f.t,line:f.line,type:'matchload',state:'SUPPLIED',loaderId:loader.goal.id,
           objectIds:supplied.map(o=>o.id),assisted:true,text:`Human-fed combo ${matchloadCount} from ${loader.goal.id}; ready stock replenished immediately`});
-      }else pickup=nearestPickup(field.objects,position,grip,scoredIds);
+      }else pickup=nearestPickup(field.objects,position,grip,new Set([...scoredIds,...removedIds]));
       if(!pickup) {warn(f.t,'EMPTY_GRAB','No available pin/cup combo or single pin remains.',f.line);return;}
       assistedHeld=pickup.objects.map((o,index)=>({item:items.find(i=>i.object.id===o.id),
         offsetZ:index===0?0:dimensions.cupHeight/2}));
@@ -237,6 +244,20 @@ export async function simulate(trace) {
     if(Math.abs(f.height-f.targetHeight)>.5)warn(f.t,'LIFT_IN_TRANSIT',`Release before lift target: actual estimate ${f.height.toFixed(2)} / target ${f.targetHeight.toFixed(2)} in.`,f.line);
     held.body.resetForces(true);held.body.resetTorques(true);held=null;
   }
+  function removeTopCup(f,sequence) {
+    const placement=placements.findLast(p=>p.t===sequence.release.t&&p.line===sequence.release.line);
+    const contents=goalContents.get(placement?.goalId)??[];
+    const top=items.find(i=>i.object.id===contents.at(-1));
+    if(!placement||top?.object.kind!=='cup'||!placement.objectIds.includes(top.object.id)) {
+      warn(f.t,'KNOCKOVER_NO_CUP','Marked knock-over finished, but the released combo has no top cup on its goal. Nothing removed.',f.line);
+      return;
+    }
+    const id=top.object.id;
+    removedIds.add(id);scoredIds.delete(id);top.body.setEnabled(false);
+    goalContents.set(placement.goalId,contents.filter(o=>o!==id));
+    events.push({t:f.t,line:f.line,type:'cup-knockover',state:'REMOVED',objectId:id,goalId:placement.goalId,
+      assisted:true,text:`Remove top cup ${id}; leave the pin on ${placement.goalId} (scripted illustration, not collision validation)`});
+  }
   let previous=first, belowWarned=false;
   const clawCommands=trace.events.filter(e=>e.type==='claw'&&['OPEN','CLOSED'].includes(e.state));
   let nextCommand=0;
@@ -249,7 +270,11 @@ export async function simulate(trace) {
       while(nextCommand<clawCommands.length&&clawCommands[nextCommand].t<=f.t) {
         const command=clawCommands[nextCommand++];closed=command.state==='CLOSED';
         const context={...f,t:command.t,line:command.line};
-        closed?capture(context):release(context);
+        if(emptyCloses.has(command)) {
+          events.push({t:command.t,line:command.line,type:'empty-close',state:'CLOSED',assisted:true,
+            text:'Close empty claw for cup knock-over; no pickup or matchload supply'});
+        }else if(knockoverFinishes.has(command))removeTopCup(context,knockoverFinishes.get(command));
+        else closed?capture(context):release(context);
       }
     } else if(f.clawClosed!==closed) {closed=f.clawClosed;closed?capture(f):release(f);}
     if(f.height<trace.config.bottomHeightIn-.05&&!belowWarned) {belowWarned=true;warn(f.t,'BELOW_REFERENCE','Estimated lift is below its calibrated bottom; physical carriage marker is clamped at bottom. String payout/slack is not modeled.',f.line);}
@@ -274,7 +299,8 @@ export async function simulate(trace) {
       priorGrip=target;
     } else priorGrip=null;
     if(dt>0) {world.timestep=dt;world.step();}
-    const frame=items.map(({body})=>{
+    const frame=items.map(({object,body})=>{
+      if(removedIds.has(object.id))return null;
       const p=body.translation(),q=body.rotation();
       return [p.x/M,p.y/M,p.z/M,q.x,q.y,q.z,q.w].map(n=>+n.toFixed(4));
     });
@@ -282,11 +308,18 @@ export async function simulate(trace) {
     f.grip=[grip.x,grip.y,grip.z]; f.held=held?.object.id??null;
     f.heldIds=assisted?assistedHeld.map(h=>h.item.object.id):held?[held.object.id]:[];
     f.scoredIds=[...scoredIds];f.placedCount=placements.length;
+    f.removedIds=[...removedIds];
     f.goalContents=Object.fromEntries(goalContents);
     previous=f;
   }
   for(const event of trace.events)if(['error','unsupported','warning'].includes(event.type))warn(event.t,'SOURCE',event.text,event.line);
   for(const motion of trace.motions)if(['TIMEOUT','EXECUTION_FAULT','SENSOR_FAULT','CANCELLED'].includes(motion.exit))warn(motion.end,'MOTION',`${motion.kind} ${motion.exit}; simulated outcome, not hardware validation.`,motion.line);
+  for(const motion of trace.motions) {
+    const contacts=trace.frames.filter(f=>f.t>=motion.start&&f.t<=motion.end).flatMap(f=>f.contacts??[]);
+    motion.contactObstacles=[...new Set(contacts.map(c=>c.obstacleId))];
+    if(motion.exit==='TIMEOUT'&&contacts.length)warn(motion.end,'CONTACT_TIMEOUT',
+      `Contact with ${motion.contactObstacles.join(', ')} occurred during this timed-out move; coincidence, not proof of the only cause.`,motion.line);
+  }
   const routeEnd=events.find(e=>e.type==='route-end')?.t??trace.frames.at(-1).t;
   const matchLimit=settings.preset==='skills'?60000:15000;
   if(routeEnd>matchLimit)warn(matchLimit,'DURATION',`Routine exceeds ${matchLimit/1000} s. Preview continues for inspection, not competition validation.`);
@@ -295,7 +328,9 @@ export async function simulate(trace) {
   world.free();
   return {...trace,field,objectStates:states,objectIds:items.map(i=>i.object.id),events:events.sort((a,b)=>a.t-b.t),warnings,placements,
     physics:{engine:'Rapier 0.17.3',interactionMode:assisted?'nearest-combo':'physics',matchloadSupply:assisted?'unlimited-instant':'none',matchloadCount,
-      stepMs:5,gravity:9.81,friction:.55,restitution:.05,pinMassKg:.09,cupMassKg:.06,robotCollision:false,scoreValidation:false}};
+      stepMs:5,gravity:9.81,friction:.55,restitution:.05,pinMassKg:.09,cupMassKg:.06,robotCollision,
+      collisionCoverage:robotCollision?'drivetrain-and-aligner / fixed-field':'preview-only',
+      maxRobotPenetrationIn:Math.max(0,...trace.frames.map(f=>f.maxPenetrationIn??0)),scoreValidation:false}};
 }
 if(typeof process!=='undefined'&&process.argv[1]&&import.meta.url===new URL(process.argv[1],'file:///').href) {
   let input='';for await(const chunk of process.stdin)input+=chunk;

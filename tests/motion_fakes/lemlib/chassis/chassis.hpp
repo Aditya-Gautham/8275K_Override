@@ -6,6 +6,7 @@
 #include "lemlib/pose.hpp"
 #include "lemlib/pid.hpp"
 #include "lemlib/exitcondition.hpp"
+#include "lemlib/asset.hpp"
 namespace lemlib { enum class AngularDirection { CW_CLOCKWISE, CCW_COUNTERCLOCKWISE, AUTO }; }
 #include "lemlib/util.hpp"
 #include "robot/motion_types.hpp"
@@ -38,7 +39,7 @@ public:
     unsigned released=0;
     ControllerSettings lateralSettings=convert(motion_config::linear), lateralSettingsCurve=convert(motion_config::linearCurve);
     ControllerSettings headingSettings=convert(motion_config::heading), headingSettingsCurve=convert(motion_config::headingCurve);
-    struct { float horizontalDrift=2; } drivetrain;
+    struct { float horizontalDrift=2, trackWidth=12; } drivetrain;
     bool requestMotionStartBounded() {
         if(fixture::acquisitionFailure) return false;
         if(locked) return false;
@@ -60,5 +61,8 @@ public:
     void turnToHeading(float,int,TurnToHeadingParams={},bool=true);
     void turnToPoint(float,float,int,TurnToPointParams={},bool=true);
     void swingToHeading(float,DriveSide,int,SwingToHeadingParams={},bool=true);
+    void follow(const asset&,float,int,bool=true,bool=true);
+    void follow(const asset&,float,int,pursuit::FollowOptions);
+    void follow(const pursuit::Path&,float,int,bool,bool);
 };
 }

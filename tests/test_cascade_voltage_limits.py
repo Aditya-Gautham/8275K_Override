@@ -11,7 +11,7 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
     def test_real_request_functions(self):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         request = adapter[adapter.index("namespace {\nbool startHeightRequest("):
-                          adapter.index("bool heightMotionHealthy()")]
+                          adapter.index("ReleaseStatus clawReleaseStatus()")]
         blocking = adapter[adapter.index("bool moveToHeight("):adapter.index("void stop()")]
         harness = (ROOT / "tests/cascade_voltage_request_tests.cpp").read_text()
         source = harness.replace("// ACTUAL_REQUEST_IMPLEMENTATION", request).replace(
@@ -43,6 +43,7 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
         #include <cassert>
         #include <functional>
         #include "subsystems/cascade_config.hpp"
+        #include "cascade/height_release.hpp"
         namespace pros {
             std::function<void()> duringDelay;
             uint32_t millis() { return 100; }
@@ -55,6 +56,9 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
             std::atomic<bool> heightPending{false}, heightFeedbackHealthy{true};
             std::atomic<uint32_t> heightFeedbackAt{100}, requestedStarted{100}, requestedTimeout{1000};
             std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Running};
+            std::atomic<unsigned> requestedReleaseTicket{0};
+            detail::ReleaseRecord releaseStatus;
+            struct FakeClaw { void cancelAutomaticRelease(unsigned) {} } manualClaw;
             // ACTUAL_WAITER
         }
         int main() {

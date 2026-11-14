@@ -12,7 +12,7 @@ import webbrowser
 
 SIM = Path(__file__).resolve().parent/'auton_sim'
 sys.path.insert(0, str(SIM))
-from runner import ROOT, execute, routines, validate
+from runner import ROOT, execute, routines, validate, routine_options
 
 
 def main():
@@ -28,7 +28,7 @@ def main():
     settings = {'preset': args.preset}
     if args.settings:
         settings.update(json.loads(args.settings.read_text()))
-    settings = validate(settings)
+    settings = validate(routine_options(args.routine, settings))
     print(f'Host simulation: {args.routine}. No robot connection.', flush=True)
     current = {'run': execute(args.source, args.routine, settings)}
     print(f"Generated {len(current['run']['frames'])} frames. {len(current['run']['warnings'])} warnings.\n{SIM/'runs/latest.json'}", flush=True)
@@ -67,7 +67,7 @@ def main():
             if self.path == '/':
                 self.path = '/web/index.html'
             # Do not serve generated executables, compiler cache, or arbitrary repo files.
-            shared_geometry=('/physics.mjs','/field.mjs','/stacks.mjs','/interactions.mjs')
+            shared_geometry=('/physics.mjs','/field.mjs','/stacks.mjs','/interactions.mjs','/robot-geometry.mjs')
             if (not self.path.startswith(('/web/', '/node_modules/three/', '/node_modules/@dimforge/rapier3d-compat/', '/references/'))
                     and self.path.split('?', 1)[0] not in shared_geometry) or '..' in self.path:
                 return self.send_error(404)

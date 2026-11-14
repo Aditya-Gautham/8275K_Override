@@ -6,6 +6,7 @@
 #include "cascade/estimator.hpp"
 #include "cascade/manual_control.hpp"
 #include "cascade/return_home.hpp"
+#include "cascade/height_release.hpp"
 
 // Active robot subsystem; namespace/API retained to avoid changing cascade behavior.
 namespace cascade_bringup {
@@ -21,6 +22,9 @@ struct Diagnostics {
     cascade_home::State autonomousHeight;
     double autonomousTargetIn = cascade_estimation::unavailable;
     bool autonomousStartRejected = false;
+    bool autonomousLowerToBottom = false;
+    ReleaseStatus release = ReleaseStatus::None;
+    double releaseHeightIn = cascade_estimation::unavailable;
 };
 void initialize(); // Assume fully down; reset P10 position once, then reference the estimator.
 void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnHomeRequest = false);
@@ -44,6 +48,21 @@ bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptio
 // lift up at 12 V until the estimator reads 20 in off the ground, then holds.
 // Expect an inch or so of coast past the target at this speed.
 bool startRaiseFullSpeed(double floorHeightIn, uint32_t timeoutMs = 10000);
+struct LowerToBottomOptions {
+    // Absolute floor height, not extension; strictly below fires one open.
+    // Must exceed bottom + stop tolerance so it is reachable before stopping.
+    double openClawBelowIn = cascade_estimation::unavailable;
+};
+// Nonblocking scoring descent: 8 V, then QUICK PID (2 V minimum) in the last
+// 5 in above bottom. Open once below the threshold and keep lowering to bottom.
+// COAST during this request, restore prior braking on exit. Never raises.
+bool startLowerToBottom(uint32_t timeoutMs, LowerToBottomOptions options);
+ReleaseStatus clawReleaseStatus();
+const char* releaseStatusName(ReleaseStatus status);
+// Wait until this request's claw-open command reaches the valve writer, not
+// piston arrival or lift bottom. A following lift stop cannot revoke that open.
+// False on supersession, cancellation, timeout, sensor fault or missed threshold.
+bool waitForClawRelease();
 bool heightMotionHealthy(); // Pending/running/completed, same request generation.
 bool waitForHeight(); // False on replacement/timeout/fault/cancel/mode change; never re-starts.
 // Blocking convenience retained for sequential routines.

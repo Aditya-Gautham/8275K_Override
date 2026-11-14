@@ -19,7 +19,7 @@ FakeMotor motors[3];
 struct ReturnHome {
     cascade_home::State value;
     cascade_home::State state() const { return value; }
-} returnHome;
+} returnHome, autonomousLower;
 bool returnCoastActive = false;
 std::array<pros::MotorBrake, 3> previousBrakeModes {
     pros::MotorBrake::hold, pros::MotorBrake::hold, pros::MotorBrake::hold};

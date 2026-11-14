@@ -6,7 +6,7 @@ import {CanvasRecorder, recordingPlan, containRect, downloadableSize, VIDEO_WIDT
 import {renderSurface,renderGoal,renderLoader,renderToggle,renderPiece} from './field-render.mjs';
 import {createRobotModel} from './robot-model.mjs';
 import {RobotCollisionPreview} from './robot-collisions.mjs';
-import {defaultFieldRotation,routineFieldPreset,rotationToggleState} from './field-settings.mjs';
+import {defaultFieldRotation,routineFieldPreset,rotationToggleState,routineFrameSettings,routineLabel} from './field-settings.mjs';
 import {createRealPlayback} from './real-playback.mjs';
 
 const realPlayback=createRealPlayback();
@@ -154,7 +154,7 @@ function updateInspect(f){
   $('selectionTitle').textContent=selection==='robot'?'Robot center':selection;
   if(selection==='robot'){
     dl('selectionValues',[['Field X',fmt(f.x,' in')],['Field Y',fmt(f.y+run.settings.routeOffsetY,' in')],['Route Y',fmt(f.y,' in')],['Nose heading',fmt(f.heading,'°')],['Robot appearance','Imported colored STEP'],['Contact shapes',`${robotModel.model.colliders.length} · drivetrain + aligner`],['Left / right output',`${fmt(f.left)} / ${fmt(f.right)}`]]);
-    $('selectionEvidence').textContent='CAD origin +1 inch away from the rear aligner = odometry origin, no sideways shift. CAD +X is assumed forward. Six wheel bottoms define floor. Static assembly; concave aligner retained. Separate chassis proxies are conservative; holes in rails are not modeled. Red is an overlap preview, not a clearance verdict. +X right, +Y forward, heading clockwise from +Y.';
+    $('selectionEvidence').textContent='CAD origin +1 inch away from the rear aligner = odometry origin, no sideways shift. CAD +X is assumed forward. Six wheel bottoms define floor. Static assembly; concave aligner retained. Separate chassis proxies are conservative; holes in rails are not modeled. Red shows recorded blocking contacts with response on; with response off it is only an overlap preview. Orange indicates ignored overlaps, not validated clearance. +X right, +Y forward, heading clockwise from +Y.';
   }else if(g||l||t){const v=g??l??t,contents=(f.goalContents??{})[v.id]??[];
     const count=kind=>contents.filter(id=>run.field.objects.find(o=>o.id===id)?.kind===kind).length;
     dl('selectionValues',[['X',fmt(v.x,' in')],['Y',fmt(v.y,' in')],['Top Z',fmt(v.height,' in')],['Geometry',g?'Rounded-square; 2.37 in bore':l?'Framed loader; 3.25 in lower opening':'25.99 in static toggle bar'],
@@ -162,7 +162,7 @@ function updateInspect(f){
       ...(g?[['Pins in display stack',String(count('pin'))],['Cups in display stack',String(count('cup'))],['Combo order',v.comboOrder==='cup-pin'?'Cup below pin':'Pin below cup']]:[]),
       ...(l&&run.physics.matchloadSupply==='unlimited-instant'?[['Ready combo','Always present · instant human refill']]:[])]);
     $('selectionEvidence').textContent=v.evidence+'. '+(v.source??'');}
-  else if(o){const group=objects.get(o.id),p=group.position,present=group.userData.present!==false;dl('selectionValues',[['X',present?fmt(p.x,' in'):'—'],['Y',present?fmt(p.y,' in'):'—'],['Center Z',present?fmt(p.z,' in'):'—'],['State',!present?'Not supplied yet':heldIds.includes(o.id)?(assisted?'Held (assisted)':'Held (force-limited)'):(f.scoredIds??[]).includes(o.id)?'Placed on goal (illustrative)':'Free / contacts'],['Initial XYZ',`${fmt(o.x)}, ${fmt(o.y)}, ${fmt(o.z)}`]]);$('selectionEvidence').textContent=o.evidence;}
+  else if(o){const group=objects.get(o.id),p=group.position,present=group.userData.present!==false;dl('selectionValues',[['X',present?fmt(p.x,' in'):'—'],['Y',present?fmt(p.y,' in'):'—'],['Center Z',present?fmt(p.z,' in'):'—'],['State',(f.removedIds??[]).includes(o.id)?'Removed by cup knock-over (illustrative)':!present?'Not supplied yet':heldIds.includes(o.id)?(assisted?'Held (assisted)':'Held (force-limited)'):(f.scoredIds??[]).includes(o.id)?'Placed on goal (illustrative)':'Free / contacts'],['Initial XYZ',`${fmt(o.x)}, ${fmt(o.y)}, ${fmt(o.z)}`]]);$('selectionEvidence').textContent=o.evidence;}
   dl('mechanismValues',[['Carriage-top estimate',fmt(f.height,' in')],['Requested height',fmt(f.targetHeight,' in')],['Physical top marker',fmt(Math.max(run.config.bottomHeightIn,f.height),' in')],['Grip Z',fmt(f.grip[2],' in')+(run.settings.gripOffsetMeasured?'':' · assumed offset')],['Lift command',fmt(f.liftMv/1000,' V')],['Lift request',f.liftState],['Claw command',f.clawClosed?'Closed':'Open'],['Held objects',heldIds.join(' + ')||'None'],['Toggles',f.togglesDown?'Down / deployed':'Up']]);
 }
 let currentLine=0,currentEvent=-1;
@@ -174,9 +174,14 @@ function showFrame(i){
   const top=Math.max(run.config.bottomHeightIn,f.height);carriageMarker.position.set(f.grip[0],f.grip[1],top);carriageMarker.rotation.z=-f.heading*Math.PI/180;ruler.geometry.dispose();ruler.geometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(f.grip[0],f.grip[1],0),new THREE.Vector3(f.grip[0],f.grip[1],top)]);
   run.objectIds.forEach((id,k)=>{const p=run.objectStates[frameIndex][k],object=objects.get(id);object.userData.present=Boolean(p);object.visible=Boolean(p);if(p){object.position.set(p[0],p[1],p[2]);object.quaternion.set(p[3],p[4],p[5],p[6]);}});
   contacts=collisionPreview.update(f,run.objectStates[frameIndex],run.objectIds,run.settings.routeOffsetY);
-  robotModel.showContacts(contacts,$('collisionWireframe').checked);
+  const physical=run.settings.robotCollisions==='fixed';
+  if(physical)contacts=new Set((f.contacts??[]).map(c=>c.partId));
+  robotModel.showContacts(contacts,$('collisionWireframe').checked,physical?collisionPreview.nonblockingContacts:new Set());
   const categories=new Set(robotModel.model.colliders.filter(p=>contacts.has(p.id)).map(p=>p.category));
-  $('collisionNow').textContent=contacts.size?`Overlap now: ${[...categories].join(' + ')} · highlighted red`:'No overlap in modeled contact shapes';
+  $('collisionNow').textContent=physical?
+    (contacts.size?`Blocking contact: ${[...new Set(f.contacts.map(c=>c.obstacleId))].join(', ')} · ${[...categories].join(' + ')}`:'Fixed-field response ON · no blocking contact')+
+      (collisionPreview.nonblockingContacts.size?' · orange = nonblocking overlap':''):
+    contacts.size?`Overlap now: ${[...categories].join(' + ')} · highlighted red`:'Collision response OFF · no overlap in modeled contact shapes';
   $('collisionNow').classList.toggle('contact',contacts.size>0);
   $('clock').textContent=`${(f.t/1000).toFixed(3)} / ${(run.frames.at(-1).t/1000).toFixed(3)} s`;$('timeline').value=frameIndex;
   $('timeline').setAttribute('aria-valuetext',`${(f.t/1000).toFixed(3)} seconds`);
@@ -254,19 +259,20 @@ async function load(runData){
   $('buildStatus').classList.toggle('error',!run.complete);$('routine').value=run.routine;$('preset').value=run.settings.preset;
   $('fieldBasis').textContent=`field ${run.field.rotationDeg??0}° CCW · VEX dimensions`;
   restoreSettings();
-  dl('modelDetails', [['Drive type','Tank / differential'],['Robot CAD',robotModel.model.sourceName],['Origin from CAD','1 in away from aligner'],['Collision preview','Drivetrain + detailed aligner'],['Track width',fmt(run.config.trackWidthIn,' in')],['Wheel diameter',fmt(run.config.wheelDiameterIn,' in')],['Nominal wheel speed',`${run.config.wheelRpm} RPM`],['Carriage bottom',fmt(run.config.bottomHeightIn,' in')],['Rear grip offset','9 in behind center'],['Field inside span',fmt(run.field.dimensions.inside,' in')],['Field rotation',`${run.field.rotationDeg??0}° CCW; robot coordinates unchanged`],['Field geometry','VEX Appendix A drawing reconstruction'],['Gravity','9.81 m/s²'],['Physics timestep','5 ms']]);
+  dl('modelDetails', [['Drive type','Tank / differential'],['Robot CAD',robotModel.model.sourceName],['Origin from CAD','1 in away from aligner'],['Collision response',run.settings.robotCollisions==='fixed'?'Fixed field · recorded contacts':'Off · overlap preview'],['Collision coverage','302 drivetrain + detailed aligner shapes'],['Track width',fmt(run.config.trackWidthIn,' in')],['Wheel diameter',fmt(run.config.wheelDiameterIn,' in')],['Nominal wheel speed',`${run.config.wheelRpm} RPM`],['Carriage bottom',fmt(run.config.bottomHeightIn,' in')],['Rear grip offset','9 in behind center'],['Field inside span',fmt(run.field.dimensions.inside,' in')],['Field rotation',`${run.field.rotationDeg??0}° CCW; robot coordinates unchanged`],['Field geometry','VEX Appendix A drawing reconstruction'],['Gravity','9.81 m/s²'],['Physics timestep',run.settings.robotCollisions==='fixed'?'≤5 ms · adaptive substeps':'5 ms']]);
   showFrame(0);
   updateRecordingPlan();recording.notify();
 }
 function readSettings(){
-  const settings={...run.settings,matchloaderDock:$('matchloaderDock').checked,dockX:Number($('dockX').value),dockY:Number($('dockY').value),preset:$('preset').value,interactionMode:$('interactionMode').value,scoreRadius:Number($('scoreRadius').value),
+  const settings={...run.settings,robotCollisions:$('robotCollisions').value,matchloaderDock:$('matchloaderDock').checked,dockX:Number($('dockX').value),dockY:Number($('dockY').value),preset:$('preset').value,interactionMode:$('interactionMode').value,scoreRadius:Number($('scoreRadius').value),
     firstGoalId:$('firstGoalId').value,firstGoalStartingPins:Number($('firstGoalStartingPins').value)};
   for(const key of Object.keys(settings)){const e=$(key);if(!e)continue;settings[key]=e.type==='checkbox'?e.checked:e.type==='number'?Number(e.value):e.value;}
   settings.fieldRotationDeg=Number($('fieldRotationDeg').value);settings.perimeter=$('perimeter').value;
   return settings;
 }
 function dirtyState(){
-  if(!run)return;const settings=readSettings(),dirty=$('routine').value!==run.routine||Object.keys(settings).some(k=>settings[k]!==run.settings[k]);
+  if(!run)return;const settings=readSettings(),dirty=$('routine').value!==run.routine||Object.keys(settings).some(k=>settings[k]!==
+    (k==='robotCollisions'?(run.settings[k]??'off'):run.settings[k]));
   $('pending').hidden=!dirty;$('configStatus').textContent=dirty?'Unapplied edits · current playback is unchanged.':'Settings match this playback.';$('discardSettings').disabled=!dirty;
 }
 function syncRotationToggle(){
@@ -278,6 +284,7 @@ function setFieldDefault(preset){
   syncRotationToggle();
 }
 function restoreSettings(){
+  $('robotCollisions').value=run.settings.robotCollisions??'off';
   $('interactionMode').value=run.settings.interactionMode??'physics';
   $('scoreRadius').value=run.settings.scoreRadius??6;
   $('firstGoalId').value=run.settings.firstGoalId??'R-W';
@@ -287,7 +294,11 @@ function restoreSettings(){
   $('matchloaderDock').checked=run.settings.matchloaderDock??false;
   $('dockX').value=run.settings.dockX??58.8;$('dockY').value=run.settings.dockY??-11.3;
   for(const [key,value]of Object.entries(run.settings)){if($(key)){$(key).type==='checkbox'?$(key).checked=value:$(key).value=value;}}
-  $('routine').value=run.routine;syncRotationToggle();dirtyState();
+  $('routine').value=run.routine;syncCollisionControl();syncRotationToggle();dirtyState();
+}
+function syncCollisionControl(){
+  const fixed=$('robotCollisions').value==='fixed';$('matchloaderDock').disabled=fixed;
+  if(fixed)$('matchloaderDock').checked=false;
 }
 async function rebuild(){
   if(recording.busy)return;
@@ -299,10 +310,15 @@ async function rebuild(){
   finally{$('simulate').disabled=$('apply').disabled=false;$('loading').hidden=true;dirtyState();}
 }
 $('simulate').onclick=rebuild;$('configForm').onsubmit=e=>{e.preventDefault();rebuild();};$('configForm').oninput=dirtyState;$('discardSettings').onclick=restoreSettings;
+$('robotCollisions').onchange=()=>{syncCollisionControl();dirtyState();};
 $('rotateField90').onchange=()=>{$('fieldRotationDeg').value=$('rotateField90').checked?90:0;syncRotationToggle();dirtyState();};
 $('fieldRotationDeg').onchange=()=>{syncRotationToggle();dirtyState();};
 $('preset').onchange=()=>{setFieldDefault($('preset').value);dirtyState();};
-$('routine').onchange=()=>{const preset=routineFieldPreset($('routine').value);if(preset)setFieldDefault(preset);dirtyState();};
+$('routine').onchange=()=>{
+  const routine=$('routine').value,preset=routineFieldPreset(routine);if(preset)setFieldDefault(preset);
+  for(const [key,value]of Object.entries(routineFrameSettings(routine))){const el=$(key);el.type==='checkbox'?el.checked=value:el.value=value;}
+  dirtyState();
+};
 $('selection').onchange=()=>{selection=$('selection').value;updateInspect(run.frames[frameIndex]);localVisibility();};$('focus').onclick=$('inspectFocus').onclick=focus;$('fit').onclick=()=>fit();
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>fit(b.dataset.view));
 function setTabs(attribute,id){
@@ -326,7 +342,7 @@ document.querySelectorAll('[role=tablist]').forEach(list=>list.addEventListener(
   e.preventDefault();e.stopPropagation();tabs[next].click();tabs[next].focus();
 }));
 $('trail').onchange=localVisibility;$('localView').onchange=localVisibility;$('timeline').oninput=()=>{pause();showFrame(+$('timeline').value);};
-$('collisionWireframe').onchange=()=>robotModel?.showContacts(contacts,$('collisionWireframe').checked);
+$('collisionWireframe').onchange=()=>robotModel?.showContacts(contacts,$('collisionWireframe').checked,run?.settings.robotCollisions==='fixed'?collisionPreview.nonblockingContacts:new Set());
 function download(name,value){const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $('exportRun').onclick=()=>download(`${run.routine}-playback.json`,run);
 $('exportInventory').onclick=()=>download('field-inventory.json',{preset:run.settings.preset,units:'inches',coordinates:'field center X right Y north Z up',...run.field});
@@ -355,7 +371,7 @@ function animate(timestamp){
   }
 }
 requestAnimationFrame(animate);
-try{const data=await initialState;token=data.token;$('routine').innerHTML=data.routines.map(r=>`<option>${escape(r)}</option>`).join('');await load(data.run);fit();}
+try{const data=await initialState;token=data.token;$('routine').innerHTML=data.routines.map(r=>`<option value="${escape(r)}">${escape(routineLabel(r))}</option>`).join('');await load(data.run);fit();}
 catch(error){$('buildStatus').textContent=error.message;$('buildStatus').classList.add('error');}
 // Read-only probe for browser smoke tests; no path to robot or simulator commands.
 window.simulatorDebug=()=>({frame:frameIndex,time,playing,workspace,camera:camera.position.toArray(),target:controls.target.toArray(),objects:objects.size,complete:run?.complete,routine:run?.routine,settings:run?.settings,metric:metrics[frameIndex],charts:document.querySelectorAll('.chartCard canvas').length});

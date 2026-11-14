@@ -26,7 +26,7 @@ class ProgSkillsTests(unittest.TestCase):
         self.assertNotIn("chainNextMotion", active)
         motions = re.findall(r"chassis\.(moveToPoint|turnToPoint|turnToHeading)\(", active)
         self.assertGreater(len(motions), 1)
-        self.assertIn("pros::delay(500);", active)
+        self.assertIn("cascade_bringup::waitForClawRelease();", active)
         # Keep the optional worker chaining contract covered independently.
         runner = (ROOT / "src/robot/motion_runner.cpp").read_text()
         self.assertIn("request.chainToNext = chainNext;", runner)

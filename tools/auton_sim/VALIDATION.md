@@ -3,6 +3,73 @@
 This records software checks, not robot trials. No student reasoning, physical
 measurements, scoring success or mechanical safety is asserted.
 
+## Closed-loop robot contact response — 2026-11-11
+
+This section supersedes the old **preview-only** collision limitations below when
+`robotCollisions = fixed`. Off-mode retains the earlier behavior.
+
+- **126 automated checks passed: 85 JavaScript and 41 Python.** Real C++ controller
+  integration tests compare straight, reverse, turn, swing and pure-pursuit
+  movement against Off: maximum position difference **0.000782 inch**, maximum
+  heading difference **0.00582°**, 1,803 frames per run, identical exit reasons
+  and motion completion timestamps. These are numerical comparisons, not robot
+  accuracy measurements.
+- Checked head-on and oblique high-speed wall impacts, sliding/corners, reverse
+  release, raised-goal and matchloader contact, rapid rotation into a narrow
+  obstacle using the thin aligner, and compound-geometry perimeter containment.
+  Numerical penetration stayed below 0.1 inch. The original aligner opening,
+  one-body ownership, registration and route offset tests pass. Floor, toggle
+  and loose-object bodies are excluded from robot response.
+- An unreachable wall target times out through the real controller; odometry
+  follows constrained travel. A reset changes only the estimated frame, including
+  its heading bias; the physical body remains in place. Invalid initial overlap
+  fails with the offending part/obstacle. Repeated contact runs are deterministic.
+- Protocol tests cover valid replies, wrong sequence, malformed data, nonfinite
+  values, excessive penetration, closed pipes and a partial reply that never
+  finishes. All failure cases explicitly fault; no collision-free fallback.
+- **60-second autonomous wall-pressure stress + 2-second settling:** generated
+  in **71.155 seconds**, including the full object pass. All 12,400 host steps
+  and 48,341 adaptive physics substeps executed; normal motion exit was TIMEOUT
+  at 60,000 ms. Maximum recorded penetration was 0.00000 inch with the configured
+  contact skin. This is numerical separation, not proof of perfect real contact.
+- Read-only localhost checks passed for API, HTML and both playback/module paths;
+  JavaScript syntax and UI-contract tests passed. Interactive visual inspection
+  was **not performed**: local browser use is disabled in this session's settings.
+
+### Unmodified current-route evidence
+
+Source snapshot SHA-256:
+`ade933daee1dd228535de22fb0b37cb9604d7ae5cdf3cbb7521a0f2bf36f7a41`.
+The validation tool verified that source did not change during this comparison.
+Line references below belong to that snapshot, not future edits.
+
+| Route | Off timeouts | Fixed-field timeouts | Newly exposed finding |
+|---|---:|---:|---|
+| Pure Pursuit Benchmark | 1 | 1 | Lower-wall contact during startup turn and later point moves; CENTER contact also appears in the recording. The existing final point timeout remains. |
+| Prog Skills | 19 | 18 | Contacts with R-W, R-S, CENTER and the +X/−Y walls. New timeouts at lines 779 and 788 coincide with wall contact. Some other exits change, so total timeouts do not simply increase. |
+| Four Pin | 2 | Not started | Starting pose overlaps `wall-Y--1` through `chassis-0:1:1:112:2`. Rejected without relocation or route edits. |
+
+Prog Skills Fixed generated in 43.816 seconds for 50.14 seconds of playback;
+Pure Pursuit Fixed in 8.648 seconds for 7.87 seconds. All three were run through
+the existing object pass as well as the actual motion controllers. Fifteen of
+Prog Skills' 18 timeouts coincide with modeled contact; this does not establish
+contact as their sole cause. The fixture-driven Off comparison is an intentional
+comparison mode, not evidence that fixed-field docking reproduces its artificial
+centering behavior.
+
+Detailed runs and summaries are generated under ignored
+`tools/auton_sim/runs/collision-validation/`; regenerate with
+`python3 tools/auton_sim/validate_collisions.py`. Each result records source/build/
+collision hashes and settings. Numerical solver stiffness was increased after
+high-speed tests demonstrated excessive penetration with Rapier's default soft
+contact. No paths or PID gains were changed to obtain passing tests.
+
+No firmware sources, route selection, PID settings or mechanism behavior were
+edited as part of this collision implementation. Existing unrelated work was
+preserved. No flashing, commit or push was performed. Whole-robot clearance,
+upper mechanisms, traction, climbing, tipping, impact forces and loose-object
+pushing remain outside the model.
+
 ## Unlimited human-fed loader supply — 2026-11-03
 
 - In assisted-combo mode, closing within the horizontal grasp radius of a loader

@@ -143,6 +143,10 @@ bool sendRecord(unsigned run, unsigned id) {
             row.request.forwards?"true":"false", row.request.chasePoint?"true":"false",row.request.clampDistance?"true":"false",row.request.direction);
         t.gains(row.gains); t.add(",\"steering\":"); t.gains(row.steering);
         if (row.request.kind == motiontest::Kind::Swing) t.add(",\"locked_side\":%d",row.request.lockedSide);
+        if (row.request.kind == motiontest::Kind::Path) {
+            t.add(",\"lookahead_in\":%.6g,\"path_points\":%u",row.request.lookaheadIn,
+                row.request.path ? unsigned(row.request.path->points.size()) : 0);
+        }
         if (row.request.kind == motiontest::Kind::Pose) {
             t.add(",\"lead\":%.6g,\"horizontal_drift\":%.6g,\"claw_error_in\":",row.request.lead,row.request.horizontalDrift);
             t.number(row.clawError);

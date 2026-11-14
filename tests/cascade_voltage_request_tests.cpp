@@ -6,6 +6,7 @@
 #include <limits>
 #include <functional>
 #include "subsystems/cascade.hpp"
+#include "subsystems/cascade_config.hpp"
 
 namespace pros { uint32_t clockNow = 1234; uint32_t millis() { return clockNow; } }
 namespace cascade_bringup {
@@ -17,6 +18,17 @@ std::atomic<float> requestedHeight{0};
 std::atomic<uint32_t> requestedTimeout{0}, requestedStarted{0};
 std::atomic<int> requestedRaiseMv{0}, requestedMinVoltageMv{0}, requestedMaxVoltageMv{12000};
 std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Idle};
+enum class HeightKind { FixedVoltage, LowerToBottom };
+std::atomic<HeightKind> requestedKind{HeightKind::FixedVoltage};
+std::atomic<unsigned> requestedReleaseTicket{0};
+std::atomic<float> requestedReleaseHeight{NAN};
+detail::ReleaseRecord releaseStatus;
+struct FakeClaw {
+    unsigned ticket = 0;
+    unsigned armAutomaticRelease() { return ++ticket; }
+    void cancelAutomaticRelease() { ++ticket; }
+    void cancelAutomaticRelease(unsigned old) { if (old == ticket) ++ticket; }
+} manualClaw;
 struct RequestMutex {
     bool available = true, held = false;
     std::function<void()> onTake;

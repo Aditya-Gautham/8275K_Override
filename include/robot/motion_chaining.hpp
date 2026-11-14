@@ -4,8 +4,9 @@
 namespace motiontest {
 // Only an explicit, successful LemLib chaining exit may retain motor output.
 inline bool chainingExit(const MotionRequest& request, Exit exit) {
-    return request.chainToNext && request.minSpeed > 0 && exit == Exit::EarlyExit &&
-           (request.kind == Kind::Point || request.kind == Kind::Turn);
+    return request.chainToNext && exit == Exit::EarlyExit &&
+           (request.kind == Kind::Path || (request.minSpeed > 0 &&
+            (request.kind == Kind::Point || request.kind == Kind::Turn)));
 }
 
 // Access under the runner's stateLock. Not a motion queue: if the script fails

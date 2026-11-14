@@ -12,6 +12,7 @@ struct ClawConfig {
 };
 
 // Sole owner of the claw valve. Position is commanded, not physically measured.
+// Firmware instances outlive the persistent output task started by initialize().
 class Claw {
   public:
     explicit Claw(ClawConfig config = {});
@@ -39,16 +40,34 @@ class Claw {
     // Returns true only when this enabled-driver press toggled the valve.
     bool updateDriverInput(bool enabled, bool bHeld);
 
+    // Opt-in, request-scoped autonomous release. Normal commands/B never wait
+    // on this feature: they supersede its ticket, even for the same position.
+    std::uint32_t armAutomaticRelease();
+    bool automaticReleaseCurrent(std::uint32_t ticket) const;
+    bool openAutomaticRelease(std::uint32_t ticket);
+    bool automaticReleaseQueued(std::uint32_t ticket) const;
+    bool automaticReleaseApplied(std::uint32_t ticket) const; // Valve command serviced, not piston arrival.
+    void cancelAutomaticRelease(std::uint32_t ticket);
+    void cancelAutomaticRelease();
+    void serviceOutput(); // Sole runtime valve writer; called explicitly by host tests.
+
   private:
     void command(ClawPosition position);
+    bool callerOwnsCommands() const;
+    static void outputTask(void* context);
+    static constexpr std::uint32_t openBit = 1, armedBit = 2, automaticBit = 4,
+                                   previousOpenBit = 8, bHeldBit = 16, flagMask = 31;
+    static std::uint32_t nextRevision(std::uint32_t value);
     ClawConfig config_;
     pros::adi::DigitalOut valve_;
-    std::atomic<ClawPosition> position_ {ClawPosition::Closed};
+    // Position and ticket revision publish together without a callback-held lock.
+    std::atomic<std::uint32_t> intent_ {32};
+    std::atomic<std::uint32_t> appliedAutomaticIntent_ {0};
     std::atomic<void*> driverTask_ {nullptr}; // Reject late writes from an old autonomous task.
     std::atomic<int> scheduled_ {0}; // 0 none, 1 open, 2 close
     std::atomic<std::uint32_t> scheduledDelayMs_ {0};
     std::atomic<std::uint32_t> scheduledDueMs_ {0}; // 0 = not stamped yet (stamped on first service)
-    bool initialized_ = false;
-    bool bWasHeld_ = false;
+    std::atomic<bool> initialized_ {false};
+    ClawPosition appliedPosition_ = ClawPosition::Closed; // Output-task-owned.
 };
 } // namespace robot::subsystems

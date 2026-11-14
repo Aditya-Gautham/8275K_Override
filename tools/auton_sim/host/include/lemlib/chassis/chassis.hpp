@@ -6,6 +6,7 @@
 #include "lemlib/pose.hpp"
 #include "lemlib/pid.hpp"
 #include "lemlib/exitcondition.hpp"
+#include "lemlib/asset.hpp"
 namespace lemlib { enum class AngularDirection { CW_CLOCKWISE, CCW_COUNTERCLOCKWISE, AUTO }; }
 #include "lemlib/util.hpp"
 #include "robot/motion_types.hpp"
@@ -24,12 +25,12 @@ struct SwingToHeadingParams { AngularDirection direction=AngularDirection::AUTO;
 class Chassis {
 public:
     bool motionRunning=false, locked=false;
-    float distTraveled=0;
+    float distTraveled=-1;
     ControllerSettings lateralSettings=convert(motion_config::linear), lateralSettingsCurve=convert(motion_config::linearCurve);
     ControllerSettings headingSettings=convert(motion_config::heading), headingSettingsCurve=convert(motion_config::headingCurve);
-    struct { float horizontalDrift=2; } drivetrain;
+    struct { float horizontalDrift=2, trackWidth=0; } drivetrain;
     bool requestMotionStartBounded() { if(locked) return false; locked=true; motionRunning=true; return true; }
-    void endMotion() { locked=false; motionRunning=false; }
+    void endMotion() { locked=false; motionRunning=false; distTraveled=-1; }
     Pose getPose(bool radians=false,bool standard=false) {
         auto p=sim::pose;
         p.theta*=float(M_PI/180);
@@ -39,12 +40,18 @@ public:
     }
     void setPose(float x,float y,float h,bool radians=false) { sim::setPose(x,y,radians?h*180/M_PI:h); }
     void setPose(Pose p,bool radians=false) { setPose(p.x,p.y,p.theta,radians); }
-    void waitUntilDone() { sim::advance(10); } // Real API yields once even after synchronous script completion.
+    void waitUntil(float distance) {
+        do { sim::advance(10); } while(distTraveled<=distance&&distTraveled!=-1);
+    }
+    void waitUntilDone() { do { sim::advance(10); } while(distTraveled!=-1); }
     void moveToPoint(float,float,int,MoveToPointParams={},bool=true);
     void driveStraight(float,int,MoveToPointParams={},bool=true);
     void moveToPose(float,float,float,int,MoveToPoseParams={},bool=true);
     void turnToHeading(float,int,TurnToHeadingParams={},bool=true);
     void turnToPoint(float,float,int,TurnToPointParams={},bool=true);
     void swingToHeading(float,DriveSide,int,SwingToHeadingParams={},bool=true);
+    void follow(const asset&,float,int,bool=true,bool=true);
+    void follow(const asset&,float,int,pursuit::FollowOptions);
+    void follow(const pursuit::Path&,float,int,bool,bool);
 };
 }

@@ -6,8 +6,12 @@ import unittest
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
-from runner import execute, generate, masked, functions, validate
+from runner import execute as run_simulation, generate, masked, functions, validate
 SOURCE = HERE/'examples/sandbox.cpp'
+
+# Legacy motion/mechanism regressions deliberately retain collision-off semantics.
+def execute(source, routine, options=None, **kwargs):
+    return run_simulation(source, routine, {'robotCollisions': 'off', **(options or {})}, **kwargs)
 
 
 class HostTests(unittest.TestCase):
@@ -81,7 +85,9 @@ class HostTests(unittest.TestCase):
         self.assertEqual(validate({})['fieldRotationDeg'],0)
         self.assertEqual(validate({})['firstGoalId'],'R-W')
         self.assertFalse(validate({})['matchloaderDock'])
-        self.assertTrue(validate({'preset':'skills'})['matchloaderDock'])
+        self.assertEqual(validate({})['robotCollisions'],'fixed')
+        self.assertFalse(validate({'preset':'skills'})['matchloaderDock'])
+        self.assertTrue(validate({'preset':'skills','robotCollisions':'off'})['matchloaderDock'])
         for preset, rotation in [('skills',90), ('match',0), ('sandbox',0)]:
             self.assertEqual(validate({'preset':preset})['fieldRotationDeg'],rotation)
             for override in (0,90,180,270):

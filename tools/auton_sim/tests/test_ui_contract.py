@@ -18,6 +18,15 @@ class Elements(HTMLParser):
 
 
 class UIContractTests(unittest.TestCase):
+    def test_collision_mode_and_legacy_playback_contract(self):
+        for filename in ['app.js','plan-playback.mjs']:
+            script=(WEB/filename).read_text()
+            self.assertIn("run.settings.robotCollisions??'off'",script)
+            self.assertIn('syncCollisionControl',script)
+            self.assertIn('contacts',script)
+        self.assertEqual(self.ids['robotCollisions'][0],'select')
+        self.assertIn('recorded blocking', (WEB/'index.html').read_text())
+
     def setUp(self):
         self.nodes = Elements((WEB / 'index.html').read_text()).nodes
         self.ids = {a['id']: (tag, a) for tag, a in self.nodes if 'id' in a}
