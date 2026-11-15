@@ -385,7 +385,11 @@ void fourPinStack() {
     //chassis.moveToPoint(46.5, -0.5, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 1});
     pros::delay(200);
     cascade_bringup::startMoveToHeight(24);
+<<<<<<< Updated upstream
     chassis.turnToPoint(27, -0.5, 1500, {.forwards = false, .maxSpeed = 60, .minSpeed = 20, .earlyExitRange = 1});
+=======
+    chassis.turnToPoint(27, -0.5, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 2});
+>>>>>>> Stashed changes
     chassis.moveToPoint(27, -0.5, 1200, {.forwards = false, .minSpeed = 30});
     pros::delay(600);
     cascade_bringup::stop();
@@ -469,9 +473,9 @@ void soloAWP() {
     cascade_bringup::stop();  
     chassis.moveToPoint(-7, -3, 1500, {.minSpeed = 40, .earlyExitRange = 2});
     cascade_bringup::startMoveToHeight(3);
-    chassis.turnToPoint(24, 24.75, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
+    chassis.turnToPoint(24, 25, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
     //chassis.moveToPoint(11, 19, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
-    chassis.moveToPoint(24, 24.75, 1500, {.forwards = false, .maxSpeed = 50});
+    chassis.moveToPoint(24, 25, 1500, {.forwards = false, .maxSpeed = 50});
     chassis.waitUntil(29);
     manualClaw.close();
     pros::delay(150);

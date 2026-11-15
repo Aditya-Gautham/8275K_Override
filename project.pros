@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "jiaswp",
+    "project_name": "4pin",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -592,9 +592,13 @@
       }
     },
     "upload_options": {
-      "description": "jiaswp",
+      "description": "jiaswpwp",
       "icon": "pizza",
+<<<<<<< Updated upstream
       "slot": 1,
+=======
+      "slot": 3,
+>>>>>>> Stashed changes
       "after": "screen"
     },
     "use_early_access": false
