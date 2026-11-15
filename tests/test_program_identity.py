@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 class ProgramIdentityTests(unittest.TestCase):
     def test_download_name_and_slot(self):
         settings = json.loads((ROOT / "project.pros").read_text())["py/state"]
-        self.assertEqual(settings["project_name"], "8275K Elims")
-        self.assertEqual(settings["upload_options"]["description"], "8275K Elims")
-        self.assertEqual(settings["upload_options"]["slot"], 1)
+        self.assertEqual(settings["project_name"], "jiawp")
+        self.assertEqual(settings["upload_options"]["description"], "jiaswp")
+        self.assertEqual(settings["upload_options"]["slot"], 2)
         self.assertEqual(settings["upload_options"]["after"], "screen")
 
     def test_read_only_team_labels(self):

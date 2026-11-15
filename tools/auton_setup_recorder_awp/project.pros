@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "8275K Auton Setup AWP",
+    "project_name": "JIA_setup",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -19,9 +19,9 @@
       }
     },
     "upload_options": {
-      "description": "8275K sensor-only setup aligner, AWP side (slot 7)",
+      "description": "JIA_setup: Solo AWP setup aligner (slot 1)",
       "icon": "pizza",
-      "slot": 7,
+      "slot": 1,
       "after": "screen"
     },
     "use_early_access": false

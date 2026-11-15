@@ -16,8 +16,8 @@ class AwpAlignerTests(unittest.TestCase):
         project = json.loads((ROOT / "project.pros").read_text())["py/state"]
         team = json.loads((TEAM / "project.pros").read_text())["py/state"]
         enoch = json.loads((TEAM / "tools/auton_setup_recorder/project.pros").read_text())["py/state"]
-        self.assertEqual(project["project_name"], "8275K Auton Setup AWP")
-        self.assertEqual(project["upload_options"]["slot"], 7)
+        self.assertEqual(project["project_name"], "JIA_setup")
+        self.assertEqual(project["upload_options"]["slot"], 1)
         self.assertNotEqual(project["upload_options"]["slot"], team["upload_options"]["slot"])
         self.assertNotEqual(project["upload_options"]["slot"], enoch["upload_options"]["slot"])
         main = (ROOT / "src/main.cpp").read_text()
@@ -28,7 +28,8 @@ class AwpAlignerTests(unittest.TestCase):
             self.assertIn(f'extern "C" void {callback}() {{}}', main)
         self.assertIn("lemlib::update(); // Prime", main)
         self.assertIn("aligner.update(s)", main)
-        self.assertIn("ALIGNER AWP (slot 7)", main)
+        self.assertIn("JIA_setup - SOLO AWP ALIGNER (slot 1)", main)
+        self.assertIn("positionIn = 0.25, headingDeg = 0.5", (ROOT / "include/alignment.hpp").read_text())
 
     def test_reference_and_target_match_solo_awp(self):
         recorder = (ROOT / "include/recorder.hpp").read_text()

@@ -39,7 +39,7 @@ class DriveBringupTests(unittest.TestCase):
     def test_controller_button_assignments(self):
         source = (ROOT / "src/main.cpp").read_text()
         buttons = re.findall(r"get_digital(?:_new_press)?\s*\(\s*(?:pros::)?E_CONTROLLER_DIGITAL_(\w+)", source)
-        self.assertEqual(set(buttons), {"B", "R1", "R2", "L1", "L2"})
+        self.assertEqual(set(buttons), {"B", "R1", "R2", "L1", "L2", "A", "X"}) # A: take over from the skills route, X: start it without a field
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         self.assertNotIn("captureTask", adapter)
         self.assertNotIn("lift-capture", adapter)

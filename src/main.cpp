@@ -103,10 +103,25 @@ void driverAlignmentTick(bool enteringDriver = false) {
     }
     ui::updateAlignment(aligner.update(sample), sample.poseValid, reference.lost());
 }
-std::atomic<bool> testAuton {false}; // SELECT-tab RUN in progress (no field)
+std::atomic<bool> testAuton {false}; // SELECT-tab RUN or driver-skills route in progress
+std::atomic<bool> fieldAutonRan {false}; // a field autonomous period happened this power cycle
+std::atomic<int> testAutonIndex {-1}; // -1 = the selected routine (RUN button)
+void runAutonomousRoutine(int index) {
+    if (!robot::autonomousEnabled()) return;
+    manualClaw.beginAutonomousControl(); // Permit route commands; do not move the piston here.
+    togglePistons.deploy(); // Release air; bands lower both toggles before the route.
+    cancelRoutine();
+    stopAll();
+    runRoutine(index); // only this autonomous path dispatches a route
+    if (robot::autonomousEnabled()) {
+        chassis.cancelAllMotions();
+        stopAll();
+    }
+}
 void testAutonTask(void*) {
     pros::delay(30); // let the driver loop notice and release its outputs
-    autonomous(); // exactly what the field would call
+    const int index = testAutonIndex.load();
+    runAutonomousRoutine(index < 0 ? ui::selectedAutonIndex() : index); // exactly what the field would call
     testAuton.store(false);
 }
 }
@@ -119,7 +134,14 @@ bool robot::driverEnabled() {
 bool robot::testAutonActive() { return testAuton.load(); }
 bool robot::startTestAuton() {
     if (DRIVER_SETUP_ALIGNMENT || !cfg::SCREEN_RUN_ENABLED || pros::competition::is_connected() || testAuton.exchange(true)) return false;
+    testAutonIndex.store(-1);
     pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "test-auton");
+    return true;
+}
+bool robot::startDriverSkillsAuton() {
+    if (DRIVER_SKILLS_AUTON[0] == '\0' || fieldAutonRan.load() || testAuton.exchange(true)) return false;
+    testAutonIndex.store(autonIndexByName(DRIVER_SKILLS_AUTON));
+    pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "skills-auton");
     return true;
 }
 void robot::stopTestAuton() { testAuton.store(false); }
@@ -219,17 +241,18 @@ void competition_initialize() {
 }
 void autonomous() {
     if (!robot::autonomousEnabled()) return;
-    manualClaw.beginAutonomousControl(); // Permit route commands; do not move the piston here.
-    togglePistons.deploy(); // Release air; bands lower both toggles before the route.
-    cancelRoutine();
-    stopAll();
-    runRoutine(ui::selectedAutonIndex()); // only this autonomous callback dispatches a route
-    if (robot::autonomousEnabled()) {
-        chassis.cancelAllMotions();
-        stopAll();
-    }
+    if (!testAuton.load()) fieldAutonRan.store(true); // a real match: driver skills auto-start stays off
+    runAutonomousRoutine(ui::selectedAutonIndex());
 }
 void opcontrol() {
+  // Driver skills (robot/competition.hpp): under a field with no autonomous
+  // period yet, run the route first; A hands control to the driver. Without a
+  // field, X starts it. Once per power cycle.
+  static bool skillsAutonUsed = false;
+  if (!skillsAutonUsed && DRIVER_SKILLS_AUTON[0] != '\0' && pros::competition::is_connected()) {
+      skillsAutonUsed = true;
+      robot::startDriverSkillsAuton();
+  }
   while (true) {
     cancelRoutine();
     stopAll();
@@ -258,6 +281,11 @@ void opcontrol() {
         homeWasHeld = homeHeld; // ignored/held presses are never queued
         togglePistons.updateDriverInput(driverEnabled(),
             controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
+        if (!skillsAutonUsed && DRIVER_SKILLS_AUTON[0] != '\0' &&
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_X) == 1) { // practice: X starts the skills route
+            skillsAutonUsed = true;
+            robot::startDriverSkillsAuton();
+        }
         if (!driverEnabled()) break;
         if constexpr (DRIVER_SETUP_ALIGNMENT) {
             motiontest::driverArcade(0, 0); // Push the robot by hand; no joystick movement.
@@ -280,10 +308,16 @@ void opcontrol() {
         pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }
     stopAll();
-    // Under a field, a mode change ends this task on its own. Without one,
-    // the only way out of the driver loop is a SELECT-tab RUN: wait for it to
-    // finish, then hand the robot straight back to the driver.
+    // A SELECT-tab RUN or the driver-skills route is in progress: wait for it,
+    // A cancels it, and either way the robot goes straight back to the driver.
+    if (robot::testAutonActive()) {
+        while (robot::testAutonActive()) {
+            if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_A) == 1) robot::stopTestAuton();
+            pros::delay(20);
+        }
+        continue;
+    }
+    // Under a field, a mode change ends this task on its own.
     if (pros::competition::is_connected() || !motionIdle) return;
-    while (robot::testAutonActive()) pros::delay(20);
   }
 }

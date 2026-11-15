@@ -18,4 +18,8 @@ bool testAutonActive();
 bool startTestAuton();
 /** Cancel a test run: every gate sees autonomous end within one tick. */
 void stopTestAuton();
+/** Driver skills: run DRIVER_SKILLS_AUTON inside driver control (field allowed).
+ * Refused if "" is configured, a field autonomous period already ran this power
+ * cycle, or a run is active. Returns true if a run started. */
+bool startDriverSkillsAuton();
 } // namespace robot

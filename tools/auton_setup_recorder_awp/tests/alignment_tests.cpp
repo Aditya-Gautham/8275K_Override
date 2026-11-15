@@ -31,9 +31,9 @@ int main() {
     // Each row is required; BACK/LEFT/RIGHT extremes in ideal() have no influence.
     for (int row = 0; row < 3; ++row) {
         auto near = ideal(0), outside = near;
-        if (row == 0) { near.x += .49; outside.x += .5001; } // .49: 7.8 + .5 is not exactly representable
-        if (row == 1) { near.y -= .5; outside.y -= .5001; }
-        if (row == 2) { near.heading += .9999; outside.heading += 1.0001; }
+        if (row == 0) { near.x += .24; outside.x += .2501; } // .24: float edge at 7.8 + .25
+        if (row == 1) { near.y -= .25; outside.y -= .2501; }
+        if (row == 2) { near.heading += .4999; outside.heading += .5001; }
         if (row == 3) { near.ranges[0].mm += 10; outside.ranges[0].mm += 11; }
         Aligner test;
         assert(test.update(near).allInRange);
@@ -43,8 +43,8 @@ int main() {
     s = ideal(0); s.heading += 360;
     Aligner wrap; assert(wrap.update(s).allInRange);
     AlignmentTarget north; north.heading = 0;
-    Aligner zero(north); s.heading = 359.5;
-    assert(zero.update(s).checks[2].within && zero.update(s).checks[2].error == -.5);
+    Aligner zero(north); s.heading = 359.75;
+    assert(zero.update(s).checks[2].within && zero.update(s).checks[2].error == -.25);
     for (int bad = 2; bad < 4; ++bad) { // front readings cannot block; pose/heading still can
         s = ideal(0);
         if (bad == 2) s.poseValid = false;
