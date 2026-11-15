@@ -542,6 +542,51 @@ void soloAWP() {
     */
 }
 
+void twoPinStack() {
+    motiontest::asyncMotions(true); // moves return at once; delays/claw/lift after a move run DURING it
+    startPose(7.8, -14.5, 215);
+    distanceOdom.syncToPods();
+    cascade_bringup::startMoveToHeight(8.5);
+    pros::delay(300);
+    chassis.moveToPoint(22, -1, 850, {.forwards = false, .minSpeed = 15});
+    pros::delay(500);
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(5.5);
+    pros::delay(200);
+    manualClaw.open();
+    pros::delay(200);
+    // score preload
+    // move away, lower for the first pin-cone pickup
+    chassis.moveToPoint(11, -8, 1500, {.minSpeed = 45, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    pros::delay(100);
+    cascade_bringup::startMoveToHeight(2.75);
+    // backward to the first pin cone combo, swing onto it, grab
+    chassis.turnToPoint(14.5, -11.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(14.5, -11.5, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
+    chassis.swingToHeading(0, DriveSide::LEFT, 750, {.minSpeed = 70, .earlyExitRange = 5});
+    chassis.waitUntilDone();
+    manualClaw.close();
+    cascade_bringup::stop();
+    pros::delay(100);
+    cascade_bringup::startMoveToHeight(16, 10000, {.minVoltage = 11});
+    pros::delay(400);
+    //chassis.moveToPoint(17, -8, 1500, {.maxSpeed = 60, .minSpeed = 5, .earlyExitRange = 1, .pidSelector = 1});
+    chassis.moveToPoint(10, -2, 1500, {.minSpeed = 45, .earlyExitRange = 3, .pidSelector = 1});
+    // backward to the first goal again, score the combo
+    chassis.turnToPoint(20, 0, 1500, {.forwards = false, .minSpeed = 25, .earlyExitRange = 3, .pidSelector = 1});
+    cascade_bringup::stop();
+    cascade_bringup::startMoveToHeight(12.5);
+    chassis.moveToPoint(20, 0, 600, {.forwards = false, .minSpeed = 30});
+    cascade_bringup::stop();
+    pros::delay(300);
+    cascade_bringup::startMoveToHeight(7);
+    pros::delay(300);
+    manualClaw.open(); // score the combo
+    pros::delay(200);
+    cascade_bringup::stop();
+}
+
 void leftQual() {
     if (!routeReady()) return;
     startPose(0, 0, 0); // TODO(route)
@@ -1003,6 +1048,7 @@ const AutonRoutine AUTON_LIST[] = {
     {"Swing Benchmark", swingBenchmark},
     {"Prog Skills", progSkills, true}, // Separate worker-owned copy; existing indices stay unchanged.
     {"Four Pin", fourPinStack},
+    {"Two Pin", twoPinStack},
     {"Pure Pursuit Benchmark", purePursuitBenchmark, true}
 };
 

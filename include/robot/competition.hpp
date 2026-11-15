@@ -23,7 +23,7 @@ inline constexpr bool COMP_LOCK_AUTON = true;
 // soon as the routine ends. Without a field (practice), press X in driver to
 // start it. "" turns this off. A real match is unaffected because its
 // autonomous period runs first.
-inline constexpr const char* DRIVER_SKILLS_AUTON = "Four Pin";
+inline constexpr const char* DRIVER_SKILLS_AUTON = "Two Pin";
 
 // Setup alignment inside THIS program (ALIGN tab, joysticks ignored). Normally
 // false: the slot-8 program in tools/auton_setup_recorder is the setup tool,
