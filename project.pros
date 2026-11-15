@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "jiawp",
+    "project_name": "jiaswp",
     "target": "v5",
     "templates": {
       "kernel": {
