@@ -8,6 +8,7 @@ import {createRobotModel} from './robot-model.mjs';
 import {RobotCollisionPreview} from './robot-collisions.mjs';
 import {defaultFieldRotation,routineFieldPreset,rotationToggleState,routineFrameSettings,routineLabel} from './field-settings.mjs';
 import {createRealPlayback} from './real-playback.mjs';
+import {timeoutWarnings} from './warnings.mjs';
 
 const realPlayback=createRealPlayback();
 
@@ -246,14 +247,13 @@ async function load(runData){
   metrics=deriveMetrics(run.frames);charts=createCharts(run.frames,metrics,seek);$('peakSpeed').textContent=fmt(finitePeak(metrics,'speed'),' in/s');
   buildScene();$('timeline').max=run.frames.length-1;$('duration').textContent=`${(run.frames.at(-1).t/1000).toFixed(2)} s`;
   $('timeLimit').textContent=`${run.settings.preset==='skills'?60:15} s nominal period · 5 ms recorded physics frames`;
-  const modelCodes=new Set(['MODEL','TIMING','GRIP_HEIGHT','FIELD','MATCHLOADS','ASSISTED_INTERACTIONS','DOCKING_MODEL']);
-  const modelNotes=run.warnings.filter(e=>modelCodes.has(e.code)),checks=run.warnings.filter(e=>!modelCodes.has(e.code)).sort((a,b)=>a.t-b.t);
-  $('warningCount').textContent=checks.length;$('modelNotesTitle').textContent=`Model assumptions (${modelNotes.length})`;$('sourceName').textContent=run.sourceName;
+  const checks=timeoutWarnings(run.warnings);
+  $('warningCount').textContent=checks.length;$('sourceName').textContent=run.sourceName;
   $('code').innerHTML=run.source.split('\n').map((s,i)=>`<span class="line" id="line-${i+1}"><span class="ln">${i+1}</span>${escape(s)}</span>`).join('');
   $('events').innerHTML=run.events.map((e,i)=>`<button class="event" id="event-${i}" data-time="${e.t}" data-state="${escape(e.state)}"><span class="stamp">${(e.t/1000).toFixed(3)} s · line ${e.line}</span>${escape(e.text)} ${escape(e.state)}</button>`).join('');
   const warningRows=rows=>rows.map(e=>`<button class="warning" data-time="${e.t}"><span class="stamp">${(e.t/1000).toFixed(3)} s · ${escape(e.code)}${e.line?' · line '+e.line:''}</span>${escape(e.text)}</button>`).join('');
-  $('warningsList').innerHTML=warningRows(checks)||'<p>No timed warnings recorded. This does not certify physical clearance or scoring.</p>';$('modelNotes').innerHTML=warningRows(modelNotes);
-  for(const id of ['events','warningsList','modelNotes'])$(id).querySelectorAll('[data-time]').forEach(el=>el.onclick=()=>seek(+el.dataset.time));
+  $('warningsList').innerHTML=warningRows(checks)||'<p>No timeouts recorded.</p>';
+  for(const id of ['events','warningsList'])$(id).querySelectorAll('[data-time]').forEach(el=>el.onclick=()=>seek(+el.dataset.time));
   document.querySelectorAll('#code .line').forEach(el=>el.onclick=()=>{const line=+el.id.slice(5);const e=run.events.find(e=>e.line===line);if(e)seek(e.t);});
   $('buildStatus').textContent=`${run.complete?'Route executed':'Partial run — inspect error'} · ${run.motions.length} motions · source ${run.sourceSha256.slice(0,8)}`;
   $('buildStatus').classList.toggle('error',!run.complete);$('routine').value=run.routine;$('preset').value=run.settings.preset;

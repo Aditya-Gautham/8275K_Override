@@ -494,8 +494,8 @@ modeled. A missing match load produces an empty-grab warning.
 - Four workspaces separate the main tasks:
   - **Playback:** 3D field, essential robot/carriage/claw readouts, held assembly,
     illustrative goal-placement count, object inspector,
-    Route & code timeline, and chronological warnings. General model assumptions
-    are a separate disclosure within Warnings; the badge counts timed checks.
+    Route & code timeline, and chronological timeout warnings. The Warnings tab
+    and its badge show only timeouts; exported runs retain all diagnostics.
   - **Recording:** the same live camera/view, adjustable FOV, local video capture,
     preview and download. No screen, webcam, microphone or robot permissions.
   - **Advanced Metrics:** six synchronized plots for speed, turning rate, X/Y

@@ -2,6 +2,7 @@
 // Canvas 2D needs no WebGL. Robot/piece symbols are NOT collision geometry.
 import {deriveMetrics,finitePeak} from './metrics.mjs';
 import {createCharts} from './charts.mjs';
+import {timeoutWarnings} from './warnings.mjs';
 import {defaultFieldRotation,routineFieldPreset,rotationToggleState,routineFrameSettings,routineLabel} from './field-settings.mjs';
 
 export function frameAt(frames,time){
@@ -116,10 +117,11 @@ export async function startPlanPlayback({initialState,realPlayback}){
     $('timeline').max=run.frames.length-1;$('duration').textContent=fmt(run.frames.at(-1).t/1000,' s');$('timeLimit').textContent='2D compatibility · recorded simulation timestamps';
     $('sourceName').textContent=run.sourceName;$('code').innerHTML=run.source.split('\n').map((s,i)=>`<span class="line" id="line-${i+1}"><span class="ln">${i+1}</span>${esc(s)}</span>`).join('');
     $('events').innerHTML=run.events.map(e=>`<button class="event" data-time="${e.t}"><span class="stamp">${(e.t/1000).toFixed(3)} s · line ${e.line}</span>${esc(e.text)} ${esc(e.state)}</button>`).join('');
-    $('warningCount').textContent=run.warnings.length;$('warningsList').innerHTML=run.warnings.map(e=>`<button class="warning" data-time="${e.t}">${esc(e.code)} · ${esc(e.text)}</button>`).join('');
+    const checks=timeoutWarnings(run.warnings);
+    $('warningCount').textContent=checks.length;$('warningsList').innerHTML=checks.map(e=>`<button class="warning" data-time="${e.t}"><span class="stamp">${(e.t/1000).toFixed(3)} s · ${esc(e.code)}${e.line?' · line '+e.line:''}</span>${esc(e.text)}</button>`).join('')||'<p>No timeouts recorded.</p>';
     for(const el of document.querySelectorAll('[data-time]'))el.onclick=()=>seek(+el.dataset.time);
     for(const el of document.querySelectorAll('#code .line'))el.onclick=()=>{const e=run.events.find(e=>e.line===+el.id.slice(5));if(e)seek(e.t);};
-    $('modelNotesTitle').textContent='Model assumptions are included below';$('peakSpeed').textContent=fmt(finitePeak(metrics,'speed'),' in/s');
+    $('peakSpeed').textContent=fmt(finitePeak(metrics,'speed'),' in/s');
     dl('modelDetails',[['View','2D compatibility; recorded CAD contacts'],['Motion data','Same saved simulation frames'],['Field inside',fmt(run.field.dimensions.inside,' in')],['Field rotation',fmt(run.field.rotationDeg,'°')]]);
     $('buildStatus').textContent=`${run.complete?'Route executed':'Partial run'} · ${run.motions.length} motions · 2D (WebGL unavailable)`;
     restore();show(0);

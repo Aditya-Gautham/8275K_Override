@@ -10,7 +10,7 @@
 //   "Solo AWP"   "Elims Opener"   "Left Qual"   "Right Qual"
 //   "Skills"     "Prog Skills"    "None"
 //
-inline constexpr const char* COMP_AUTON = "Solo AWP"; // default autonomous routine for the field
+inline constexpr const char* COMP_AUTON = "Prog Skills"; // default autonomous routine for the field
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.
@@ -23,7 +23,7 @@ inline constexpr bool COMP_LOCK_AUTON = true;
 // soon as the routine ends. Without a field (practice), press X in driver to
 // start it. "" turns this off. A real match is unaffected because its
 // autonomous period runs first.
-inline constexpr const char* DRIVER_SKILLS_AUTON = "Two Pin";
+inline constexpr const char* DRIVER_SKILLS_AUTON = "";
 
 // Setup alignment inside THIS program (ALIGN tab, joysticks ignored). Normally
 // false: the slot-8 program in tools/auton_setup_recorder is the setup tool,
