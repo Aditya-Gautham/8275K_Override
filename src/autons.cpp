@@ -624,11 +624,13 @@ void progSkills() {
     if (cascade_bringup::startLowerToBottom(10000, {.openClawBelowIn = 4.5})) {
         cascade_bringup::waitForClawRelease();
     }
+    pros::delay(100);
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(7);
-    pros::delay(500);
     // Knock over top cup: forward 6 inches while holding the current heading.
     manualClaw.close();
+    pros::delay(500);
+    manualClaw.open();
     chassis.driveStraight(6, 700, {.minSpeed = 60, .earlyExitRange = 2});
    //chassis.moveToPoint(49.2, 20, 750, {.forwards = false, .minSpeed = 60, .earlyExitRange = 1});
    
@@ -639,7 +641,6 @@ void progSkills() {
     //chassis.turnToPoint(58.5, 0, 1500, {.forwards = true});
     // move to docking point
     chassis.moveToPoint(58.5, 0, 1200, {.forwards = true});
-    manualClaw.open();
     cascade_bringup::stop();
     cascade_bringup::startMoveToHeight(3);
     //move into matchloader
