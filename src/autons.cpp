@@ -569,14 +569,11 @@ void twoPinStack() {
     manualClaw.close();
     cascade_bringup::stop();
     pros::delay(100);
-    cascade_bringup::startMoveToHeight(16, 10000, {.minVoltage = 11});
-    pros::delay(400);
+    cascade_bringup::startMoveToHeight(12.5);
     //chassis.moveToPoint(17, -8, 1500, {.maxSpeed = 60, .minSpeed = 5, .earlyExitRange = 1, .pidSelector = 1});
     chassis.moveToPoint(10, -2, 1500, {.minSpeed = 45, .earlyExitRange = 3, .pidSelector = 1});
     // backward to the first goal again, score the combo
     chassis.turnToPoint(20, 0, 1500, {.forwards = false, .minSpeed = 25, .earlyExitRange = 3, .pidSelector = 1});
-    cascade_bringup::stop();
-    cascade_bringup::startMoveToHeight(12.5);
     chassis.moveToPoint(20, 0, 600, {.forwards = false, .minSpeed = 30});
     cascade_bringup::stop();
     pros::delay(300);
