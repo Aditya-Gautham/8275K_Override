@@ -47,7 +47,7 @@ void draw(const AlignmentState& state, uint32_t now) {
     pros::screen::set_pen(state.aligned ? (flash ? 0x1DB54A : green) : dark);
     pros::screen::fill_rect(0, 0, 479, 239);
     pros::screen::set_pen(white);
-    pros::screen::print(pros::E_TEXT_MEDIUM, 8, 4, "8275K AUTON SETUP - ALIGNER AWP (slot 7)");
+    pros::screen::print(pros::E_TEXT_MEDIUM, 8, 4, "JIA_setup - SOLO AWP ALIGNER (slot 1)");
     pros::screen::set_pen(state.aligned ? green : state.allInRange ? 0x805900 : red);
     pros::screen::fill_rect(5, 28, 474, 51);
     pros::screen::set_pen(white);
@@ -73,7 +73,7 @@ void draw(const AlignmentState& state, uint32_t now) {
         pros::screen::print(pros::E_TEXT_SMALL, 359, y, "%+.2f", c.error);
     }
     pros::screen::set_pen(white);
-    pros::screen::print(pros::E_TEXT_SMALL, 8, 218, "+/-.5in XY | +/-1deg | stable .5s");
+    pros::screen::print(pros::E_TEXT_SMALL, 8, 218, "+/-.25in XY | +/-.5deg | stable .5s");
 }
 void alignerTask(void*) {
     uint32_t wake = pros::millis(), lastDraw = 0;

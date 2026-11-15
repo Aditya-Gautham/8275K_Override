@@ -1,6 +1,6 @@
 > **Current setup flow:** two sensor-only setup programs, one per setup spot:
 > slot 8 (`tools/auton_setup_recorder`, Enoch's reference and the Elims start
-> pose) and slot 7 (`tools/auton_setup_recorder_awp`, our reference and the
+> pose) and slot 1, "JIA_setup" (`tools/auton_setup_recorder_awp`, our reference and the
 > Solo AWP start pose). `DRIVER_SETUP_ALIGNMENT` below therefore defaults to
 > **false** so the match program always drives; the rest of this page describes
 > the in-program ALIGN tab for when that flag is turned on to debug it.

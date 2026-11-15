@@ -425,3 +425,12 @@ the requests it posts, one at a time; the flag resets every run, so routes
 without the line (Enoch's) behave exactly as before. When the run is
 cancelled or autonomous ends, the route task is stopped so no late claw,
 piston or lift command can fire into disabled or driver.
+
+## Driver skills auto-start (`DRIVER_SKILLS_AUTON`)
+
+`include/robot/competition.hpp` names a routine (default "Four Pin"). Under a
+field, if no autonomous period has run this power cycle, driver control starts
+by running it; the driver presses **A** at any time to take over, and control
+returns to the driver as soon as the route ends. Without a field, **X** in
+driver starts it once. A real match is unaffected because its autonomous
+period runs first. Set it to "" to turn the behaviour off.

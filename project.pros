@@ -1,11 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-<<<<<<< Updated upstream
-    "project_name": "8275K Elims",
-=======
     "project_name": "jiawp",
->>>>>>> Stashed changes
     "target": "v5",
     "templates": {
       "kernel": {
@@ -598,11 +594,7 @@
     "upload_options": {
       "description": "jiaswp",
       "icon": "pizza",
-<<<<<<< Updated upstream
-      "slot": 1,
-=======
       "slot": 2,
->>>>>>> Stashed changes
       "after": "screen"
     },
     "use_early_access": false

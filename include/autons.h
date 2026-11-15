@@ -26,6 +26,7 @@ extern const int AUTON_COUNT;
 // by name so reordering or removing entries in AUTON_LIST never changes it.
 inline constexpr const char* DEFAULT_AUTON_NAME = COMP_AUTON;
 int defaultAutonIndex(); // index of DEFAULT_AUTON_NAME in AUTON_LIST, 0 (None) if missing
+int autonIndexByName(const char* name); // 0 (None) if missing
 
 /** Dispatch the enabled-autonomous test through the owned motion runner and evidence logger. */
 void runRoutine(int index);

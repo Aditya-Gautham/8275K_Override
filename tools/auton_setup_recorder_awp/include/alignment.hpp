@@ -13,7 +13,7 @@ struct AlignmentTarget {
     double frontMm = unknown;
 };
 struct AlignmentTolerance {
-    double positionIn = 0.5, headingDeg = 1, distanceMm = 10;
+    double positionIn = 0.25, headingDeg = 0.5, distanceMm = 10; // tightened for JIA_setup
     uint32_t stableMs = 500;
 };
 inline constexpr AlignmentTarget alignmentTarget {};

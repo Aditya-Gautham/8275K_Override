@@ -368,17 +368,9 @@ void fourPinStack() {
     chassis.turnToPoint(24.5, 3, 1500, {.forwards = false, .minSpeed = 1, .earlyExitRange = 2, .pidSelector = 2});
     chassis.moveToPoint(24.5, 3, 1150, {.forwards = false, .minSpeed = 30});
     cascade_bringup::stop();
-<<<<<<< Updated upstream
-pros::delay(800);
-if (cascade_bringup::startLowerToBottom(10000, {.openClawBelowIn = 15})) {
-    cascade_bringup::waitForClawRelease();
-}
-    pros::delay(150);
-=======
     pros::delay(700);
     cascade_bringup::startMoveToHeight(13);
     pros::delay(300);
->>>>>>> Stashed changes
     manualClaw.open();
     pros::delay(250);
     cascade_bringup::stop();
@@ -396,15 +388,9 @@ if (cascade_bringup::startLowerToBottom(10000, {.openClawBelowIn = 15})) {
     chassis.moveToPoint(27, -0.5, 1200, {.forwards = false, .minSpeed = 30});
     pros::delay(500);
     cascade_bringup::stop();
-<<<<<<< Updated upstream
-if (cascade_bringup::startLowerToBottom(10000, {.openClawBelowIn = 18})) {
-    cascade_bringup::waitForClawRelease();
-}
-=======
     cascade_bringup::startMoveToHeight(18);
     pros::delay(200);
     manualClaw.open();
->>>>>>> Stashed changes
     pros::delay(200);
 }
 
@@ -1021,11 +1007,12 @@ const AutonRoutine AUTON_LIST[] = {
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);
 
-int defaultAutonIndex() {
+int autonIndexByName(const char* name) {
     for (int i = 0; i < AUTON_COUNT; i++)
-        if (std::strcmp(AUTON_LIST[i].name, DEFAULT_AUTON_NAME) == 0) return i;
+        if (name && std::strcmp(AUTON_LIST[i].name, name) == 0) return i;
     return 0;
 }
+int defaultAutonIndex() { return autonIndexByName(DEFAULT_AUTON_NAME); }
 
 void cancelRoutine() {
     motiontest::cancel();

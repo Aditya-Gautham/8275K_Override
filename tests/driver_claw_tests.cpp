@@ -35,7 +35,7 @@ void advance();
 
 namespace pros {
 enum Digital { E_CONTROLLER_DIGITAL_B, E_CONTROLLER_DIGITAL_R1, E_CONTROLLER_DIGITAL_R2,
-               E_CONTROLLER_DIGITAL_L1, E_CONTROLLER_DIGITAL_L2 };
+               E_CONTROLLER_DIGITAL_L1, E_CONTROLLER_DIGITAL_L2, E_CONTROLLER_DIGITAL_A, E_CONTROLLER_DIGITAL_X };
 enum Analog { E_CONTROLLER_ANALOG_LEFT_Y, E_CONTROLLER_ANALOG_RIGHT_X };
 enum Brake { E_MOTOR_BRAKE_COAST };
 inline std::uint32_t millis() { return fixture::index * 10; }
@@ -52,6 +52,7 @@ struct Controller {
             case pros::E_CONTROLLER_DIGITAL_R2: return input.r2;
             case pros::E_CONTROLLER_DIGITAL_L1: return input.l1;
             case pros::E_CONTROLLER_DIGITAL_L2: return input.l2;
+            default: return 0; // A / X: never pressed in this fixture
         }
         return 0;
     }
@@ -72,9 +73,12 @@ namespace ui {
 enum Tab { TAB_ALIGN };
 inline void setTab(Tab) {}
 }
+inline constexpr const char* DRIVER_SKILLS_AUTON = ""; // off in this fixture: pure driver loop
 namespace robot {
 inline bool testAutonActive() { return false; }
 bool autonomousEnabled() { return false; }
+inline bool startDriverSkillsAuton() { return false; }
+inline void stopTestAuton() {}
 }
 namespace motiontest {
 inline bool prepareDriver() { return fixture::handoffOk; }
