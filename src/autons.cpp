@@ -363,7 +363,7 @@ void fourPinStack() {
     chassis.waitUntil(21);
     manualClaw.close();
     cascade_bringup::stop();
-    chassis.moveToPoint(25, 25.4, 2000, {.forwards = false, .minSpeed = 25, .earlyExitRange = 1});
+    chassis.moveToPoint(24, 24.5, 2000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     //chassis.moveToPoint(23, 23, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 1});
     pros::delay(150);
     cascade_bringup::startMoveToHeight(18);
@@ -383,7 +383,7 @@ void fourPinStack() {
     chassis.waitUntil(21.5);
     manualClaw.close();
     cascade_bringup::stop();
-    chassis.moveToPoint(48.45, -1, 2000, {.forwards = false, .minSpeed = 25, .earlyExitRange = 1});
+    chassis.moveToPoint(47.75, 0, 2000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     //chassis.moveToPoint(46.5, -0.5, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 1});
     pros::delay(200);
     cascade_bringup::startMoveToHeight(24);
@@ -426,7 +426,7 @@ void soloAWP() {
     pros::delay(100);
     cascade_bringup::startMoveToHeight(12.5);
     //chassis.turnToPoint(12, -8, 1500, {.minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(10, -2, 1500, {.minSpeed = 45, .earlyExitRange = 3, .pidSelector = 1});
+    chassis.moveToPoint(10, -5, 1500, {.minSpeed = 55, .earlyExitRange = 4, .pidSelector = 1});
     // backward to the first goal again, score the combo
     chassis.turnToPoint(20, 0, 1500, {.forwards = false, .minSpeed = 25, .earlyExitRange = 3, .pidSelector = 1});
     chassis.moveToPoint(20, 0, 800, {.forwards = false, .minSpeed = 30});
@@ -471,9 +471,9 @@ void soloAWP() {
     cascade_bringup::stop();  
     chassis.moveToPoint(-7, -3, 1500, {.minSpeed = 40, .earlyExitRange = 2});
     cascade_bringup::startMoveToHeight(3);
-    chassis.turnToPoint(24, 25, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
+    chassis.turnToPoint(23.5, 25.5, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
     //chassis.moveToPoint(11, 19, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
-    chassis.moveToPoint(24, 25, 1500, {.forwards = false, .maxSpeed = 50});
+    chassis.moveToPoint(23.5, 25.5, 1500, {.forwards = false, .maxSpeed = 50});
     chassis.waitUntil(29);
     manualClaw.close();
     pros::delay(150);

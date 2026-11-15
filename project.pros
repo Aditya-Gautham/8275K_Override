@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "SOLOAWP",
+    "project_name": "swp",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -592,7 +592,7 @@
       }
     },
     "upload_options": {
-      "description": "SoloAWP",
+      "description": "4pin",
       "icon": "pizza",
       "slot": 2,
       "after": "screen"
