@@ -343,7 +343,7 @@ void fourPinStack() {
     cascade_bringup::startMoveToHeight(16, 10000, {.minVoltage = 8});
     pros::delay(400);
     //chassis.moveToPoint(17, -8, 1500, {.maxSpeed = 60, .minSpeed = 5, .earlyExitRange = 1, .pidSelector = 1});
-    chassis.moveToPoint(10, -2, 1500, {.minSpeed = 45, .earlyExitRange = 3, .pidSelector = 1});
+    chassis.moveToPoint(10, -5, 1500, {.minSpeed = 55, .earlyExitRange = 4, .pidSelector = 1});
     // backward to the first goal again, score the combo
     chassis.turnToPoint(20, 0, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
     cascade_bringup::stop();
