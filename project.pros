@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "4pin",
+    "project_name": "SOLOAWP",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -592,13 +592,9 @@
       }
     },
     "upload_options": {
-      "description": "jiaswpwp",
+      "description": "SoloAWP",
       "icon": "pizza",
-<<<<<<< Updated upstream
-      "slot": 1,
-=======
-      "slot": 3,
->>>>>>> Stashed changes
+      "slot": 2,
       "after": "screen"
     },
     "use_early_access": false

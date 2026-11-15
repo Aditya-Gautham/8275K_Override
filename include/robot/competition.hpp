@@ -10,11 +10,7 @@
 //   "Solo AWP"   "Elims Opener"   "Left Qual"   "Right Qual"
 //   "Skills"     "Prog Skills"    "None"
 //
-<<<<<<< Updated upstream
-inline constexpr const char* COMP_AUTON = "Prog Skills"; // default autonomous routine for the field
-=======
-inline constexpr const char* COMP_AUTON = "Four Pin"; // default autonomous routine for the field
->>>>>>> Stashed changes
+inline constexpr const char* COMP_AUTON = "Solo AWP"; // default autonomous routine for the field
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.
