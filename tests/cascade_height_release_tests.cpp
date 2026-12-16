@@ -11,26 +11,33 @@
 #include <vector>
 #include "pros/adi.hpp"
 #include "pros/rtos.h"
+#include "robot/cascade_capture.hpp"
 #include "subsystems/claw.hpp"
 
 #define PROS_ERR (std::numeric_limits<std::int32_t>::max())
+#define PROS_ERR_F (std::numeric_limits<double>::infinity())
 #define TIMEOUT_MAX (std::numeric_limits<std::uint32_t>::max())
 
 namespace fixture {
 inline bool autonomous = true, driver = false;
 inline bool rotationConnected = true, rotationValid = true;
+inline int missingMotorPort = 0;
 inline std::int32_t rotationPosition = 0;
 inline unsigned rotationResets = 0;
 inline std::function<void()> delayHook;
 inline unsigned delays = 0;
+inline cascade_capture::Sample lastSample;
 }
 
 namespace pros {
-enum class MotorGears { green, red };
+enum class MotorGears { green, red, blue };
 enum class MotorBrake { coast, brake, hold, invalid };
-enum class DeviceType { motor };
+enum class MotorUnits { degrees, rotations };
+enum class DeviceType { motor, none };
 struct Device {
-    static DeviceType get_plugged_type(int) { return DeviceType::motor; }
+    static DeviceType get_plugged_type(int port) {
+        return port == fixture::missingMotorPort ? DeviceType::none : DeviceType::motor;
+    }
 };
 struct Motor {
     Motor(int, MotorGears) {}
@@ -40,8 +47,15 @@ struct Motor {
     std::vector<int> outputs;
     MotorBrake get_brake_mode() { ++modeReads; return mode; }
     void set_brake_mode(MotorBrake value) { ++modeWrites; mode = value; }
-    void brake() { voltage = 0; modeAtOutput = mode; outputs.push_back(0); }
-    void move_voltage(int value) { voltage = value; modeAtOutput = mode; outputs.push_back(value); }
+    int brake() { voltage = 0; modeAtOutput = mode; outputs.push_back(0); return 1; }
+    int move_voltage(int value) { voltage = value; modeAtOutput = mode; outputs.push_back(value); return 1; }
+    std::int32_t get_raw_position(std::uint32_t* stamp) { *stamp = c::nowMs; return 0; }
+    double get_position() { return 0; }
+    MotorUnits get_encoder_units() { return MotorUnits::degrees; }
+    double get_actual_velocity() { return 0; }
+    int get_voltage() { return voltage; }
+    int get_current_draw() { return 0; }
+    double get_temperature() { return 25; }
 };
 struct Rotation {
     explicit Rotation(int) {}
@@ -60,6 +74,7 @@ struct Mutex {
     bool give() { return true; }
 };
 inline std::uint32_t millis() { return pros::c::nowMs; }
+inline std::uint32_t micros() { return millis() * 1000; }
 inline void delay(std::uint32_t milliseconds) {
     pros::c::nowMs += milliseconds;
     ++fixture::delays;
@@ -76,7 +91,12 @@ struct Task {
 
 namespace robot {
 bool autonomousEnabled() { return fixture::autonomous; }
+bool fieldAutonomousEnabled() { return fixture::autonomous; }
 bool driverEnabled() { return fixture::driver; }
+}
+namespace cascade_capture {
+void initialize() {}
+void append(const Sample& sample) { fixture::lastSample = sample; }
 }
 robot::subsystems::Claw manualClaw;
 
@@ -96,10 +116,17 @@ void tick(std::uint32_t elapsed = 10) {
     pump();
 }
 void setHeight(double height) {
-    double extension = height - bottomHeightIn;
-    if (extension > 0) extension += extensionCompensationIn;
-    fixture::rotationPosition = std::int32_t(std::lround(
-        -extension / inchesPerInputRevolution * 360.0 * 100.0));
+    const double extension = height - bottomHeightIn;
+    const double correctedSlope = nearBottomInchesPerDegree +
+                                 compensationReductionIn / compensationReductionFullDegrees;
+    double degrees;
+    if (extension < 0) degrees = extension / nearBottomInchesPerDegree;
+    else if (extension <= compensationReductionFullDegrees * correctedSlope)
+        degrees = extension / correctedSlope;
+    else if (extension <= nearBottomJoinDegrees * nearBottomInchesPerDegree + compensationReductionIn)
+        degrees = (extension - compensationReductionIn) / nearBottomInchesPerDegree;
+    else degrees = (extension + extensionCompensationIn - compensationReductionIn) / inchesPerInputDegree;
+    fixture::rotationPosition = std::int32_t(std::lround(degrees * 100.0));
 }
 void at(double height, std::uint32_t elapsed = 10) {
     setHeight(height);
@@ -110,7 +137,7 @@ void boot(double height = 20) {
     manualClaw.initialize();
     manualClaw.beginAutonomousControl();
     initialize();
-    tick(); // The adapter resets P10 first, then references its next sample.
+    tick(); // The adapter resets P6 first, then references its next sample.
     assert(status().encoder.referenceValid);
     at(height, 50); // Stay below the real estimator's discontinuity limit.
     assert(status().encoder.heightValid);
@@ -120,14 +147,17 @@ void boot(double height = 20) {
     pros::adi::valveWrites.clear();
     for (auto& motor : cascade_bringup::motors) motor.outputs.clear();
 }
-void assertCommand(int logicalVoltage) {
+void assertMotorCommand(int logicalVoltage) {
     const auto state = status();
-    assert(state.autonomousHeight.commandMv == logicalVoltage);
     for (unsigned i = 0; i < 3; ++i) {
         const int expected = initialReversals[i] ? -logicalVoltage : logicalVoltage;
         assert(state.control.commandMv[i] == expected);
         assert(cascade_bringup::motors[i].voltage == expected);
     }
+}
+void assertCommand(int logicalVoltage) {
+    assert(status().autonomousHeight.commandMv == logicalVoltage);
+    assertMotorCommand(logicalVoltage);
 }
 void assertStopped() {
     for (const auto& motor : cascade_bringup::motors) assert(motor.voltage == 0);
@@ -161,7 +191,6 @@ void profile() {
     assert(scoringLowerConfig.coarseVoltageMv == 6000);
     assert(scoringLowerConfig.quickDistanceIn == 5);
     assert(scoringLowerConfig.quickMinVoltageMv == 2000);
-    assert(returnHomeConfig.coarseVoltageMv == 12000); // No driver retune.
     const std::array original{pros::MotorBrake::brake, pros::MotorBrake::coast,
                               pros::MotorBrake::hold};
     for (unsigned i = 0; i < 3; ++i) cascade_bringup::motors[i].mode = original[i];
@@ -191,7 +220,7 @@ void profile() {
     assert(status().autonomousHeight.commandMv < 0);
     assert(std::abs(status().autonomousHeight.commandMv) < 4000);
     assert(cascade_bringup::motors[0].modeWrites == brakeWrites);
-    at(4.0);
+    at(bottomHeightIn + 0.2);
     assert(status().autonomousHeight.phase == Phase::Completed);
     assert(waitForHeight());
     assertStopped();
@@ -223,7 +252,7 @@ void strictThreshold() {
 }
 
 void alreadyBelow() {
-    boot(10);
+    boot(12);
     start();
     assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
     assert(status().autonomousHeight.active());
@@ -240,22 +269,22 @@ void bottom(double height) {
     assertBrake(pros::MotorBrake::hold);
     for (const auto& motor : cascade_bringup::motors)
         for (const int voltage : motor.outputs) assert(voltage == 0);
-    assertNoFutureRelease(3.8);
+    assertNoFutureRelease(bottomHeightIn);
 }
 
 void quickProfile() {
-    boot(8);
-    start(10);
+    boot(bottomHeightIn + 4.2);
+    start(12);
     assert(std::abs(status().autonomousHeight.commandMv + 3360) <= 1);
     assertBrake(pros::MotorBrake::coast);
     assert(status().autonomousHeight.active());
 }
 
 void quickFloor() {
-    boot(4.5);
+    boot(bottomHeightIn + 0.7);
     start(10);
     assertCommand(-2000); // 0.7-inch error would otherwise command only ~560 mV.
-    at(4.2);
+    at(bottomHeightIn + 0.4);
     assert(status().autonomousHeight.phase == Phase::Completed);
     assertStopped();
     assertBrake(pros::MotorBrake::hold);
@@ -263,9 +292,9 @@ void quickFloor() {
 
 void finalSample() {
     boot(8);
-    start(4.5);
+    start(bottomHeightIn + 0.7);
     assert(clawReleaseStatus() == ReleaseStatus::Pending);
-    at(4.0); // One sample crosses both the release threshold and stop band.
+    at(bottomHeightIn + 0.2); // Cross both the release threshold and stop band.
     assert(status().autonomousHeight.phase == Phase::Completed);
     assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
     assert(waitForClawRelease() && waitForHeight());
@@ -286,7 +315,7 @@ void validation() {
     boot();
     const auto nan = std::numeric_limits<double>::quiet_NaN();
     const auto inf = std::numeric_limits<double>::infinity();
-    for (const double threshold : {nan, inf, -inf, -1.0, 3.8, bottomHeightIn + returnHomeConfig.toleranceIn})
+    for (const double threshold : {nan, inf, -inf, -1.0, bottomHeightIn, bottomHeightIn + scoringLowerConfig.toleranceIn})
         assert(!startLowerToBottom(3000, {.openClawBelowIn = threshold}));
     assert(!startLowerToBottom(3000, {}));
     assert(!startLowerToBottom(0, {.openClawBelowIn = 15}));
@@ -318,7 +347,7 @@ void directClose() {
     assertCommand(-6000);
     assert(manualClaw.position() == ClawPosition::Closed && openWrites() == 0);
     at(8, 20);
-    at(4.0);
+    at(bottomHeightIn + 0.2);
     assert(status().autonomousHeight.phase == Phase::Completed);
     assert(waitForHeight());
     assertNoFutureRelease();
@@ -347,15 +376,15 @@ void cancelRestart(bool active = false) {
     if (active) tick();
     const unsigned first = requestedHeightEpoch.load();
     stop(); // The replacement is accepted before cancellation reaches the sampler.
-    assert(startLowerToBottom(3000, {.openClawBelowIn = 7}));
+    assert(startLowerToBottom(3000, {.openClawBelowIn = 9}));
     assert(requestedHeightEpoch.load() != first);
     at(14, 20);
     assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
     assertCommand(-6000);
     at(10);
-    at(6);
+    at(8.5);
     assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
-    at(4.0);
+    at(bottomHeightIn + 0.2);
     assert(waitForHeight());
     const unsigned second = requestedHeightEpoch.load();
     assert(startLowerToBottom(3000, {.openClawBelowIn = 10}));
@@ -406,20 +435,20 @@ void replace(bool pending) {
     if (!pending) tick();
     const unsigned oldToken = requestedHeightEpoch.load();
     // Latest valid requests replace both pending and running drops, atomically.
-    assert(startLowerToBottom(2000, {.openClawBelowIn = 7}));
+    assert(startLowerToBottom(2000, {.openClawBelowIn = 9}));
     assert(requestedHeightEpoch.load() != oldToken);
     at(14, 20);
     assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
     assertCommand(-6000);
-    at(6, 30);
+    at(8.5, 30);
     assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
     assert(status().autonomousHeight.active());
 
     manualClaw.close(); manualClaw.serviceOutput();
-    assert(startLowerToBottom(3000, {.openClawBelowIn = 5}));
+    assert(startLowerToBottom(3000, {.openClawBelowIn = 8}));
     tick();
     assert(startMoveToHeight(12)); // Ordinary motion must remove the armed event.
-    at(4.8);
+    at(7.5);
     assert(clawReleaseStatus() == ReleaseStatus::None);
     assert(openWrites() == 1 && manualClaw.position() == ClawPosition::Closed);
     assertCommand(8400);
@@ -430,7 +459,7 @@ void replacedWaiter() {
     const unsigned oldToken = requestedHeightEpoch.load();
     fixture::delayHook = [] {
         fixture::delayHook = {};
-        assert(startLowerToBottom(2000, {.openClawBelowIn = 7}));
+        assert(startLowerToBottom(2000, {.openClawBelowIn = 9}));
     };
     assert(!waitForClawRelease());
     assert(requestedHeightEpoch.load() != oldToken);
@@ -438,7 +467,7 @@ void replacedWaiter() {
     at(14, 20);
     assertCommand(-6000);
     assert(openWrites() == 0);
-    at(6, 30);
+    at(8.5, 30);
     assert(waitForClawRelease() && openWrites() == 1);
 }
 
@@ -525,7 +554,7 @@ void waits() {
     assert(waitForClawRelease());
     assert(index == heights.size());
     assert(status().autonomousHeight.active() && openWrites() == 1);
-    heights = {12, 8, 4.0};
+    heights = {12, 8, bottomHeightIn + 0.2};
     index = 0;
     assert(waitForHeight());
     assert(index == heights.size());
@@ -580,26 +609,78 @@ void legacyVoltage() {
     assert(clawReleaseStatus() == ReleaseStatus::None && openWrites() == 0);
 }
 
-void driverR1() {
-    boot();
+void legacyBelowFloor() {
+    boot(bottomHeightIn);
+    assert(startMoveToHeight(bottomHeightIn - 1));
+    tick();
+    assert(status().autonomousTargetIn == bottomHeightIn);
+    assert(status().autonomousHeight.phase == Phase::Completed);
+    assertStopped();
+}
+
+void driverY() {
+    boot(15);
     fixture::autonomous = false;
     fixture::driver = true;
     manualClaw.beginDriverControl(false);
     updateDriverInputs({true, false, false}, true);
     tick();
     assert(returnHomeActive());
-    assert(status().returnHome.commandMv == -12000);
-    assertBrake(pros::MotorBrake::coast);
+    assert(status().returnHome.commandMv == -10200); // 8.5 in of error; not fixed at 12 V.
+    assertMotorCommand(-10200);
+    assertBrake(pros::MotorBrake::hold);
+    assert(fixture::lastSample.driverHome == Phase::Running);
+    assert(fixture::lastSample.logicalCommandMv == -10200);
     updateDriverInputs({true, false, false});
     at(8, 30);
-    assert(status().returnHomeQuick);
     updateDriverInputs({true, false, false});
-    at(4.0);
+    fixture::rotationPosition = 20000; // +200°, inside the old false-bottom plateau.
+    tick();
+    assert(status().encoder.heightIn > bottomHeightIn + returnHomeConfig.toleranceIn);
+    assert(returnHomeActive());
+    updateDriverInputs({true, false, false});
+    fixture::rotationPosition = 4000; // +40° was inside the previous band; now it is outside.
+    tick();
+    assert(returnHomeActive());
+    updateDriverInputs({true, false, false});
+    at(bottomHeightIn + 0.2);
     assert(!returnHomeActive());
     assert(status().returnHome.phase == Phase::Completed);
+    assert(fixture::lastSample.driverHome == Phase::Completed);
     assertStopped();
     assertBrake(pros::MotorBrake::hold);
     assert(openWrites() == 0);
+    at(8);
+    assertStopped(); // Rebound after completion does not restart the motion.
+    updateDriverInputs({true, false, false}, true);
+    tick();
+    assert(returnHomeActive());
+    updateDriverInputs({true, true, false});
+    tick();
+    assert(status().returnHome.phase == Phase::Cancelled);
+    assertMotorCommand(cascade_manual::driverVoltageMv);
+    updateDriverInputs({true, false, false}, true);
+    tick();
+    assert(returnHomeActive());
+    fixture::driver = false;
+    tick();
+    assert(!returnHomeActive());
+    assertStopped();
+}
+
+void driverYFault(bool missingRotation) {
+    boot();
+    fixture::autonomous = false;
+    fixture::driver = true;
+    updateDriverInputs({true, false, false}, true);
+    tick();
+    assert(returnHomeActive());
+    if (missingRotation) fixture::rotationConnected = false;
+    else fixture::missingMotorPort = motorPorts[1];
+    tick();
+    assert(!returnHomeActive());
+    assert(status().returnHome.phase == Phase::SensorFault);
+    assertStopped();
 }
 }
 
@@ -609,8 +690,8 @@ int main(int argc, char** argv) {
     if (scenario == "profile") profile();
     else if (scenario == "strict_threshold") strictThreshold();
     else if (scenario == "already_below") alreadyBelow();
-    else if (scenario == "at_bottom") bottom(3.8);
-    else if (scenario == "below_bottom") bottom(3.0);
+    else if (scenario == "at_bottom") bottom(bottomHeightIn);
+    else if (scenario == "below_bottom") bottom(bottomHeightIn - 0.8);
     else if (scenario == "quick_profile") quickProfile();
     else if (scenario == "quick_floor") quickFloor();
     else if (scenario == "final_sample") finalSample();
@@ -632,7 +713,10 @@ int main(int argc, char** argv) {
     else if (scenario == "waits") waits();
     else if (scenario == "stalled_sampler") stalledSampler();
     else if (scenario == "legacy_voltage") legacyVoltage();
-    else if (scenario == "driver_r1") driverR1();
+    else if (scenario == "legacy_below_floor") legacyBelowFloor();
+    else if (scenario == "driver_y") driverY();
+    else if (scenario == "driver_y_rotation_fault") driverYFault(true);
+    else if (scenario == "driver_y_motor_fault") driverYFault(false);
     else assert(false && "Unknown scenario");
     std::printf("Cascade sampler + actual estimator/claw: %s: PASS\n", argv[1]);
 }

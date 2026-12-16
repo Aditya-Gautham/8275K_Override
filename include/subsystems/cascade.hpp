@@ -29,6 +29,7 @@ struct Diagnostics {
 void initialize(); // Assume fully down; reset P10 position once, then reference the estimator.
 void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnHomeRequest = false);
 bool returnHomeActive(); // Atomic driver snapshot; no callback-owned mutex.
+bool runBreakawayTest(); // Field-autonomous only; sampler owns ramp and PID commands.
 struct HeightMoveOptions {
     double minVoltage = 0;  // Volts, magnitude while moving; never applied to a stop.
     double maxVoltage = 12; // Volts, per-request ceiling (not a requested speed).

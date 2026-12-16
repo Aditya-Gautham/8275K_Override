@@ -10,45 +10,61 @@ namespace cascade_bringup {
 inline constexpr auto motorPorts = drive_bringup::pending::cascadeMotorPorts;
 inline constexpr auto cartridgeRpm = drive_bringup::pending::cascadeCartridgeRpm;
 inline constexpr int rotationPort = drive_bringup::pending::cascadeRotationPort;
-// Match latest main: P11/P12 reversed; P21 forward.
-inline constexpr std::array<bool, 3> initialReversals {true, true, false};
+// Current operator-selected directions: P4 forward; P19/P20 reversed.
+inline constexpr std::array<bool, 3> initialReversals {false, true, true};
+inline constexpr std::array<double, 3> motorWatts {11, 11, 5.5};
 inline constexpr int inputGearTeeth = 24;
 inline constexpr int outputGearTeeth = 48;
 inline constexpr double inputRevolutionsPerOutput = double(outputGearTeeth) / inputGearTeeth;
-// Operator's three-point measurement 2026-10-17 on the rebuilt cascade
-// (startup = fully down): 3.8 in at 0 deg, 16.9 in at -887.2 deg, 38 in at
-// -2194.6 deg. P10 counts NEGATIVE while rising (externalSign = -1).
-// The scale comes from the two upper points, because the bottom one sits
-// inside the string-slack dead zone; the slack allowance is then whatever
-// makes the mid point exact, and the bottom point lands on it too.
-inline constexpr double bottomHeightIn = 3.8;
-inline constexpr double midHeightIn = 16.9, midInputDegrees = 887.2;
-inline constexpr double topHeightIn = 38.0, topInputDegrees = 2194.6;
-inline constexpr double calibrationInputDeltaDegrees = topInputDegrees - midInputDegrees;
-inline constexpr double calibrationHeightDeltaIn = topHeightIn - midHeightIn;
-inline constexpr double inchesPerInputRevolution =
-    calibrationHeightDeltaIn * 360.0 / calibrationInputDeltaDegrees; // 5.81 in/rev
-// Slack/play allowance implied by the mid point: ~1.22 in of sensor travel
-// before the carriage reads as moving.
-inline constexpr double extensionCompensationIn =
-    midInputDegrees / 360.0 * inchesPerInputRevolution - (midHeightIn - bottomHeightIn);
-// Empirical P10-to-height scale already includes the gearing: do NOT divide by 2.
-inline constexpr cascade_estimation::Config encoderConfig {-1, inchesPerInputRevolution, bottomHeightIn,
-                                                          36000, 0, true, extensionCompensationIn};
-// Driver R1 only: constant 12 V toward the final target, then QUICK PID at <=5 in remaining.
-// Coarse PID fields are retained for generic tests/fallback, but bypassed by coarseVoltageMv=12000.
-// QUICK P/I/D = 800/0/240; 2 V target-drive floor / 12 V cap. Physical tuning still required.
-// Both stages aim at the same final height; autonomous settings below are unchanged.
-inline constexpr cascade_home::PidConfig returnHomeConfig {encoderConfig.bottomHeightIn, 0.5,
-                                                          700, 0, 200, 800, 12000, 50, 10000, 100, 0,
-                                                          5.0, {800, 0, 240}, 2000, 12000};
-// Opt-in scoring descent only: 6 V until the last 5 in above bottom, then the
-// same QUICK PID (2 V target-drive minimum). Driver R1 remains unchanged.
-inline constexpr cascade_home::PidConfig scoringLowerConfig = [] {
-    auto config = returnHomeConfig;
-    config.coarseVoltageMv = 6000;
-    return config;
-}();
+// P6 and ruler, IMG_1988 fit (checked on IMG_1989), relative to fully-down startup.
+// Preserve the base upper line's slope, but interpolate to 6.5 in at startup zero below the
+// lowest raised IMG_1988 ruler pair. This provisional interpolation exposes
+// motion and drift that the old flat 6.5 in estimate hid.
+inline constexpr double bottomHeightIn = 6.5;
+inline constexpr double inchesPerInputDegree = 0.019684349887186474;
+inline constexpr double engagedHeightInterceptIn = 2.133781634063642;
+inline constexpr double inchesPerInputRevolution = 360.0 * inchesPerInputDegree;
+inline constexpr double extensionCompensationIn = bottomHeightIn - engagedHeightInterceptIn;
+inline constexpr double nearBottomJoinDegrees = 375.209991;
+inline constexpr double nearBottomInchesPerDegree =
+    inchesPerInputDegree - extensionCompensationIn / nearBottomJoinDegrees;
+static_assert(nearBottomInchesPerDegree > 0, "Cascade height must increase with shaft angle");
+// The original ruler comparisons gave 1.075 in; use the low end of the
+// latest reported 1.25–2 in under-reading for the additional adjustment.
+inline constexpr double compensationReductionIn = 1.075 + 1.25;
+// Widen the ramp so the adjustment never exceeds the original subtraction.
+inline constexpr double compensationReductionFullDegrees = 222.0;
+static_assert(compensationReductionIn <= extensionCompensationIn &&
+              compensationReductionIn * nearBottomJoinDegrees <=
+                  extensionCompensationIn * compensationReductionFullDegrees,
+              "Cascade compensation must remain a subtraction");
+// The empirical scale already includes the gearing; don't divide by 2.
+inline constexpr cascade_estimation::Config encoderConfig {1, inchesPerInputRevolution, bottomHeightIn,
+                                                          36000, 0, true, extensionCompensationIn,
+                                                          nearBottomJoinDegrees, compensationReductionIn,
+                                                          compensationReductionFullDegrees};
+// Driver Y: PID can use the full motor voltage range downward, but there is
+// no fixed-voltage phase, voltage floor, or powered upward correction.
+inline constexpr cascade_home::PidConfig returnHomeConfig {
+    .targetHeightIn = bottomHeightIn,
+    .toleranceIn = 0.35,
+    .kP = 1200,
+    .kD = 120,
+    .maxVoltageMv = 12000,
+    .timeoutMs = 5000,
+    .descentOnly = true,
+};
+// Keep the characterization routine's upward transfer tuning independent of Y.
+inline constexpr cascade_home::PidConfig breakawayTransferConfig {
+    .toleranceIn = 0.35,
+    .kP = 800,
+    .kD = 120,
+    .timeoutMs = 5000,
+};
+// Preserve the legacy autonomous scoring descent's separate voltage/gain profile.
+inline constexpr cascade_home::PidConfig scoringLowerConfig {encoderConfig.bottomHeightIn, 0.5,
+                                                             700, 0, 200, 800, 12000, 50, 10000, 100, 0,
+                                                             5.0, {800, 0, 240}, 2000, 6000};
 // Autonomous height requests (startMoveToHeight): constant speed, no
 // approach crawl. Raise at 70%, lower at 15%; HOLD brake mode (cascade.cpp)
 // keeps the height once inside tolerance.
@@ -58,7 +74,7 @@ inline constexpr cascade_home::Config autonomousHeightConfig {encoderConfig.bott
                                                              12000, 3000, 10000, 100,
                                                              AUTON_LIFT_RAISE_MV, AUTON_LIFT_LOWER_MV};
 constexpr bool validPorts() {
-    const std::array<int, 13> ports {
+    const std::array<int, 14> ports {
         drive_bringup::physicalPort(drive_bringup::leftPorts[0]),
         drive_bringup::physicalPort(drive_bringup::leftPorts[1]),
         drive_bringup::physicalPort(drive_bringup::leftPorts[2]),
@@ -67,7 +83,7 @@ constexpr bool validPorts() {
         drive_bringup::physicalPort(drive_bringup::rightPorts[2]),
         motorPorts[0], motorPorts[1], motorPorts[2], rotationPort,
         drive_bringup::pending::imuPort, drive_bringup::pending::horizontalPodPort,
-        drive_bringup::pending::verticalPodPort};
+        drive_bringup::pending::verticalPodPort, drive_bringup::pending::clawMotorPort};
     for (unsigned i = 0; i < ports.size(); ++i) {
         if (ports[i] < 1 || ports[i] > 21) return false;
         for (unsigned j = 0; j < i; ++j) if (ports[i] == ports[j]) return false;

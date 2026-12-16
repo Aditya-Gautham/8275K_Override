@@ -18,6 +18,7 @@ struct AutonRoutine {
         // the robot from there. false: it runs its own motiontest sequence
         // (benchmarks) or needs no worker (None, Drive Diag).
         bool worker = true;
+        bool fieldOnlyLiftTest = false; // No driver launch, chassis worker or match mechanisms.
 };
 
 extern const AutonRoutine AUTON_LIST[];

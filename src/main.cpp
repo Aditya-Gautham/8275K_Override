@@ -7,6 +7,7 @@
 #include <memory>
 #include "subsystems/cascade.hpp"
 #include "subsystems/claw.hpp"
+#include "subsystems/ratchet_claw.hpp"
 #include "robot/navigation_gate.hpp"
 
 #include "robot/config.hpp"
@@ -23,7 +24,8 @@ static_assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE,
 // ===========================================================================
 
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
-robot::subsystems::Claw manualClaw;
+robot::subsystems::Claw manualClaw({.enabled = cfg::PNEUMATIC_CLAW_ENABLED});
+robot::subsystems::RatchetClaw ratchetClaw;
 robot::subsystems::TogglePistons togglePistons;
 static_assert(robot::subsystems::TogglePistonsConfig{}.port != robot::subsystems::ClawConfig{}.port,
               "Toggle and claw valves must use separate three-wire ports");
@@ -75,7 +77,7 @@ pros::Distance* kDistanceSensors[cfg::DS_COUNT] {
     rangeDevices[0].get(), rangeDevices[1].get(), rangeDevices[2].get(), rangeDevices[3].get()};
 std::atomic<bool> odometryStarted {false};
 void stopDrive() { chassis.setDrive(0, 0); }
-void stopAll() { stopDrive(); cascade_bringup::stop(); }
+void stopAll() { stopDrive(); cascade_bringup::stop(); ratchetClaw.stop(); }
 bool driverEnabled() { return robot::driverEnabled(); }
 void driverAlignmentTick(bool enteringDriver = false) {
     static setup_alignment::Reference reference;
@@ -107,9 +109,14 @@ std::atomic<bool> testAuton {false}; // SELECT-tab RUN or driver-skills route in
 std::atomic<bool> fieldAutonRan {false}; // a field autonomous period happened this power cycle
 std::atomic<int> testAutonIndex {-1}; // -1 = the selected routine (RUN button)
 void runAutonomousRoutine(int index) {
+    const bool liftTest = index >= 0 && index < AUTON_COUNT && AUTON_LIST[index].fieldOnlyLiftTest;
+    if (liftTest && !robot::fieldAutonomousEnabled()) return;
+    ratchetClaw.stop();
     if (!robot::autonomousEnabled()) return;
-    manualClaw.beginAutonomousControl(); // Permit route commands; do not move the piston here.
-    togglePistons.deploy(); // Release air; bands lower both toggles before the route.
+    if (!liftTest) {
+        manualClaw.beginAutonomousControl(); // Permit route commands; do not move the piston here.
+        togglePistons.deploy(); // Release air; bands lower both toggles before the route.
+    }
     cancelRoutine();
     stopAll();
     runRoutine(index); // only this autonomous path dispatches a route
@@ -128,19 +135,26 @@ void testAutonTask(void*) {
 bool robot::autonomousEnabled() {
     return testAuton.load() || (pros::competition::is_autonomous() && !pros::competition::is_disabled());
 }
+bool robot::fieldAutonomousEnabled() {
+    return !testAuton.load() && pros::competition::is_autonomous() && !pros::competition::is_disabled();
+}
 bool robot::driverEnabled() {
     return !testAuton.load() && !pros::competition::is_disabled() && !pros::competition::is_autonomous();
 }
 bool robot::testAutonActive() { return testAuton.load(); }
 bool robot::startTestAuton() {
+    const int selected = ui::selectedAutonIndex();
+    if (selected < 0 || selected >= AUTON_COUNT || AUTON_LIST[selected].fieldOnlyLiftTest) return false;
     if (DRIVER_SETUP_ALIGNMENT || !cfg::SCREEN_RUN_ENABLED || pros::competition::is_connected() || testAuton.exchange(true)) return false;
     testAutonIndex.store(-1);
     pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "test-auton");
     return true;
 }
 bool robot::startDriverSkillsAuton() {
+    const int index = autonIndexByName(DRIVER_SKILLS_AUTON);
+    if (AUTON_LIST[index].fieldOnlyLiftTest) return false;
     if (DRIVER_SKILLS_AUTON[0] == '\0' || fieldAutonRan.load() || testAuton.exchange(true)) return false;
-    testAutonIndex.store(autonIndexByName(DRIVER_SKILLS_AUTON));
+    testAutonIndex.store(index);
     pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "skills-auton");
     return true;
 }
@@ -208,7 +222,8 @@ void initialize() {
     togglePistons.initialize(); // UP before IMU calibration; both pistons share G.
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     cascade_bringup::initialize();
-    manualClaw.initialize(); // H retracted/closed for preload once at program startup
+    manualClaw.initialize(); // Old pneumatic H output remains disabled.
+    ratchetClaw.initialize(); // P3 starts stopped; intake and release are driver only.
     stopAll();
     if ((robot::odometryConfigured() || robot::odometryCalibrationConfigured()) && imu.is_installed() &&
         (!cfg::PODS_INSTALLED || (verticalEnc.is_installed() && horizontalEnc.is_installed()))) {
@@ -225,6 +240,7 @@ void initialize() {
     // Initialization only configures devices and starts read-only odometry/UI.
 }
 void disabled() {
+    ratchetClaw.stop();
     motiontest::cancel();
     cancelRoutine();
     stopAll();
@@ -240,6 +256,7 @@ void competition_initialize() {
     ui::setTab(ui::TAB_SELECT);
 }
 void autonomous() {
+    ratchetClaw.stop();
     if (!robot::autonomousEnabled()) return;
     if (!testAuton.load()) fieldAutonRan.store(true); // a real match: driver skills auto-start stays off
     runAutonomousRoutine(ui::selectedAutonIndex());
@@ -262,25 +279,28 @@ void opcontrol() {
         driverAlignmentTick(true);
         ui::setTab(ui::TAB_ALIGN);
     }
-    manualClaw.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
-    togglePistons.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
-    bool homeWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
+    ratchetClaw.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1,
+        controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
+    bool homeWasHeld = true; // Require a release before arming Y on driver entry/reconnect.
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     std::uint32_t wake = pros::millis();
     while (driverEnabled()) {
-        // B is independent of cascade state and drivetrain handoff health.
-        const bool clawToggled = manualClaw.updateDriverInput(driverEnabled(),
-            controller.get_digital(pros::E_CONTROLLER_DIGITAL_B) == 1);
+        // R1 intake and R2 release are independent of cascade and drivetrain handoff.
+        // This PROS build returns raw VEX status: 1 = tethered, 2 = radio.
+        // Accept both, but not offline (0) or PROS_ERR from a failed read.
+        const int controllerLink = controller.is_connected();
+        const bool controllerOnline = controllerLink == 1 || controllerLink == 2;
+        ratchetClaw.updateDriverInput(driverEnabled() && controllerOnline,
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1,
+            controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
+        const int homeButton = controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y);
+        const bool homePressed = controllerOnline && homeButton == 1 && !homeWasHeld;
+        homeWasHeld = !controllerOnline || homeButton != 0;
         if (!motionIdle) {
-            // Keep motor controls inhibited, but never gate the manual claw on them.
+            // Drivetrain handoff does not block the independent claw controls.
             pros::Task::delay_until(&wake, drive_bringup::updateMs);
             continue;
         }
-        const bool homeHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
-        const bool homePressed = homeHeld && !homeWasHeld;
-        homeWasHeld = homeHeld; // ignored/held presses are never queued
-        togglePistons.updateDriverInput(driverEnabled(),
-            controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
         if (!skillsAutonUsed && DRIVER_SKILLS_AUTON[0] != '\0' &&
             controller.get_digital(pros::E_CONTROLLER_DIGITAL_X) == 1) { // practice: X starts the skills route
             skillsAutonUsed = true;
@@ -298,12 +318,7 @@ void opcontrol() {
         }
         const bool liftUp = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) == 1;
         const bool liftDown = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2) == 1;
-        // R1 opens once at request time. A simultaneous B press takes priority;
-        // never force the claw open again while the cascade is returning.
-        if (!liftUp && !liftDown && homePressed && !clawToggled &&
-            manualClaw.position() != robot::subsystems::ClawPosition::Open)
-            manualClaw.open();
-        cascade_bringup::updateDriverInputs({driverEnabled(), liftUp, liftDown}, homePressed);
+        cascade_bringup::updateDriverInputs({driverEnabled() && controllerOnline, liftUp, liftDown}, homePressed);
         // No intake/wrist devices, old macros or diagnostic hotkeys.
         pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }

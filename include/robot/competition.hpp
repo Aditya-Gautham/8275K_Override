@@ -9,8 +9,9 @@
 //
 //   "Solo AWP"   "Elims Opener"   "Left Qual"   "Right Qual"
 //   "Skills"     "Prog Skills"    "None"
+//   "Cascade Breakaway"  (bench only; competition switch required, no chassis motion)
 //
-inline constexpr const char* COMP_AUTON = "Solo AWP"; // default autonomous routine for the field
+inline constexpr const char* COMP_AUTON = "Cascade Breakaway"; // Bench build only; restore the match auton afterward.
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.

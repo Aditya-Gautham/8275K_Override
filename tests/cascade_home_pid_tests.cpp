@@ -18,7 +18,26 @@ void step(PidController& c, uint32_t now, double height, bool request = false,
     c.update(now, enabled, manual, request, reading(now, height));
 }
 int main() {
-    auto config = cascade_bringup::returnHomeConfig;
+    const auto live = cascade_bringup::returnHomeConfig;
+    assert(live.descentOnly && live.maxVoltageMv == 12000 && live.coarseVoltageMv == 0);
+    PidController y(live);
+    step(y, 0, 5, true);
+    assert(y.state().phase == Phase::Completed && y.state().commandMv == 0);
+    step(y, 10, 30, true);
+    assert(y.state().commandMv == -12000);
+    step(y, 110, 9);
+    assert(y.state().active() && y.state().commandMv == 0); // Fast descent asks for braking, never raising.
+    step(y, 120, 6.8);
+    assert(y.state().phase == Phase::Completed && y.state().commandMv == 0);
+    step(y, 130, 8, true);
+    assert(y.state().commandMv == -1800); // 1.5 in of error, still no voltage floor.
+    step(y, 140, 8, true, true, true);
+    assert(y.state().phase == Phase::Cancelled && y.state().commandMv == 0);
+    step(y, 150, 8);
+    assert(y.state().commandMv == 0); // No restart without a fresh press.
+
+    auto config = cascade_bringup::scoringLowerConfig;
+    config.coarseVoltageMv = 12000; // Historical fixture for the generic PID arithmetic tests.
     assert(config.targetHeightIn == cascade_bringup::encoderConfig.bottomHeightIn);
     assert(config.maxVoltageMv == 12000 && config.kI == 0 && config.kD > 0);
     assert(config.coarseVoltageMv == 12000 && config.quickMinVoltageMv == 2000);
@@ -158,5 +177,5 @@ int main() {
     step(antiWindup, 1100, 8);
     step(antiWindup, 1200, 8);
     assert(antiWindup.state().commandMv == -1440); // Only the two unsaturated ticks integrated.
-    std::puts("Cascade R1 PID: proportional slowdown, damping, limits, timing, faults, takeover: PASS");
+    std::puts("Cascade PID: descent-only Y, proportional slowdown, damping, limits, faults, takeover: PASS");
 }

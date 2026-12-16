@@ -3,6 +3,8 @@
 #include "subsystems/toggle_pistons.hpp"
 #include "subsystems/claw.hpp"
 
+namespace robot { bool autonomousEnabled() { return false; } }
+
 using robot::subsystems::TogglePistons;
 using robot::subsystems::TogglePistonsConfig;
 using robot::subsystems::TogglePosition;
@@ -90,6 +92,7 @@ int main() {
     assert(claw.position() == clawPosition); // G operation never writes H.
     const auto togglePosition = toggles.position();
     claw.toggle();
+    claw.serviceOutput(); // The legacy claw publishes intent; its output owner writes H.
     assert(pros::adi::valveWrites.back().port == 'H');
     assert(toggles.position() == togglePosition);
     std::puts("Toggle G: startup, polarity, R2 edges, retention and claw isolation: PASS");

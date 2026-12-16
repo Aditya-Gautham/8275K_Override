@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include "pros/adi.hpp"
 
 namespace robot::subsystems {
@@ -9,6 +10,7 @@ enum class ClawPosition { Open, Closed };
 struct ClawConfig {
     std::uint8_t port = 'H';
     bool closedValue = false; // Observed plumbing: false = closed, true = open.
+    bool enabled = true; // False: no valve device, output task, or controls.
 };
 
 // Sole owner of the claw valve. Position is commanded, not physically measured.
@@ -35,6 +37,7 @@ class Claw {
     bool scheduledPending() const;
     bool service(std::uint32_t nowMs); // fires a due scheduled command; true when it fired
     ClawPosition position() const;
+    bool enabled() const { return config_.enabled; }
     void beginDriverControl(bool bHeld); // consume any button held on driver entry
     void beginAutonomousControl(); // Release driver ownership; keep the valve command.
     // Returns true only when this enabled-driver press toggled the valve.
@@ -59,7 +62,7 @@ class Claw {
                                    previousOpenBit = 8, bHeldBit = 16, flagMask = 31;
     static std::uint32_t nextRevision(std::uint32_t value);
     ClawConfig config_;
-    pros::adi::DigitalOut valve_;
+    std::optional<pros::adi::DigitalOut> valve_;
     // Position and ticket revision publish together without a callback-held lock.
     std::atomic<std::uint32_t> intent_ {32};
     std::atomic<std::uint32_t> appliedAutomaticIntent_ {0};

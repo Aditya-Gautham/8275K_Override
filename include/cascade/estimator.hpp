@@ -16,7 +16,10 @@ struct Config {
     double maxExternalDegreesPerSecond = 36000;
     double slackDegrees = 0; // shaft play between upward/downward engagement
     bool allowNegativeExtension = false; // debug: retain signed below-reference travel
-    double extensionCompensationIn = 0; // string-slack/mechanical-play allowance, not reversal backlash
+    double extensionCompensationIn = 0; // full offset of the calibrated upper line
+    double compensationTransitionDegrees = 0; // blend the offset in over this travel, with no flat spot
+    double compensationReductionIn = 0; // give back at most this much of the offset
+    double compensationReductionFullDegrees = 0; // zero at startup, full reduction by this angle
 };
 
 struct Inputs {
@@ -63,7 +66,7 @@ class Estimator {
     double externalZero_ = 0;
     double previousExternal_ = 0;
     double slackPosition_ = 0; // [0, slackDegrees], startup assumes upward slack untaken
-    double effectiveDegrees_ = 0; // carriage travel after slack; optionally signed for debugging
+    double effectiveDegrees_ = 0; // signed travel after slack, even if the displayed extension clamps
     uint32_t previousTime_ = 0;
     bool havePrevious_ = false;
     std::array<Sample, 16> window_ {};

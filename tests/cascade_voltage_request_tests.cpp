@@ -5,10 +5,12 @@
 #include <cstdio>
 #include <limits>
 #include <functional>
+#include "cascade/breakaway.hpp"
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
 
 namespace pros { uint32_t clockNow = 1234; uint32_t millis() { return clockNow; } }
+namespace robot { bool fieldAutonomousEnabled() { return false; } }
 namespace cascade_bringup {
 bool enabled = true;
 bool autonomousEnabled() { return enabled; }
@@ -18,7 +20,7 @@ std::atomic<float> requestedHeight{0};
 std::atomic<uint32_t> requestedTimeout{0}, requestedStarted{0};
 std::atomic<int> requestedRaiseMv{0}, requestedMinVoltageMv{0}, requestedMaxVoltageMv{12000};
 std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Idle};
-enum class HeightKind { FixedVoltage, LowerToBottom };
+enum class HeightKind { FixedVoltage, LowerToBottom, Breakaway };
 std::atomic<HeightKind> requestedKind{HeightKind::FixedVoltage};
 std::atomic<unsigned> requestedReleaseTicket{0};
 std::atomic<float> requestedReleaseHeight{NAN};

@@ -33,21 +33,22 @@ namespace cfg {
 //   robot drives backward -> negate BOTH sides' signs
 //   robot spins in place  -> negate ONE side's signs
 //
-// MIDDLE MOTORS (ports 4 and 9) ARE 5.5W — 4x11W + 2x5.5W = the 55W
+// MIDDLE MOTORS (ports 16 and 13) ARE 5.5W — 4x11W + 2x5.5W = the 55W
 // drivetrain cap (rule R11). 5.5W motors misreport encoder position inside
 // motor groups (LemLib issue #186), so everything that MEASURES distance uses
 // the 11W-only TRACKING_MOTOR_PORTS groups below; all 6 still DRIVE.
 inline constexpr auto LEFT_MOTOR_PORTS = drive_bringup::leftPorts; // front, middle(5.5W), back
 inline constexpr auto RIGHT_MOTOR_PORTS = drive_bringup::rightPorts; // front, middle(5.5W), back
 
-// No wrist or intake is initialized on the rebuilt robot. Manual claw owns ADI H.
-// Cascade P11/P12/P21 is exclusively owned by subsystems/cascade.cpp.
+// No wrist/intake is initialized. P3 ratchet claw is driver-only; old H stays disabled.
+inline constexpr bool PNEUMATIC_CLAW_ENABLED = false;
+// Cascade P4/P19/P20 is exclusively owned by subsystems/cascade.cpp.
 
 // 11W motors only (front + back of each side) — used for odometry math when the
 // pods are off, and by distanceOdom. Never for driving. Must match the
 // front/back entries of the *_MOTOR_PORTS arrays above, same signs.
-inline constexpr int8_t LEFT_TRACKING_MOTOR_PORTS[] = {-1, -3};
-inline constexpr int8_t RIGHT_TRACKING_MOTOR_PORTS[] = {7, 8};
+inline constexpr int8_t LEFT_TRACKING_MOTOR_PORTS[] = {-14, -17};
+inline constexpr int8_t RIGHT_TRACKING_MOTOR_PORTS[] = {11, 15};
 
 inline constexpr float TRACK_WIDTH = drive_bringup::trackWidthIn; // in, left wheels to right wheels
 inline constexpr float DRIVE_WHEEL_DIAMETER = drive_bringup::wheelDiameterIn; // in, lemlib::Omniwheel::OLD_325
@@ -80,7 +81,7 @@ inline constexpr bool PODS_INSTALLED = true;
 // pods Y must increase; rotate/push so the horizontal wheel rolls right ->
 // X term must behave. If an axis moves backward, negate that port.
 inline constexpr int VERTICAL_POD_PORT = drive_bringup::pending::verticalPodPort;
-inline constexpr int HORIZONTAL_POD_PORT = -drive_bringup::pending::horizontalPodPort; // P5 reversed: rightward travel is positive
+inline constexpr int HORIZONTAL_POD_PORT = -drive_bringup::pending::horizontalPodPort; // P18: preserve reversal
 
 inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 // Offsets are from the drive's CENTER OF ROTATION (midpoint of the wheelbase,
@@ -94,13 +95,12 @@ inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 inline constexpr float VERTICAL_POD_OFFSET = -0.2; // in, left of tracking center = negative
 inline constexpr float HORIZONTAL_POD_OFFSET = -1.95; // in, behind tracking center = negative
 
-// Operator accepted the pod configuration for initial autonomous PID testing.
-// This does not establish tuned motion-control accuracy or wall-sensor geometry.
-inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = true;
+// Manual-drive recovery: new IMU port and pod geometry are unconfirmed.
+inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = false;
 // Start read-only raw tracking/display, NOT acceptance of geometry or
 // permission to run match/Skills navigation routines. Never launches motion.
-inline constexpr bool ODOMETRY_CALIBRATION_ENABLED = true;
-inline constexpr bool WALL_GEOMETRY_VALIDATED = true; // 2026-10-15: ports + planar offsets measured
+inline constexpr bool ODOMETRY_CALIBRATION_ENABLED = false;
+inline constexpr bool WALL_GEOMETRY_VALIDATED = false;
 
 // ---------------------------------------------------------------------------
 // Distance sensors (wall localization) — 4x, one per side
@@ -122,16 +122,17 @@ struct DistanceMount {
 // Index into DISTANCE_SENSORS — keep this order everywhere.
 enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 
-// Ports unchanged; planar offsets supplied by the operator 2026-11-03
+// Old range ports conflict with new motors/pods: disabled until replacements known.
+// Planar offsets supplied by the operator 2026-11-03
 // (lens to tracking center). Heights are still 0: measure lens-to-tile (they
 // only decide which goals/toggles can shadow a beam). Port 0 disables a slot;
 // main.cpp does NOT construct a PROS device for a disabled slot.
 inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
     // port   x     y     angle  height
-    {19, 0.0, 4.0, 0, 0}, // FRONT — lens 4.0" ahead of tracking center
-    {18, 0.0, -2.25, 180, 0}, // BACK  — lens 2.25" behind tracking center
-    {13, -5.25, 0.0, 270, 0}, // LEFT  — lens 5.25" left of tracking center
-    {17, 5.25, 0.0, 90, 0}, // RIGHT — lens 5.25" right of tracking center
+    {0, 0.0, 4.0, 0, 0}, // FRONT — lens 4.0" ahead of tracking center
+    {0, 0.0, -2.25, 180, 0}, // BACK  — lens 2.25" behind tracking center
+    {0, -5.25, 0.0, 270, 0}, // LEFT  — lens 5.25" left of tracking center
+    {0, 5.25, 0.0, 90, 0}, // RIGHT — lens 5.25" right of tracking center
 };
 
 inline constexpr const char* DISTANCE_SENSOR_NAMES[DS_COUNT] = {"F", "B", "L", "R"};

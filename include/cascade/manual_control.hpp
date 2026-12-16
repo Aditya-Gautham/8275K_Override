@@ -5,6 +5,8 @@
 
 // Pure controller logic; no hardware access and no dependency on height feedback.
 namespace cascade_manual {
+inline constexpr int driverVoltageMv = 12000;
+
 struct DriverInputs {
     bool enabled = false;
     bool positive = false;
@@ -23,7 +25,7 @@ class Controller {
     void update(const DriverInputs& input) {
         stop();
         if (!input.enabled) return;
-        const int voltage = input.positive == input.negative ? 0 : input.positive ? 12000 : -12000;
+        const int voltage = input.positive == input.negative ? 0 : input.positive ? driverVoltageMv : -driverVoltageMv;
         setVoltage(voltage);
     }
     void setVoltage(int voltage) {

@@ -20,6 +20,7 @@
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
 #include "subsystems/claw.hpp"
+#include "subsystems/ratchet_claw.hpp"
 #include "robot/motion_runner.hpp"
 #include "robot/motion_results_view.hpp"
 #include "robot/distance_reset_notice.hpp"
@@ -523,8 +524,10 @@ void drawMotors() {
 // Read-only calibration panel; the cascade adapter is the only motor owner.
 void drawCascade() {
     const auto lift = cascade_bringup::status();
-    label(8, 40, COL_TEXT, "8275K | Claw H cmd: %s (B)",
-          manualClaw.position() == robot::subsystems::ClawPosition::Open ? "OPEN" : "CLOSED");
+    label(8, 40, ratchetClaw.connected() ? COL_TEXT : COL_WARN,
+          "Claw P3: intake %s | %s",
+          ratchetClaw.intaking() ? "ON" : "OFF",
+          ratchetClaw.connected() ? "connected" : "missing");
     for (unsigned i = 0; i < 3; ++i)
         label(8, 62 + i * 18, lift.motorConnected[i] ? COL_GOOD : COL_BAD,
               "P%d  %dRPM  %s  %s  %+.1fV", cascade_bringup::motorPorts[i],
@@ -534,7 +537,7 @@ void drawCascade() {
         if (std::isfinite(value)) label(8, y, COL_TEXT, "%s: %+.1f deg", name, value);
         else label(8, y, COL_WARN, "%s: UNKNOWN", name);
     };
-    angle(120, "P10 continuous input", lift.rawInputDegrees);
+    angle(120, "P6 continuous input", lift.rawInputDegrees);
     angle(137, "Input change from startup", lift.encoder.externalDegrees);
     angle(154, "Output equivalent (input / 2)", lift.relativeOutputDegrees);
     if (lift.encoder.heightValid)
@@ -546,15 +549,13 @@ void drawCascade() {
               cascade_bringup::referenceName(lift.encoder.reference), lift.encoder.speedIps);
     else label(8, 191, COL_WARN, "Reference: %s | speed: UNKNOWN",
                cascade_bringup::referenceName(lift.encoder.reference));
-    label(8, 207, COL_TEXT, "R1 %s: %s | %.1f +/-%.1f in", lift.returnHomeQuick ? "QUICK" : "FULL",
-          cascade_home::phaseName(lift.returnHome.phase),
-          cascade_bringup::returnHomeConfig.targetHeightIn, cascade_bringup::returnHomeConfig.toleranceIn);
     if (robot::autonomousEnabled() && lift.autonomousStartRejected)
         label(8, 223, COL_BAD, "Auton lift: START REJECTED (drive independent)");
     else if (robot::autonomousEnabled() && lift.autonomousHeight.phase != cascade_home::Phase::Idle)
         label(8, 223, COL_TEXT, "Auton lift %.1f in: %s", lift.autonomousTargetIn,
               lift.autonomousHeight.active() ? "POSITIONING" : cascade_home::phaseName(lift.autonomousHeight.phase));
-    else label(8, 223, COL_DIM, "L1/L2: manual/cancel | B: claw | R1: home");
+    else label(8, 223, COL_DIM, "L1/L2 lift | R1/R2 claw | Y home: %s",
+               cascade_home::phaseName(lift.returnHome.phase));
 }
 
 void drawResults() {

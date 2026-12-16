@@ -30,6 +30,26 @@ void expect(Claw& claw, ClawPosition position, bool value) {
 }
 
 int main() {
+    // P3's replacement motor has its own adapter. The disabled legacy pneumatic
+    // instance must leave H untouched, including during startup.
+    {
+        const auto writes = pros::adi::valveWrites.size();
+        const auto tasks = pros::c::createdTasks;
+        Claw disabled({.enabled = false});
+        disabled.initialize();
+        disabled.open(); disabled.close(); disabled.toggle();
+        disabled.beginDriverControl(false);
+        assert(!disabled.updateDriverInput(true, true));
+        disabled.beginAutonomousControl();
+        fixture::autonomous = true;
+        disabled.openIn(0); disabled.closeIn(0);
+        assert(!disabled.scheduledPending() && !disabled.service(1000));
+        assert(disabled.armAutomaticRelease() == 0);
+        disabled.serviceOutput();
+        assert(pros::adi::valveWrites.size() == writes);
+        assert(pros::c::createdTasks == tasks);
+        fixture::autonomous = false;
+    }
     // Actual default matches the operator's observed valve direction.
     assert(robot::subsystems::ClawConfig{}.closedValue == false);
     Claw defaultClaw;

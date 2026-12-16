@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DriverClawTests(unittest.TestCase):
-    def test_b_independent_of_cascade_and_drivetrain(self):
+    def test_claw_and_y_return_controls_are_independent(self):
         source = (ROOT / "src/main.cpp").read_text()
         start = source.index("void opcontrol() {")
         # opcontrol is the final function; assert this to avoid copying unrelated code.
@@ -24,6 +24,7 @@ class DriverClawTests(unittest.TestCase):
                 "-I", str(ROOT / "tests/fakes"), "-I", str(ROOT / "include"),
                 str(ROOT / "tests/driver_claw_tests.cpp"),
                 str(ROOT / "src/subsystems/claw.cpp"),
+                str(ROOT / "src/subsystems/ratchet_claw.cpp"),
                 str(ROOT / "src/subsystems/toggle_pistons.cpp"),
                 "-o", str(executable),
             ], cwd=ROOT, check=True, timeout=60)

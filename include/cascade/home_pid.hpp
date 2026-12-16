@@ -23,6 +23,7 @@ struct PidConfig {
     PidGains quickGains {};
     int quickMinVoltageMv = -1; // -1 inherits minVoltageMv; otherwise QUICK's target-drive floor.
     int coarseVoltageMv = 0; // 0 uses coarse PID; positive holds this command magnitude until QUICK.
+    bool descentOnly = false; // Hold instead of reversing for derivative braking or a low start.
 };
 
 // Driver return only. No device access, blocking calls, or fixed-speed zones.
@@ -36,6 +37,10 @@ class PidController {
         if (!enabled || manualOverride) { cancel(); return; }
         if (request && !state_.active()) {
             if (!valid(now, feedback)) { state_.phase = Phase::SensorFault; return; }
+            if (config_.descentOnly && feedback.heightIn <= config_.targetHeightIn + config_.toleranceIn) {
+                state_.phase = Phase::Completed;
+                return;
+            }
             startedMs_ = previousMs_ = now;
             previousHeight_ = feedback.heightIn;
             velocity_ = integral_ = 0;
@@ -91,7 +96,8 @@ class PidController {
         integral_ = nextIntegral;
         const double output = pd + gains.kI * integral_;
         if (!std::isfinite(output)) { state_.phase = Phase::SensorFault; return; }
-        double limited = std::clamp(output, -double(config_.maxVoltageMv), double(config_.maxVoltageMv));
+        const double ceiling = config_.descentOnly ? 0.0 : double(config_.maxVoltageMv);
+        double limited = std::clamp(output, -double(config_.maxVoltageMv), ceiling);
         const int minimum = stage_ == PidStage::Quick && config_.quickMinVoltageMv >= 0 ?
                             config_.quickMinVoltageMv : config_.minVoltageMv;
         if (limited * direction_ > 0 && std::fabs(limited) < minimum)

@@ -39,7 +39,7 @@ class DriveBringupTests(unittest.TestCase):
     def test_controller_button_assignments(self):
         source = (ROOT / "src/main.cpp").read_text()
         buttons = re.findall(r"get_digital(?:_new_press)?\s*\(\s*(?:pros::)?E_CONTROLLER_DIGITAL_(\w+)", source)
-        self.assertEqual(set(buttons), {"B", "R1", "R2", "L1", "L2", "A", "X"}) # A: take over from the skills route, X: start it without a field
+        self.assertEqual(set(buttons), {"R1", "R2", "L1", "L2", "A", "X", "Y"})
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         self.assertNotIn("captureTask", adapter)
         self.assertNotIn("lift-capture", adapter)
@@ -53,19 +53,24 @@ class DriveBringupTests(unittest.TestCase):
         self.assertIn(Path("src/autons.cpp"), sources)
         self.assertIn(Path("src/subsystems/cascade.cpp"), sources)
         self.assertIn(Path("src/subsystems/claw.cpp"), sources)
+        self.assertIn(Path("src/subsystems/ratchet_claw.cpp"), sources)
         self.assertIn(Path("src/subsystems/toggle_pistons.cpp"), sources)
         self.assertIn(Path("src/cascade/estimator.cpp"), sources)
         self.assertIn(Path("src/lemlib/chassis/opcontrol.cpp"), sources)
         self.assertIn(Path("src/lemlib/driveCurve.cpp"), sources)
         allowed = {Path(p) for p in (
             "src/main.cpp", "src/autons.cpp", "src/subsystems/cascade.cpp", "src/subsystems/claw.cpp",
+            "src/subsystems/ratchet_claw.cpp",
             "src/subsystems/toggle_pistons.cpp",
             "src/cascade/estimator.cpp",
             "src/robot/distance_odom.cpp", "src/robot/wall_localizer.cpp",
             "src/robot/screen_ui.cpp", "src/robot/telemetry.cpp",
-            "src/robot/motion_runner.cpp", "src/robot/motion_log.cpp")}
+            "src/robot/motion_runner.cpp", "src/robot/motion_log.cpp", "src/robot/cascade_capture.cpp")}
         self.assertTrue(all(str(p).startswith("src/lemlib/") or p in allowed for p in sources))
         self.assertEqual(sum(p.name == "main.cpp" for p in sources), 1)
+        self.assertIn(Path("src/robot/cascade_capture.cpp"), sources)
+        self.assertIn("cascade_capture::append(capture)", (ROOT / "src/subsystems/cascade.cpp").read_text())
+        self.assertNotIn("startupCheckpoint", (ROOT / "src/main.cpp").read_text())
 
     def test_configuration_and_real_curves(self):
         with tempfile.TemporaryDirectory(prefix="8275k-drive-test-") as directory:
@@ -99,12 +104,15 @@ class DriveBringupTests(unittest.TestCase):
             self.assertTrue(any(line.split()[-2:] == ["T", callback]
                                 for line in symbols.splitlines()), callback)
         for forbidden in ("localization::", "wrist_coordination::", "SkillsShadowEkf",
-                          "claw_control::", "lift::", "SimulatedLocalizationIO"):
+                          "claw_control::", "lift::", "SimulatedLocalizationIO",
+                          "cascade_characterization::", "ui::startupCheckpoint"):
             self.assertFalse(re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden), symbols),
                              f"Legacy symbol family present: {forbidden}")
         self.assertIn("cascade_bringup::updateDriverInputs", symbols)
-        self.assertIn("robot::subsystems::Claw::updateDriverInput", symbols)
-        self.assertIn("robot::subsystems::TogglePistons::updateDriverInput", symbols)
+        self.assertIn("cascade_capture::append", symbols)
+        self.assertIn("robot::subsystems::RatchetClaw::updateDriverInput", symbols)
+        self.assertTrue("robot::subsystems::TogglePistons::deploy" in symbols)
+        self.assertFalse("robot::subsystems::TogglePistons::updateDriverInput" in symbols) # R2 is claw-only.
         self.assertIn("cascade_estimation::Estimator::update", symbols)
         self.assertIn("robot::navigationReady", symbols)
         self.assertIn("ui::start", symbols)
@@ -128,20 +136,49 @@ class DriveBringupTests(unittest.TestCase):
 
     def test_claw_mode_integration(self):
         source = (ROOT / "src/main.cpp").read_text()
-        self.assertEqual(source.count("robot::subsystems::Claw manualClaw;"), 1)
+        self.assertEqual(source.count(
+            "robot::subsystems::Claw manualClaw({.enabled = cfg::PNEUMATIC_CLAW_ENABLED});"), 1)
+        config = (ROOT / "include/robot/config.hpp").read_text()
+        self.assertIn("inline constexpr bool PNEUMATIC_CLAW_ENABLED = false;", config)
         self.assertEqual(source.count("manualClaw.initialize()"), 1)
+        self.assertRegex(source, r"robot::subsystems::RatchetClaw\s+ratchetClaw\s*;")
+        self.assertEqual(source.count("ratchetClaw.initialize()"), 1)
         driver = source[source.index("void opcontrol() {"):]
-        self.assertIn("manualClaw.beginDriverControl", driver)
-        self.assertLess(driver.index("manualClaw.beginDriverControl"), driver.index("while (driverEnabled())"))
-        self.assertIn("manualClaw.updateDriverInput(driverEnabled(),", driver)
-        self.assertLess(driver.index("manualClaw.updateDriverInput"), driver.index("if (!motionIdle)"))
+        self.assertIn("ratchetClaw.beginDriverControl", driver)
+        self.assertLess(driver.index("ratchetClaw.beginDriverControl"), driver.index("while (driverEnabled())"))
+        self.assertIn("const int controllerLink = controller.is_connected();", driver)
+        self.assertIn("const bool controllerOnline = controllerLink == 1 || controllerLink == 2;", driver)
+        self.assertIn("ratchetClaw.updateDriverInput(driverEnabled() && controllerOnline,", driver)
+        self.assertLess(driver.index("ratchetClaw.updateDriverInput"), driver.index("if (!motionIdle)"))
+        for button in ("E_CONTROLLER_DIGITAL_R1", "E_CONTROLLER_DIGITAL_R2"):
+            self.assertEqual(source.count(button), 2) # Driver entry and claw loop only.
+            self.assertEqual(driver.count(button), 2)
+        self.assertNotIn("manualClaw.updateDriverInput", driver)
+        self.assertNotIn("manualClaw.open()", driver)
         callbacks = source[source.index("void disabled() {"):source.index("void opcontrol() {")]
-        self.assertEqual(callbacks.count("manualClaw."), 1)
-        self.assertIn("manualClaw.beginAutonomousControl()", callbacks) # release ownership, not valve state
-        self.assertLess(callbacks.index("if (!robot::autonomousEnabled()) return;"),
-                        callbacks.index("manualClaw.beginAutonomousControl()"))
+        self.assertNotIn("manualClaw.", callbacks)
+        self.assertIn("runAutonomousRoutine(ui::selectedAutonIndex())", callbacks)
+        route = source[source.index("void runAutonomousRoutine(int index) {"):
+                       source.index("void testAutonTask(void*) {")]
+        self.assertEqual(route.count("manualClaw."), 1)
+        self.assertIn("manualClaw.beginAutonomousControl()", route) # release ownership, not valve state
+        self.assertLess(route.index("if (!robot::autonomousEnabled()) return;"),
+                        route.index("manualClaw.beginAutonomousControl()"))
         all_stop = source[source.index("void stopAll()"):source.index("bool driverEnabled()")]
         self.assertNotIn("manualClaw", all_stop)
+        self.assertIn("ratchetClaw.stop()", all_stop)
+
+    def test_ratchet_claw(self):
+        with tempfile.TemporaryDirectory(prefix="8275k-ratchet-test-") as directory:
+            executable = Path(directory) / "ratchet-test"
+            subprocess.run([
+                "clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                "-fsanitize=address,undefined", "-g",
+                "-I", str(ROOT / "tests/fakes"), "-I", str(ROOT / "include"),
+                str(ROOT / "tests/ratchet_claw_tests.cpp"),
+                str(ROOT / "src/subsystems/ratchet_claw.cpp"), "-o", str(executable),
+            ], check=True, cwd=ROOT, timeout=60)
+            subprocess.run([str(executable)], check=True, timeout=10)
 
     def test_cascade_return_home(self):
         with tempfile.TemporaryDirectory(prefix="8275k-home-test-") as directory:
@@ -151,17 +188,28 @@ class DriveBringupTests(unittest.TestCase):
                             "-o", str(executable)], cwd=ROOT, check=True)
             subprocess.run([str(executable)], check=True)
 
-    def test_r1_macro_integration(self):
+    def test_passive_cascade_capture_buffers(self):
+        with tempfile.TemporaryDirectory(prefix="8275k-capture-buffer-test-") as directory:
+            executable = Path(directory) / "capture-buffer-test"
+            subprocess.run([
+                "clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                "-fsanitize=address,undefined", "-g", "-I", str(ROOT / "include"),
+                str(ROOT / "tests/cascade_capture_buffer_tests.cpp"), "-o", str(executable),
+            ], check=True, cwd=ROOT)
+            subprocess.run([str(executable)], check=True)
+
+    def test_driver_lift_and_y_return_binding(self):
         source = (ROOT / "src/main.cpp").read_text()
         self.assertNotIn("E_CONTROLLER_DIGITAL_DOWN", source)
-        self.assertNotIn("E_CONTROLLER_DIGITAL_Y", source)
-        self.assertIn("bool homeWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1)", source)
-        self.assertIn("homeHeld && !homeWasHeld", source)
         self.assertNotIn("homeWasActive", source)
         self.assertNotIn("returnHomeActive()", source)
-        self.assertIn("homePressed && !clawToggled", source)
         driver = source[source.index("void opcontrol() {"):]
-        self.assertLess(driver.index("manualClaw.open()"), driver.index("cascade_bringup::updateDriverInputs"))
+        self.assertNotIn("clawToggled", driver)
+        self.assertNotIn("manualClaw.open()", driver)
+        self.assertIn("bool homeWasHeld = true;", driver)
+        self.assertIn("controllerOnline && homeButton == 1 && !homeWasHeld", driver)
+        self.assertIn("homeWasHeld = !controllerOnline || homeButton != 0", driver)
+        self.assertIn("cascade_bringup::updateDriverInputs({driverEnabled() && controllerOnline, liftUp, liftDown}, homePressed);", driver)
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         self.assertIn("returnHome.cancel()", adapter)
         self.assertIn("gated.positive || gated.negative", adapter)
@@ -177,7 +225,7 @@ class DriveBringupTests(unittest.TestCase):
                             "-o", str(executable)], cwd=ROOT, check=True)
             subprocess.run([str(executable)], check=True)
 
-    def test_r1_brake_mode_restore(self):
+    def test_cascade_brake_modes(self):
         # Compile the actual output-owner function against fake motors, not a
         # second implementation of the transition logic.
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
@@ -201,7 +249,7 @@ class DriveBringupTests(unittest.TestCase):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         ui = (ROOT / "src/robot/screen_ui.cpp").read_text()
         self.assertIn("diagnostics.returnHomeQuick = returnHome.stage() == cascade_home::PidStage::Quick", adapter)
-        self.assertIn('lift.returnHomeQuick ? "QUICK" : "FULL"', ui)
+        self.assertIn("cascade_home::phaseName(lift.returnHome.phase)", ui)
 
     def test_navigation_and_hardware_configuration(self):
         with tempfile.TemporaryDirectory(prefix="8275k-config-test-") as directory:
