@@ -6,6 +6,7 @@
 #include <cmath>
 #include <memory>
 #include "subsystems/cascade.hpp"
+#include "subsystems/cascade_config.hpp"
 #include "subsystems/claw.hpp"
 #include "subsystems/ratchet_claw.hpp"
 #include "robot/navigation_gate.hpp"
@@ -29,6 +30,11 @@ robot::subsystems::RatchetClaw ratchetClaw;
 robot::subsystems::TogglePistons togglePistons;
 static_assert(robot::subsystems::TogglePistonsConfig{}.port != robot::subsystems::ClawConfig{}.port,
               "Toggle and claw valves must use separate three-wire ports");
+static_assert([] {
+    for (const auto& sensor : cfg::DISTANCE_SENSORS)
+        if (sensor.port && sensor.port == cascade_bringup::toggleOpticalPort) return false;
+    return true;
+}(), "The toggle optical port must not share a range sensor port");
 
 pros::MotorGroup leftMotors(
     std::vector<std::int8_t>(std::begin(cfg::LEFT_MOTOR_PORTS), std::end(cfg::LEFT_MOTOR_PORTS)),

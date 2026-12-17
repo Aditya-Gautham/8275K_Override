@@ -12,6 +12,7 @@
 #include "pros/adi.hpp"
 #include "pros/rtos.h"
 #include "robot/cascade_capture.hpp"
+#include "robot/toggle_view.hpp"
 #include "subsystems/claw.hpp"
 
 #define PROS_ERR (std::numeric_limits<std::int32_t>::max())
@@ -23,6 +24,11 @@ inline bool autonomous = true, driver = false;
 inline bool rotationConnected = true, rotationValid = true;
 inline int missingMotorPort = 0;
 inline std::int32_t rotationPosition = 0;
+inline bool opticalInstalled = false;
+inline int opticalPort = 0;
+inline double opticalHue = 55.;
+inline double opticalSaturation = .9;
+inline int opticalProximity = 151;
 inline unsigned rotationResets = 0;
 inline std::function<void()> delayHook;
 inline unsigned delays = 0;
@@ -68,6 +74,16 @@ struct Rotation {
     std::int32_t get_position() const {
         return fixture::rotationValid ? fixture::rotationPosition : PROS_ERR;
     }
+};
+struct Optical {
+    explicit Optical(int port) { fixture::opticalPort = port; }
+    bool is_installed() const { return fixture::opticalInstalled; }
+    int disable_gesture() const { return 1; }
+    int set_integration_time(double) const { return 1; }
+    int set_led_pwm(unsigned) const { return 1; }
+    double get_hue() const { return fixture::opticalHue; }
+    double get_saturation() const { return fixture::opticalSaturation; }
+    int get_proximity() const { return fixture::opticalProximity; }
 };
 struct Mutex {
     bool take(std::uint32_t) { return true; }
@@ -682,6 +698,114 @@ void driverYFault(bool missingRotation) {
     assert(status().returnHome.phase == Phase::SensorFault);
     assertStopped();
 }
+
+void driverColorToggle() {
+    using toggle_color::Color;
+    using TogglePhase = toggle_color::Phase;
+    boot(bottomHeightIn + 3.);
+    fixture::autonomous = false;
+    fixture::driver = true;
+    auto feed = [](int samples = 1) {
+        while (samples-- > 0) { updateDriverInputs({true, false, false}); tick(); }
+    };
+    assert(toggleOptical && fixture::opticalPort == 7);
+    fixture::opticalInstalled = true;
+    fixture::opticalHue = 26.;
+    fixture::opticalSaturation = .24; // Faint orange-yellow can start a seek.
+    AUTON_ALLIANCE_RED.store(false);
+    fixture::opticalProximity = 150;
+    feed(8);
+    assert(status().toggleObserved == Color::Yellow); // Still visible for alignment.
+    assertStopped(); // Exactly 150 cannot start a seek.
+    fixture::opticalProximity = 151;
+    feed(8);
+    assert(status().togglePhase == TogglePhase::Seeking && status().toggleObserved == Color::Yellow);
+    assert(status().toggleHueDeg == 26. && status().toggleSaturation == .24);
+    assert(status().toggleProximity == 151);
+    const std::array<int, 3> p20Only {0, 0, 12000};
+    assert(status().control.commandMv == p20Only); // Starts with H open and the lift above bottom.
+    fixture::opticalHue = 359.; // Wrong alliance (red wraps across 0).
+    fixture::opticalSaturation = .9;
+    feed(250); // Keep seeking beyond the former 1.8 s cutoff.
+    assert(status().togglePhase == TogglePhase::Seeking);
+    assert(status().control.commandMv == p20Only);
+    fixture::opticalProximity = 150;
+    feed(3); // One 30 ms optical polling interval, no grace period.
+    assert(status().toggleProximity == 150);
+    assertStopped();
+    fixture::opticalProximity = 151;
+    feed(8);
+    assert(status().togglePhase == TogglePhase::Seeking);
+    fixture::opticalHue = 220.;
+    feed(4);
+    assert(status().togglePhase == TogglePhase::Matched);
+    assertStopped();
+    feed(7);
+    assertStopped(); // Blue already selected: do not keep rotating.
+    AUTON_ALLIANCE_RED.store(true);
+    feed(8);
+    assert(status().togglePhase == TogglePhase::Seeking);
+    updateDriverInputs({true, true, false});
+    tick();
+    assertMotorCommand(12000); // L1 preempts the selector.
+    feed(8);
+    assert(status().togglePhase == TogglePhase::Seeking);
+    fixture::opticalInstalled = false;
+    feed();
+    assertStopped(); // Disconnection cuts output independently of the next poll.
+    assert(!std::isfinite(status().toggleHueDeg) && status().toggleProximity == -1);
+    fixture::opticalInstalled = true;
+    feed(10);
+    assert(status().togglePhase == TogglePhase::Seeking);
+    fixture::driver = false;
+    fixture::autonomous = true;
+    feed(10);
+    assertStopped(); // An optical read never starts motion in autonomous.
+}
+
+void colorClassification() {
+    using namespace toggle_color;
+    const Config config;
+    assert(classify(359, .9, 151, config) == Color::Red);
+    assert(classify(346, .50, 151, config) == Color::Red);
+    assert(classify(310, .50, 151, config) == Color::Red);
+    assert(classify(309, .90, 151, config) == Color::Unknown);
+    assert(classify(14, .50, 151, config) == Color::Red);
+    assert(classify(0, .49, 151, config) == Color::Unknown);
+    assert(classify(220, .9, 151, config) == Color::Blue);
+    assert(classify(220, .34, 151, config) == Color::Unknown);
+    assert(classify(55, .9, 151, config) == Color::Yellow);
+    assert(classify(15, .90, 151, config) == Color::Yellow); // Formerly red.
+    assert(classify(30, .20, 151, config) == Color::Yellow);
+    assert(classify(85, .20, 151, config) == Color::Yellow);
+    assert(classify(55, .19, 151, config) == Color::Unknown);
+    assert(classify(55, .90, 59, config) == Color::Unknown);
+    assert(classify(90, .9, 151, config) == Color::Unknown);
+    assert(classify(0, .1, 151, config) == Color::Unknown);
+    assert(classify(220, .9, 1, config) == Color::Unknown);
+    assert(!validReading(PROS_ERR_F, .9, 151));
+    assert(toggle_view::rgb(0, 1) == 0xff0000);
+    assert(toggle_view::rgb(60, 1) == 0xffff00);
+    assert(toggle_view::rgb(240, 1) == 0x0000ff);
+    assert(toggle_view::rgb(55, 0) == 0xffffff);
+    const auto red = toggle_view::marker(0, 1);
+    assert(red.x == toggle_view::wheelCenter && red.y == toggle_view::wheelCenter - toggle_view::wheelRadius);
+    assert(toggle_view::marker(PROS_ERR_F, .9).x == -1);
+    toggle_view::Wheel wheel;
+    toggle_view::paint(wheel, 0);
+    assert(wheel.front() == 0 && wheel[red.y * toggle_view::wheelSize + red.x] == 0xff0000);
+    toggle_color::Controller c(config);
+    assert(c.update(true, Color::Red, true, true, Color::Yellow, true) == 0);
+    assert(c.update(true, Color::Red, true, false, Color::Yellow, true) == 0);
+    assert(c.update(true, Color::Red, true, true, Color::Yellow, true) == -12000);
+    assert(c.update(true, Color::Red, true, true, Color::Unknown, true) == -12000);
+    assert(c.update(true, Color::Red, true, true, Color::Unknown, false) == 0);
+    assert(c.phase() == toggle_color::Phase::Waiting);
+    assert(c.update(true, Color::Red, true, true, Color::Blue, true) == 0);
+    assert(c.update(true, Color::Red, true, true, Color::Blue, true) == -12000);
+    assert(c.update(true, Color::Red, true, true, Color::Red, true) == 0);
+    assert(c.phase() == toggle_color::Phase::Matched);
+}
 }
 
 int main(int argc, char** argv) {
@@ -717,6 +841,8 @@ int main(int argc, char** argv) {
     else if (scenario == "driver_y") driverY();
     else if (scenario == "driver_y_rotation_fault") driverYFault(true);
     else if (scenario == "driver_y_motor_fault") driverYFault(false);
+    else if (scenario == "driver_color_toggle") driverColorToggle();
+    else if (scenario == "color_classification") colorClassification();
     else assert(false && "Unknown scenario");
     std::printf("Cascade sampler + actual estimator/claw: %s: PASS\n", argv[1]);
 }

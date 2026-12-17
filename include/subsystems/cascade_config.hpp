@@ -3,6 +3,7 @@
 #include "cascade/estimator.hpp"
 #include "cascade/return_home.hpp"
 #include "cascade/home_pid.hpp"
+#include "cascade/toggle_color.hpp"
 #include "robot/drive_bringup_config.hpp"
 
 // Configuration for the active cascade subsystem.
@@ -13,6 +14,11 @@ inline constexpr int rotationPort = drive_bringup::pending::cascadeRotationPort;
 // Current operator-selected directions: P4 forward; P19/P20 reversed.
 inline constexpr std::array<bool, 3> initialReversals {false, true, true};
 inline constexpr std::array<double, 3> motorWatts {11, 11, 5.5};
+inline constexpr unsigned halfMotorIndex = 2; // P20, 5.5 W, 200 RPM.
+static_assert(motorPorts[halfMotorIndex] == 20 && cartridgeRpm[halfMotorIndex] == 200);
+inline constexpr int toggleOpticalPort = 7; // 0 disables optical hardware and auto motion.
+inline constexpr toggle_color::Config toggleColorConfig {};
+inline constexpr uint32_t toggleOpticalSampleMs = 30;
 inline constexpr int inputGearTeeth = 24;
 inline constexpr int outputGearTeeth = 48;
 inline constexpr double inputRevolutionsPerOutput = double(outputGearTeeth) / inputGearTeeth;
@@ -84,8 +90,10 @@ constexpr bool validPorts() {
         motorPorts[0], motorPorts[1], motorPorts[2], rotationPort,
         drive_bringup::pending::imuPort, drive_bringup::pending::horizontalPodPort,
         drive_bringup::pending::verticalPodPort, drive_bringup::pending::clawMotorPort};
+    if (toggleOpticalPort < 0 || toggleOpticalPort > 21 || toggleOpticalPort == 5) return false; // P5 radio.
     for (unsigned i = 0; i < ports.size(); ++i) {
         if (ports[i] < 1 || ports[i] > 21) return false;
+        if (ports[i] == toggleOpticalPort) return false;
         for (unsigned j = 0; j < i; ++j) if (ports[i] == ports[j]) return false;
     }
     return true;

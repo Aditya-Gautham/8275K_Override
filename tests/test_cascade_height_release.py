@@ -20,6 +20,7 @@ class CascadeHeightReleaseTests(unittest.TestCase):
             "cancel_restart", "cancel_restart_active", "queued_stop", "timeout", "disconnect", "invalid_read", "discontinuity",
             "disabled", "driver_b", "waits", "stalled_sampler", "legacy_voltage", "legacy_below_floor", "driver_y",
             "driver_y_rotation_fault", "driver_y_motor_fault",
+            "driver_color_toggle", "color_classification",
             "replace_pending", "replace_running", "replaced_waiter",
             "ack_then_stop", "ack_then_replace",
         )

@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 // =====================================================================
 //  COMPETITION SETTINGS  -  the only file to touch between matches
 // =====================================================================
@@ -17,6 +18,9 @@ inline constexpr const char* COMP_AUTON = "Cascade Breakaway"; // Bench build on
 //         does nothing, so nobody can change it by accident in the queue.
 // false = the SELECT tab chooses, starting on COMP_AUTON.
 inline constexpr bool COMP_LOCK_AUTON = true;
+
+// Brain SELECT and the optical toggle share this setting. True=red, false=blue.
+inline std::atomic<bool> AUTON_ALLIANCE_RED {true};
 
 // DRIVER SKILLS: with a field connected and no autonomous period yet this
 // power cycle, driver control starts by running this routine. The driver

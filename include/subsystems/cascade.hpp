@@ -7,6 +7,7 @@
 #include "cascade/manual_control.hpp"
 #include "cascade/return_home.hpp"
 #include "cascade/height_release.hpp"
+#include "cascade/toggle_color.hpp"
 
 // Active robot subsystem; namespace/API retained to avoid changing cascade behavior.
 namespace cascade_bringup {
@@ -17,6 +18,11 @@ struct Diagnostics {
     double rawInputDegrees = cascade_estimation::unavailable;
     double relativeOutputDegrees = cascade_estimation::unavailable;
     bool rawInputValid = false;
+    toggle_color::Color toggleObserved = toggle_color::Color::Unknown;
+    toggle_color::Phase togglePhase = toggle_color::Phase::Idle;
+    double toggleHueDeg = cascade_estimation::unavailable;
+    double toggleSaturation = cascade_estimation::unavailable;
+    int toggleProximity = -1;
     cascade_home::State returnHome;
     bool returnHomeQuick = false; // Read-only phase label; not a second motion request.
     cascade_home::State autonomousHeight;

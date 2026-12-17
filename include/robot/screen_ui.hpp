@@ -17,6 +17,7 @@
  *             motors (plugged in, temps), controller. Red = NO-GO, yellow =
  *             look at it, all green = GO.
  *   MOTORS  — live per-motor data + the last Drive Diag result.
+ *   TOGGLE  — read-only optical hue wheel and toggle status.
  *   RESULTS — read-only labeled motion outcomes; opens automatically for tests.
  *   RANGE   — distance-sensor mount check: raw reading, the distance from the
  *             tracking center to the wall that the mount offsets imply, and
@@ -39,7 +40,7 @@ namespace wallloc { struct ResetReport; }
 
 namespace ui {
 
-enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_CASCADE, TAB_RESULTS, TAB_RANGE, TAB_ALIGN };
+enum Tab { TAB_SELECT = 0, TAB_PREMATCH, TAB_MOTORS, TAB_CASCADE, TAB_RESULTS, TAB_RANGE, TAB_ALIGN, TAB_TOGGLE };
 
 // Read-only snapshot from the driver tick; rendering never resets pose or commands motors.
 void updateAlignment(const setup_recorder::AlignmentState& state, bool referenceValid, bool referenceLost);

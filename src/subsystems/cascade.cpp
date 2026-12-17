@@ -3,15 +3,18 @@
 #include "subsystems/claw.hpp"
 #include <atomic>
 #include <cmath>
+#include <optional>
 
 #include "pros/device.hpp"
 #include "pros/error.h"
 #include "pros/misc.hpp"
 #include "pros/motors.hpp"
+#include "pros/optical.hpp"
 #include "pros/rotation.hpp"
 #include "pros/rtos.hpp"
 #include "robot/mode.hpp"
 #include "robot/cascade_capture.hpp"
+#include "robot/competition.hpp"
 
 extern robot::subsystems::Claw manualClaw; // Existing sole owner of valve H.
 
@@ -22,6 +25,8 @@ pros::Motor motors[3] {{motorPorts[0], pros::MotorGears::blue},
                        {motorPorts[1], pros::MotorGears::blue},
                        {motorPorts[2], pros::MotorGears::green}};
 pros::Rotation rotation(rotationPort);
+std::optional<pros::Optical> toggleOptical;
+toggle_color::Controller colorToggle(toggleColorConfig);
 pros::Mutex mutex;
 pros::Mutex heightRequestMutex; // Protect only request copies/phase publication, never lift travel.
 cascade_manual::Controller control(initialReversals);
@@ -53,6 +58,40 @@ std::atomic<uint32_t> heightFeedbackAt{0};
 std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Idle};
 unsigned activeHeightEpoch = 0; // sampler-owned
 unsigned observedEpoch = 0; // cancel old controllers even if fresh inputs arrive before this tick
+struct ToggleReading {
+    toggle_color::Color color = toggle_color::Color::Unknown;
+    double hue = cascade_estimation::unavailable;
+    bool healthy = false, fresh = false, nearby = false;
+    double saturation = cascade_estimation::unavailable;
+    int proximity = -1;
+};
+
+ToggleReading readToggleOptical(uint32_t now) {
+    static ToggleReading latest;
+    static uint32_t sampledAt = 0;
+    static bool configured = false;
+    latest.fresh = false;
+    if (!toggleOptical || !toggleOptical->is_installed()) {
+        configured = false;
+        latest = {};
+    } else if (!sampledAt || uint32_t(now - sampledAt) >= toggleOpticalSampleMs) {
+        sampledAt = now;
+        if (!configured)
+            configured = toggleOptical->disable_gesture() == 1 &&
+                         toggleOptical->set_integration_time(20) == 1 &&
+                         toggleOptical->set_led_pwm(35) == 1;
+        if (configured) {
+            const double hue = toggleOptical->get_hue(), saturation = toggleOptical->get_saturation();
+            const int proximity = toggleOptical->get_proximity();
+            const bool healthy = toggle_color::validReading(hue, saturation, proximity);
+            latest = {toggle_color::classify(hue, saturation, proximity, toggleColorConfig),
+                      healthy ? hue : cascade_estimation::unavailable, healthy, true,
+                      healthy && proximity >= toggleColorConfig.minimumSeekProximity,
+                      healthy ? saturation : cascade_estimation::unavailable, healthy ? proximity : -1};
+        }
+    }
+    return latest;
+}
 std::atomic<bool> manualEnabled{false}, manualUp{false}, manualDown{false}, homeRequested{false}, homeActive{false};
 std::atomic<uint32_t> manualUpdated{0};
 std::atomic<unsigned> manualEpoch{0};
@@ -131,6 +170,7 @@ void sample() {
     std::array<bool, 3> connected;
     for (unsigned i = 0; i < 3; ++i)
         connected[i] = pros::Device::get_plugged_type(motorPorts[i]) == pros::DeviceType::motor;
+    const auto toggleReading = readToggleOptical(pros::millis());
     input.timestampMs = pros::millis();
     mutex.take(TIMEOUT_MAX);
     estimator.update(input);
@@ -146,6 +186,8 @@ void sample() {
     const unsigned epoch = heightEpoch.load();
     if (observedEpoch != epoch) {
         observedEpoch = epoch;
+        colorToggle.update(false, toggle_color::Color::Unknown, false, false,
+                           toggle_color::Color::Unknown, false);
         autonomousHeight.cancel(); autonomousLower.cancel(); returnHome.cancel(); control.stop();
         breakaway.cancel();
         manualClaw.cancelAutomaticRelease(activeReleaseTicket);
@@ -192,6 +234,7 @@ void sample() {
         }
         heightRequestMutex.give();
     }
+    bool toggleAllowed = false;
     if (request || wasActive) {
         const bool enabled = heightEnabled(activeKind) && activeHeightEpoch == heightEpoch.load();
         if (activeKind == HeightKind::Breakaway) {
@@ -216,7 +259,6 @@ void sample() {
             diagnostics.autonomousHeight = heightState();
             diagnostics.control = control.state();
         }
-        apply(diagnostics.control);
     } else {
         const unsigned token = manualEpoch.load();
         // Driver may publish after this tick's encoder timestamp. Compare the
@@ -228,16 +270,39 @@ void sample() {
         auto homeFeedback = diagnostics.encoder;
         // Do not start or continue the automatic move with a missing lift motor.
         for (const bool online : connected) homeFeedback.heightValid &= online;
+        const bool homeRequest = homeRequested.exchange(false);
+        const bool homeWasActive = returnHome.state().active();
         returnHome.update(input.timestampMs, gated.enabled, gated.positive || gated.negative,
-                          homeRequested.exchange(false), homeFeedback);
+                          homeRequest, homeFeedback);
         control.update(gated);
         if (returnHome.state().active()) control.setVoltage(returnHome.state().commandMv);
         if (token != heightEpoch.load() || !robot::driverEnabled()) {
             returnHome.cancel(); control.stop();
         }
         diagnostics.returnHome = returnHome.state(); diagnostics.control = control.state();
-        apply(diagnostics.control);
+        toggleAllowed = !DRIVER_SETUP_ALIGNMENT && gated.enabled && robot::driverEnabled() &&
+                        token == heightEpoch.load() &&
+                        !gated.positive && !gated.negative && !homeRequest && !homeWasActive &&
+                        !returnHome.state().active() && connected[halfMotorIndex];
     }
+    const auto selectedColor = AUTON_ALLIANCE_RED.load() ? toggle_color::Color::Red : toggle_color::Color::Blue;
+    const int toggleMv = colorToggle.update(toggleOptical.has_value() && toggleAllowed,
+        selectedColor, toggleReading.healthy, toggleReading.fresh, toggleReading.color, toggleReading.nearby);
+    diagnostics.toggleObserved = toggleReading.color;
+    diagnostics.toggleHueDeg = toggleReading.hue;
+    diagnostics.toggleSaturation = toggleReading.saturation;
+    diagnostics.toggleProximity = toggleReading.proximity;
+    diagnostics.togglePhase = colorToggle.phase();
+    if (toggleMv && diagnostics.control.commandMv[0] == 0 && diagnostics.control.commandMv[1] == 0 &&
+        diagnostics.control.commandMv[halfMotorIndex] == 0) {
+        diagnostics.control.enabled = true;
+        diagnostics.control.commandMv[halfMotorIndex] =
+            diagnostics.control.reversed[halfMotorIndex] ? -toggleMv : toggleMv;
+    }
+    const auto& output = diagnostics.control;
+    const int liftMv = output.reversed[halfMotorIndex] ? -output.commandMv[halfMotorIndex]
+                                                     : output.commandMv[halfMotorIndex];
+    apply(diagnostics.control);
     // Retry publication on later ticks even if a completed move could not take
     // this lock. No old request may publish an open over a newer height request.
     if (heightRequestMutex.take(0)) {
@@ -281,7 +346,7 @@ void sample() {
     capture.height = diagnostics.encoder.heightValid ? diagnostics.encoder.heightIn : cascade_capture::unknown;
     capture.speed = diagnostics.encoder.speedValid ? diagnostics.encoder.speedIps : cascade_capture::unknown;
     capture.commandMv = diagnostics.control.commandMv;
-    capture.logicalCommandMv = diagnostics.control.reversed[0] ? -capture.commandMv[0] : capture.commandMv[0];
+    capture.logicalCommandMv = liftMv;
     capture.commandWriteUs = commandWriteUs;
     capture.commandWriteOk = commandWriteOk;
     capture.connected = connected;
@@ -341,6 +406,7 @@ void initialize() {
     static bool initialized = false;
     if (initialized) return;
     initialized = true;
+    if constexpr (toggleOpticalPort != 0) toggleOptical.emplace(toggleOpticalPort);
     for (auto& motor : motors) motor.set_brake_mode(pros::MotorBrake::hold); // hold height at zero command
     stop();
     estimator.initializeAtBottom(); // start fully down; sampler resets P6 once before referencing

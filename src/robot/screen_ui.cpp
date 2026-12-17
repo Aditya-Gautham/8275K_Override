@@ -24,6 +24,7 @@
 #include "robot/motion_runner.hpp"
 #include "robot/motion_results_view.hpp"
 #include "robot/distance_reset_notice.hpp"
+#include "robot/toggle_view.hpp"
 
 namespace ui {
 
@@ -54,7 +55,7 @@ constexpr uint32_t COL_BLUE = 0x2c6fd0;
 // ---------------------------------------------------------------------------
 Tab activeTab = TAB_SELECT;
 int autonIndex = defaultAutonIndex(); // AUTON_LIST is constant-initialized, so this is safe at static init
-bool allianceRed = true;
+auto& allianceRed = AUTON_ALLIANCE_RED;
 std::atomic<bool> setupArmed {false}; // ZERO pressed; next routine keeps the tracked pose
 bool autonPoseReport = false;
 float finalX = 0, finalY = 0, finalHeading = 0;
@@ -102,10 +103,10 @@ void button(int x1, int y1, int x2, int y2, uint32_t fill, uint32_t text, const 
 // ---------------------------------------------------------------------------
 // tab bar
 // ---------------------------------------------------------------------------
-constexpr int TAB_COUNT = 7;
+constexpr int TAB_COUNT = TAB_TOGGLE + 1;
 
 void drawTabs() {
-    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "LIFT", "RESULTS", "RANGE", "ALIGN"};
+    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "LIFT", "RESULTS", "RANGE", "ALIGN", "TOGGLE"};
     for (int i = 0; i < TAB_COUNT; i++) {
         const int x1 = i * (SCREEN_W / TAB_COUNT), x2 = x1 + SCREEN_W / TAB_COUNT - 1;
         button(x1, 0, x2, TAB_H - 1, i == activeTab ? COL_PANEL : COL_BG,
@@ -521,6 +522,74 @@ void drawMotors() {
 }
 
 
+const char* toggleColorLabel(toggle_color::Color color) {
+    using toggle_color::Color;
+    switch (color) {
+        case Color::Red: return "RED";
+        case Color::Blue: return "BLUE";
+        case Color::Yellow: return "YELLOW";
+        case Color::Unknown: return "UNKNOWN";
+    }
+    return "UNKNOWN";
+}
+
+const char* togglePhaseLabel(toggle_color::Phase phase) {
+    if (cascade_bringup::toggleOpticalPort == 0) return "NO OPTICAL PORT";
+    using toggle_color::Phase;
+    switch (phase) {
+        case Phase::Idle: return "IDLE";
+        case Phase::Waiting: return "WAIT";
+        case Phase::Seeking: return "SEEK";
+        case Phase::Matched: return "MATCH";
+        case Phase::SensorFault: return "SENSOR FAULT";
+    }
+    return "--";
+}
+
+void drawToggle() {
+    const auto lift = cascade_bringup::status();
+    constexpr int wheelX = 14, wheelY = 48, rightX = 198;
+    static toggle_view::Wheel wheel;
+    static bool wheelReady = false;
+    if (!wheelReady) {
+        toggle_view::paint(wheel, COL_BG);
+        wheelReady = true;
+    }
+    pros::screen::copy_area(wheelX, wheelY, wheelX + toggle_view::wheelSize - 1,
+                           wheelY + toggle_view::wheelSize - 1, wheel.data(), toggle_view::wheelSize);
+    const auto dot = toggle_view::marker(lift.toggleHueDeg, lift.toggleSaturation);
+    if (dot.x >= 0) {
+        pen(COL_BG);
+        pros::screen::fill_circle(wheelX + dot.x, wheelY + dot.y, 6);
+        pen(COL_TEXT);
+        pros::screen::draw_circle(wheelX + dot.x, wheelY + dot.y, 5);
+        pen(toggle_view::rgb(lift.toggleHueDeg, lift.toggleSaturation));
+        pros::screen::fill_circle(wheelX + dot.x, wheelY + dot.y, 3);
+    }
+
+    label(rightX, 44, COL_TEXT, "TOGGLE | OPTICAL P%d", cascade_bringup::toggleOpticalPort);
+    pen(toggle_view::rgb(lift.toggleHueDeg, lift.toggleSaturation));
+    pros::screen::fill_rect(rightX, 68, rightX + 47, 93);
+    pen(COL_DIM);
+    pros::screen::draw_rect(rightX, 68, rightX + 47, 93);
+    label(rightX + 58, 74, COL_TEXT, "%s", dot.x >= 0 ? toggleColorLabel(lift.toggleObserved) : "NO READING");
+    if (dot.x >= 0) {
+        label(rightX, 108, COL_TEXT, "Hue: %.1f deg", lift.toggleHueDeg);
+        label(rightX, 129, COL_TEXT, "Saturation: %.0f%%", 100 * lift.toggleSaturation);
+        const bool near = lift.toggleProximity >= cascade_bringup::toggleColorConfig.minimumSeekProximity;
+        label(rightX, 150, near ? COL_TEXT : COL_WARN, "Proximity: %d/255 (%s)",
+              lift.toggleProximity, near ? "NEAR" : "OUT OF RANGE");
+    } else {
+        label(rightX, 108, COL_DIM, "Hue: --");
+        label(rightX, 129, COL_DIM, "Saturation: --");
+        label(rightX, 150, COL_DIM, "Proximity: --");
+    }
+    const bool red = allianceRed.load();
+    label(rightX, 179, red ? COL_RED : COL_BLUE, "Target: %s", red ? "RED" : "BLUE");
+    label(rightX + 122, 179, COL_TEXT, "%s", togglePhaseLabel(lift.togglePhase));
+    label(rightX, 207, COL_DIM, "Target is set on SELECT");
+}
+
 // Read-only calibration panel; the cascade adapter is the only motor owner.
 void drawCascade() {
     const auto lift = cascade_bringup::status();
@@ -821,6 +890,7 @@ void uiTask() {
             case TAB_RESULTS: drawResults(); break;
             case TAB_RANGE: drawRange(); break;
             case TAB_ALIGN: drawAlignment(); break;
+            case TAB_TOGGLE: drawToggle(); break;
         }
         uiMutex.give();
 
