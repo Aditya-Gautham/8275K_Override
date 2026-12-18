@@ -19,6 +19,9 @@ struct AutonRoutine {
         // (benchmarks) or needs no worker (None, Drive Diag).
         bool worker = true;
         bool fieldOnlyLiftTest = false; // No driver launch, chassis worker or match mechanisms.
+        // In-place turn benchmark used to validate pod offsets: may run while
+        // cfg::ODOMETRY_GEOMETRY_VALIDATED is false (calibration odometry only).
+        bool calibrationBenchmark = false;
 };
 
 extern const AutonRoutine AUTON_LIST[];

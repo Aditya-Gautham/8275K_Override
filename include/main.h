@@ -60,6 +60,10 @@ extern robot::subsystems::TogglePistons togglePistons;
 namespace robot {
 bool odometryReady(); // live tracking, possibly provisional/calibration-only
 bool navigationReady();
+// Calibration benchmarks only (in-place Turn 90/135/180 CW): lets chassis motion
+// run on provisional odometry (ODOMETRY_CALIBRATION_ENABLED) while
+// ODOMETRY_GEOMETRY_VALIDATED is still false. runRoutine sets and clears it.
+void setCalibrationRun(bool active);
 /** Distance sensor by cfg::DistanceSensorId index (DS_FRONT/BACK/LEFT/RIGHT). */
 pros::Distance* distanceSensor(int id);
 } // namespace robot

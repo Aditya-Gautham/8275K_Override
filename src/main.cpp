@@ -180,8 +180,13 @@ bool robot::odometryReady() {
         (!cfg::PODS_INSTALLED || (verticalEnc.is_installed() && horizontalEnc.is_installed() &&
             verticalEnc.get_position() != PROS_ERR && horizontalEnc.get_position() != PROS_ERR));
 }
+namespace { std::atomic<bool> calibrationRun {false}; }
+void robot::setCalibrationRun(bool active) { calibrationRun.store(active); }
 bool robot::navigationReady() {
-    return robot::odometryReady() && robot::odometryConfigured();
+    // Validated geometry, or a calibration benchmark running on provisional
+    // odometry: that benchmark is how the geometry gets validated.
+    return robot::odometryReady() &&
+        (robot::odometryConfigured() || (calibrationRun.load() && robot::odometryCalibrationConfigured()));
 }
 
 // ===========================================================================

@@ -1041,10 +1041,10 @@ void cascadeBreakaway() {
 
 const AutonRoutine AUTON_LIST[] = {
     {"None", autonNone, false},
-    {"Turn 135 CW", turn135, false}, // runs its own motiontest sequence
+    {"Turn 135 CW", turn135, false, false, true}, // runs its own motiontest sequence
     {"Forward 48", forward48, false}, // runs its own motiontest sequence
-    {"Turn 90 CW", turn90, false}, // runs its own motiontest sequence
-    {"Turn 180 CW", turn180, false}, // runs its own motiontest sequence
+    {"Turn 90 CW", turn90, false, false, true}, // runs its own motiontest sequence
+    {"Turn 180 CW", turn180, false, false, true}, // runs its own motiontest sequence
     {"Elims Opener", elims},
     {"Solo AWP", soloAWP},
     {"Left Qual", leftQual},
@@ -1070,6 +1070,7 @@ int autonIndexByName(const char* name) {
 int defaultAutonIndex() { return autonIndexByName(DEFAULT_AUTON_NAME); }
 
 void cancelRoutine() {
+    robot::setCalibrationRun(false); // disabled / driver entry: provisional odometry never drives
     motiontest::cancel();
     routeActive.store(false);
     routeFault.store(true);
@@ -1085,6 +1086,7 @@ void runRoutine(int index) {
     routeFault.store(false);
     routeActive.store(index != 0);
     const AutonRoutine& routine = AUTON_LIST[index];
+    robot::setCalibrationRun(routine.calibrationBenchmark); // only the in-place turn benchmarks
     if (routine.worker) {
         // Chassis motions only drive the robot from the motion worker, so
         // every direct-call route goes through runAuton. The seed is log
@@ -1095,6 +1097,7 @@ void runRoutine(int index) {
         routine.run();
     }
     motiontest::clearHook(); motiontest::clearTimed(); manualClaw.cancelScheduled(); // a route that ends early leaves nothing armed
+    robot::setCalibrationRun(false);
     routeActive.store(false);
     ui::clearSetupPose(); // a ZERO is good for one run
 }
