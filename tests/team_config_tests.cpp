@@ -10,7 +10,7 @@ int main() {
     assert(cfg::LEFT_TRACKING_MOTOR_PORTS[0] == -14 && cfg::LEFT_TRACKING_MOTOR_PORTS[1] == -17);
     assert(cfg::RIGHT_TRACKING_MOTOR_PORTS[0] == 11 && cfg::RIGHT_TRACKING_MOTOR_PORTS[1] == 15);
     assert(cfg::VERTICAL_POD_OFFSET == 0.0f && cfg::VERTICAL_POD_Y == -1.875f);
-    assert(cfg::HORIZONTAL_POD_OFFSET == 4.56f); // Pod Offset Spin, 2026-12-18
+    assert(cfg::HORIZONTAL_POD_OFFSET == 4.4f); // team value between spin 4.56 and tape 4.25
     assert(robot::odometryConfigured() && !robot::wallResetsConfigured()); // pods accepted, wall sensors not yet
     assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE);
     assert(robot::odometryInputsConfigured() && robot::odometryCalibrationConfigured());

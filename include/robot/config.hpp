@@ -93,7 +93,7 @@ inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 // and (361 deg: +0.01, +4.60). Tape-measured mounts were -0.50 / +4.25.
 inline constexpr float VERTICAL_POD_OFFSET = 0.0f; // X: on the rotation center line (measured by spin)
 inline constexpr float VERTICAL_POD_Y = -1.875f;     // Y: behind, mounting reference only
-inline constexpr float HORIZONTAL_POD_OFFSET = 4.56f; // Y: forward (measured by spin)
+inline constexpr float HORIZONTAL_POD_OFFSET = 4.4f; // Y: forward (spin measured 4.56, tape 4.25; team chose 4.4)
 
 // true: pod offsets accepted for autonomous navigation (spin-measured
 // 2026-12-18, see above). false blocks every chassis motion except the
