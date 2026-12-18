@@ -6,7 +6,7 @@
 int main() {
     assert((cfg::LEFT_MOTOR_PORTS == std::array<std::int8_t, 3>{-14, -16, -17}));
     assert((cfg::RIGHT_MOTOR_PORTS == std::array<std::int8_t, 3>{11, 13, 15}));
-    assert(cfg::IMU_PORT == 9 && cfg::VERTICAL_POD_PORT == 12 && cfg::HORIZONTAL_POD_PORT == -18);
+    assert(cfg::IMU_PORT == 9 && cfg::VERTICAL_POD_PORT == 12 && cfg::HORIZONTAL_POD_PORT == 18);
     assert(cfg::LEFT_TRACKING_MOTOR_PORTS[0] == -14 && cfg::LEFT_TRACKING_MOTOR_PORTS[1] == -17);
     assert(cfg::RIGHT_TRACKING_MOTOR_PORTS[0] == 11 && cfg::RIGHT_TRACKING_MOTOR_PORTS[1] == 15);
     assert(cfg::VERTICAL_POD_OFFSET == -0.50f && cfg::VERTICAL_POD_Y == -1.875f);

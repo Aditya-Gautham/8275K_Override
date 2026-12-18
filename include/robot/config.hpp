@@ -76,7 +76,7 @@ inline constexpr bool PODS_INSTALLED = true;
 // pods Y must increase; rotate/push so the horizontal wheel rolls right ->
 // X term must behave. If an axis moves backward, negate that port.
 inline constexpr int VERTICAL_POD_PORT = drive_bringup::pending::verticalPodPort;
-inline constexpr int HORIZONTAL_POD_PORT = -drive_bringup::pending::horizontalPodPort; // P18: preserve reversal
+inline constexpr int HORIZONTAL_POD_PORT = drive_bringup::pending::horizontalPodPort; // P18, not reversed: flipped after the rebuild check (was -18)
 
 inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 // Wheel contact points from the rotation center, in inches. +X right,
