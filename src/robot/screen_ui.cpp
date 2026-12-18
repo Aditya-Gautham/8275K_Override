@@ -66,6 +66,7 @@ distance_reset_notice::Queue distanceResetQueue;
 distance_reset_notice::History distanceResetHistory; // UI task owns selection/history.
 setup_recorder::AlignmentState alignmentState;
 bool alignmentReferenceValid = false, alignmentReferenceLost = false;
+pod_spin::Result podSpin; bool podSpinReported = false; // protected by uiMutex
 
 DriveDiagResult diagResult; // last "Drive Diag" run, shown on MOTORS
 pros::Mutex uiMutex;
@@ -682,6 +683,15 @@ void drawResults() {
         button(motion_results_view::resetNextLeft,motion_results_view::resetTop,
                motion_results_view::resetNextRight,motion_results_view::resetBottom,
                COL_PANEL,distanceResetHistory.index()+1<distanceResetHistory.count()?COL_TEXT:COL_DIM,">");
+    } else if (podSpinReported && podSpin.valid) {
+        // measured offsets from the last Pod Offset Spin, next to what config.hpp has now
+        label(6,motion_results_view::resetTop,COL_GOOD,"POD SPIN %4.0f deg: vertical %+.2f  horizontal %+.2f in",
+              podSpin.turnedDeg,podSpin.verticalOffset,podSpin.horizontalOffset);
+        label(6,motion_results_view::resetPairsY,COL_DIM,"config.hpp now:    vertical %+.2f  horizontal %+.2f in",
+              cfg::VERTICAL_POD_OFFSET,cfg::HORIZONTAL_POD_OFFSET);
+    } else if (podSpinReported) {
+        label(6,motion_results_view::resetTop,COL_WARN,"POD SPIN: turned only %.0f deg, no result",podSpin.turnedDeg);
+        label(6,motion_results_view::resetPairsY,COL_DIM,"Needs the gyro, both pods and at least 90 deg of spin");
     } else {
         label(6,motion_results_view::resetTop,COL_DIM,"Distance resets: none yet");
         label(6,motion_results_view::resetPairsY,COL_DIM,"XY = position; d = applied correction (in)");
@@ -923,6 +933,12 @@ void updateAlignment(const setup_recorder::AlignmentState& state, bool reference
     uiMutex.take(TIMEOUT_MAX);
     alignmentState = state;
     alignmentReferenceValid = referenceValid; alignmentReferenceLost = referenceLost;
+    uiMutex.give();
+}
+
+void reportPodSpin(const pod_spin::Result& result) {
+    uiMutex.take(TIMEOUT_MAX);
+    podSpin = result; podSpinReported = true;
     uiMutex.give();
 }
 

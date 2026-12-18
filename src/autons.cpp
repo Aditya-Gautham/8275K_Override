@@ -896,6 +896,33 @@ void turn180() {
                             motiontest::TimeoutPolicy::Abort);
 }
 
+/**
+ * Pod offset measurement: spin one full turn clockwise in place (two 180s) and
+ * work each offset out from that pod's raw travel: offset = -travel / angle.
+ * The result lands on the RESULTS tab and on USB. See robot/pod_spin.hpp for
+ * why this does not cancel over 360 the way the X/Y pose does.
+ */
+void podOffsetSpin() {
+    if (!routeReady()) return;
+    const pod_spin::Sample before = robot::podSample();
+    motiontest::MotionRequest steps[2]{
+        {1, "Spin to 180 CW", motiontest::Kind::Turn, {0, 0, 180}, 5000},
+        {2, "Spin to 360 CW", motiontest::Kind::Turn, {0, 0, 0}, 5000}};
+    for (auto& step : steps) {
+        step.pidSelector = 3; // angular180 preset, as Turn 180 CW
+        step.direction = 1; // clockwise both times: one continuous full turn
+    }
+    motiontest::runSequence("Pod Offset Spin", {0, 0, 0}, steps, 2, motiontest::TimeoutPolicy::Continue);
+    // runSequence returns after its own coast-down pause; whatever angle was
+    // actually turned is what gets used, so an early stop still gives a number.
+    const pod_spin::Result result = pod_spin::solve(before, robot::podSample());
+    ui::reportPodSpin(result);
+    if (result.valid)
+        std::printf("POD SPIN %.1f deg: vertical %+.3f in, horizontal %+.3f in (config %+.2f, %+.2f)\n", result.turnedDeg,
+                    result.verticalOffset, result.horizontalOffset, cfg::VERTICAL_POD_OFFSET, cfg::HORIZONTAL_POD_OFFSET);
+    else std::printf("POD SPIN no result: turned %.1f deg\n", result.turnedDeg);
+}
+
 void turn90() {
     if (!routeReady()) return;
     motiontest::MotionRequest step{1, "Turn 90 CW", motiontest::Kind::Turn, {0, 0, 90}, 5000};
@@ -1057,7 +1084,8 @@ const AutonRoutine AUTON_LIST[] = {
     {"Four Pin", fourPinStack},
     {"Two Pin", twoPinStack},
     {"Pure Pursuit Benchmark", purePursuitBenchmark, true},
-    {"Cascade Breakaway", cascadeBreakaway, false, true}
+    {"Cascade Breakaway", cascadeBreakaway, false, true},
+    {"Pod Offset Spin", podOffsetSpin, false, false, true} // calibration benchmark, appended: indices above unchanged
 };
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);

@@ -53,6 +53,7 @@ bool runFourPinSkillsOpener();
 void forward48();
 void turn90();
 void turn180();
+void podOffsetSpin(); // 360 CW in place; measures both pod offsets from raw wheel travel
 void turn135();
 void turn45();
 void swingBenchmark();

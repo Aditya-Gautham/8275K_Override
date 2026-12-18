@@ -82,6 +82,9 @@ inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 // Wheel contact points from the rotation center, in inches. +X right,
 // +Y forward (away from the claw). LemLib compensates only the distance
 // perpendicular to each wheel's rolling direction, not the radial distance.
+// MEASURE: run "Pod Offset Spin" (one full turn in place). The RESULTS tab
+// shows both offsets worked out from raw pod travel; average three runs and
+// type them in here.
 // CHECK: run the "Turn 180 CW" benchmark from rest. A correct pair ends at
 // about (0, 0). If it ends at (x, y), the true values are
 //   VERTICAL_POD_OFFSET - x/2   and   HORIZONTAL_POD_OFFSET - y/2

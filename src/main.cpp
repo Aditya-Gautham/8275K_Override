@@ -181,6 +181,16 @@ bool robot::odometryReady() {
             verticalEnc.get_position() != PROS_ERR && horizontalEnc.get_position() != PROS_ERR));
 }
 namespace { std::atomic<bool> calibrationRun {false}; }
+pod_spin::Sample robot::podSample() {
+    pod_spin::Sample s;
+    const double rotation = imu.get_rotation();
+    s.valid = cfg::PODS_INSTALLED && robot::odometryReady() && std::isfinite(rotation);
+    if (!s.valid) return s;
+    s.verticalIn = vertical.getDistanceTraveled(); // same calls, signs and scale as lemlib::update()
+    s.horizontalIn = horizontal.getDistanceTraveled();
+    s.headingDeg = float(rotation * cfg::IMU_SCALE);
+    return s;
+}
 void robot::setCalibrationRun(bool active) { calibrationRun.store(active); }
 bool robot::navigationReady() {
     // Validated geometry, or a calibration benchmark running on provisional

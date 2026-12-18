@@ -12,7 +12,7 @@
 //   "Skills"     "Prog Skills"    "None"
 //   "Cascade Breakaway"  (bench only; competition switch required, no chassis motion)
 //
-inline constexpr const char* COMP_AUTON = "Turn 180 CW"; // pod-offset check on the rebuilt robot; set back when done (was "None")
+inline constexpr const char* COMP_AUTON = "Pod Offset Spin"; // pod-offset measurement on the rebuilt robot; set back when done (was "None")
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.

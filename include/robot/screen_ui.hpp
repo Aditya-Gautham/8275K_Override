@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include "robot/setup_alignment.hpp"
+#include "robot/pod_spin.hpp"
 
 /**
  * @file screen_ui.hpp
@@ -62,6 +63,8 @@ void setTab(Tab tab);
 // Retain a final odometry snapshot on all three controller rows until driver
 // control starts or the next Elims run clears it. Heading degrees, X/Y inches.
 void reportAutonPose(float x, float y, float heading);
+/** Pod Offset Spin result, shown at the bottom of the RESULTS tab until the next spin. */
+void reportPodSpin(const pod_spin::Result& result);
 void clearAutonPoseReport();
 
 // Brain-only reset history, published without blocking the autonomous worker.

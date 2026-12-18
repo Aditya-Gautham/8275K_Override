@@ -40,6 +40,7 @@ void opcontrol(void);
 #include "robot/config.hpp"
 #include "robot/mode.hpp"
 #include "subsystems/toggle_pistons.hpp"
+#include "robot/pod_spin.hpp"
 
 class DistanceOdom;
 namespace robot::subsystems { class Claw; class RatchetClaw; }
@@ -64,6 +65,8 @@ bool navigationReady();
 // run on provisional odometry (ODOMETRY_CALIBRATION_ENABLED) while
 // ODOMETRY_GEOMETRY_VALIDATED is still false. runRoutine sets and clears it.
 void setCalibrationRun(bool active);
+/** Raw pod travel + gyro heading, exactly as odometry reads them (Pod Offset Spin). */
+pod_spin::Sample podSample();
 /** Distance sensor by cfg::DistanceSensorId index (DS_FRONT/BACK/LEFT/RIGHT). */
 pros::Distance* distanceSensor(int id);
 } // namespace robot
