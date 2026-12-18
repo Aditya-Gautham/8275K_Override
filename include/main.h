@@ -42,7 +42,7 @@ void opcontrol(void);
 #include "subsystems/toggle_pistons.hpp"
 
 class DistanceOdom;
-namespace robot::subsystems { class Claw; }
+namespace robot::subsystems { class Claw; class RatchetClaw; }
 
 // global devices (defined in main.cpp)
 extern pros::Controller controller;
@@ -54,6 +54,7 @@ extern pros::MotorGroup leftMotors;
 extern pros::MotorGroup rightMotors;
 extern DistanceOdom distanceOdom;
 extern robot::subsystems::Claw manualClaw;
+extern robot::subsystems::RatchetClaw ratchetClaw;
 extern robot::subsystems::TogglePistons togglePistons;
 
 namespace robot {

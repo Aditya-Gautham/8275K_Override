@@ -1,0 +1,53 @@
+#include <cassert>
+#include <cmath>
+#include "lemlib/chassis/odom.hpp"
+#include "robot/config.hpp"
+
+static void expect(float x, float y, float degrees) {
+    const auto pose = lemlib::getStartupPose();
+    assert(std::abs(pose.x-x) < .001 && std::abs(pose.y-y) < .001);
+    assert(std::abs(pose.theta-degrees) < .002);
+}
+
+int main() {
+    lemlib::TrackingWheel vertical{cfg::VERTICAL_POD_OFFSET, 3};
+    lemlib::TrackingWheel horizontal{cfg::HORIZONTAL_POD_OFFSET, -2};
+    pros::Imu imu;
+    lemlib::setSensors({&vertical,nullptr,&horizontal,nullptr,&imu,nullptr,nullptr,nullptr},
+                       {nullptr,nullptr,0,0,0,0});
+    lemlib::update(); // Nonzero initial sensor readings must not produce travel.
+    expect(0,0,0);
+    vertical.inches += 10;
+    horizontal.inches -= 4; // signed horizontal travel is positive toward the left
+    lemlib::update();
+    expect(4,10,0);
+
+    // Pure yaw: the two signed wheel arcs should cancel at every angle,
+    // including intermediate angles where a 360-degree check can hide error.
+    // Devices menu reading, independent of the configured gain under test.
+    constexpr double rawTurn = 357.0;
+    for (int step=1; step<=5; ++step) {
+        vertical.inches += .5f * float(M_PI_2);
+        horizontal.inches -= 4.25f * float(M_PI_2);
+        imu.degrees = rawTurn * step / 4;
+        lemlib::update();
+        expect(4,10,90.f*step);
+    }
+    lemlib::setPose({-40,20,180}); // change only the autonomous field frame
+    vertical.inches += 6;
+    lemlib::update();
+    expect(10,10,450);
+    assert(std::abs(lemlib::getPose().y-14) < .001);
+    vertical.inches -= .5f * float(M_PI_2);
+    horizontal.inches += 4.25f * float(M_PI_2);
+    imu.degrees = rawTurn;
+    lemlib::update();
+    expect(10,10,360);
+    for (int step=3; step>=-4; --step) {
+        vertical.inches -= .5f * float(M_PI_2);
+        horizontal.inches += 4.25f * float(M_PI_2);
+        imu.degrees = rawTurn * step / 4;
+        lemlib::update();
+        expect(10,10,90.f*step);
+    }
+}

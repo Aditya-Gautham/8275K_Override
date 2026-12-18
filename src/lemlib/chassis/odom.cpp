@@ -17,6 +17,28 @@ lemlib::Pose odomPose(0, 0, 0); // the pose of the robot
 lemlib::Pose odomSpeed(0, 0, 0); // the speed of the robot
 lemlib::Pose odomLocalSpeed(0, 0, 0); // the local speed of the robot
 
+namespace {
+// Only the odometry task integrates this pose. The LCD reads a short snapshot;
+// driver entry, the setup jig and autonomous pose seeds cannot re-zero it.
+pros::Mutex startupMutex;
+lemlib::Pose startupPose(0, 0, 0);
+bool startupPrimed = false;
+void translate(lemlib::Pose& pose, float localX, float localY, float avgHeading) {
+    pose.x += localY * sin(avgHeading);
+    pose.y += localY * cos(avgHeading);
+    pose.x += localX * -cos(avgHeading);
+    pose.y += localX * sin(avgHeading);
+}
+}
+
+lemlib::Pose lemlib::getStartupPose() {
+    startupMutex.take(TIMEOUT_MAX);
+    Pose pose = startupPose;
+    startupMutex.give();
+    pose.theta = radToDeg(pose.theta);
+    return pose;
+}
+
 float prevVertical = 0;
 float prevVertical1 = 0;
 float prevVertical2 = 0;
@@ -169,11 +191,20 @@ void lemlib::update() {
     lemlib::Pose prevPose = odomPose;
 
     // calculate global x and y
-    odomPose.x += localY * sin(avgHeading);
-    odomPose.y += localY * cos(avgHeading);
-    odomPose.x += localX * -cos(avgHeading);
-    odomPose.y += localX * sin(avgHeading);
+    translate(odomPose, localX, localY, avgHeading);
     odomPose.theta = heading;
+
+    if constexpr (cfg::ODOMETRY_CALIBRATION_ENABLED) {
+        // The first sample establishes the encoder and IMU baselines. Use the
+        // same local displacement as navigation; do not resample at LCD rate.
+        startupMutex.take(TIMEOUT_MAX);
+        if (startupPrimed) {
+            translate(startupPose, localX, localY, startupPose.theta + deltaHeading / 2);
+            startupPose.theta += deltaHeading;
+        }
+        startupPrimed = true;
+        startupMutex.give();
+    }
 
     // calculate speed
     odomSpeed.x = ema((odomPose.x - prevPose.x) / 0.01, odomSpeed.x, 0.95);

@@ -9,6 +9,7 @@
 
 #include "autons.h"
 #include "main.h"
+#include "lemlib/chassis/odom.hpp"
 #include "pros/error.h"
 #include "pros/misc.hpp"
 #include "pros/rtos.hpp"
@@ -20,9 +21,11 @@
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
 #include "subsystems/claw.hpp"
+#include "subsystems/ratchet_claw.hpp"
 #include "robot/motion_runner.hpp"
 #include "robot/motion_results_view.hpp"
 #include "robot/distance_reset_notice.hpp"
+#include "robot/toggle_view.hpp"
 
 namespace ui {
 
@@ -53,7 +56,7 @@ constexpr uint32_t COL_BLUE = 0x2c6fd0;
 // ---------------------------------------------------------------------------
 Tab activeTab = TAB_SELECT;
 int autonIndex = defaultAutonIndex(); // AUTON_LIST is constant-initialized, so this is safe at static init
-bool allianceRed = true;
+auto& allianceRed = AUTON_ALLIANCE_RED;
 std::atomic<bool> setupArmed {false}; // ZERO pressed; next routine keeps the tracked pose
 bool autonPoseReport = false;
 float finalX = 0, finalY = 0, finalHeading = 0;
@@ -101,10 +104,10 @@ void button(int x1, int y1, int x2, int y2, uint32_t fill, uint32_t text, const 
 // ---------------------------------------------------------------------------
 // tab bar
 // ---------------------------------------------------------------------------
-constexpr int TAB_COUNT = 7;
+constexpr int TAB_COUNT = TAB_TOGGLE + 1;
 
 void drawTabs() {
-    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "LIFT", "RESULTS", "RANGE", "ALIGN"};
+    static const char* names[TAB_COUNT] = {"SELECT", "CHECK", "MOTORS", "LIFT", "RESULTS", "RANGE", "ALIGN", "TOGGLE"};
     for (int i = 0; i < TAB_COUNT; i++) {
         const int x1 = i * (SCREEN_W / TAB_COUNT), x2 = x1 + SCREEN_W / TAB_COUNT - 1;
         button(x1, 0, x2, TAB_H - 1, i == activeTab ? COL_PANEL : COL_BG,
@@ -236,11 +239,10 @@ void holdSelect(bool pressed, int x, int y) {
 }
 
 // ---------------------------------------------------------------------------
-// Cascade + raw odometry LCD rows; display only, no motion or prediction.
+// Startup-relative odometry and cascade LCD; no motion, resets or prediction.
 // ---------------------------------------------------------------------------
 void controllerUiTick() {
-    // One row per 100 ms UI tick; every row has a stable purpose.
-    // Rotation is continuous startup-zeroed degrees, never wrapped to 0-360.
+    // One padded row per 100 ms tick keeps LCD traffic out of the driver loop.
     static int line = 0;
     if (robot::driverEnabled())
         autonPoseReport = false; // Restore normal driver diagnostics.
@@ -253,31 +255,29 @@ void controllerUiTick() {
         line = (line + 1) % 3;
         return;
     }
-    const auto lift = cascade_bringup::status();
     char buf[21];
-    switch (line) {
-        case 0:
-            if (lift.encoder.heightValid && std::isfinite(lift.encoder.heightIn))
-                snprintf(buf, sizeof(buf), "Height: %.2fin", lift.encoder.heightIn);
-            else snprintf(buf, sizeof(buf), "Height: UNKNOWN");
-            break;
-        case 1:
-            if (lift.encoder.referenceValid && std::isfinite(lift.encoder.externalDegrees))
-                snprintf(buf, sizeof(buf), "Angle: %+.1fdeg", lift.encoder.externalDegrees);
-            else snprintf(buf, sizeof(buf), "Angle: UNKNOWN");
-            break;
-        default:
-            {
-                const auto pose = chassis.getPose();
-                if (!robot::odometryReady() || !std::isfinite(pose.x) ||
-                    !std::isfinite(pose.y) || !std::isfinite(pose.theta))
-                    snprintf(buf, sizeof(buf), "ODOM UNAVAILABLE");
-                else if ((pros::millis() / 3000) % 2 == 0)
-                    snprintf(buf, sizeof(buf), "O X%.1f Y%.1f", pose.x, pose.y);
-                else
-                    snprintf(buf, sizeof(buf), "O H%+.1fdeg", pose.theta);
-            }
-            break;
+    if (line == 2) {
+        const auto lift = cascade_bringup::status();
+        char height[9] = "--", angle[10] = "--";
+        if (lift.encoder.heightValid && std::isfinite(lift.encoder.heightIn))
+            snprintf(height, sizeof(height), "%.2f", lift.encoder.heightIn);
+        if (lift.encoder.referenceValid && std::isfinite(lift.encoder.externalDegrees))
+            snprintf(angle, sizeof(angle), "%+.1f", lift.encoder.externalDegrees);
+        snprintf(buf, sizeof(buf), "L%sin A%sdeg", height, angle);
+    } else {
+        // XY and heading belong to the same sample, even during a fast turn.
+        static lemlib::Pose pose(0, 0, 0);
+        if (line == 0)
+            pose = cfg::ODOMETRY_CALIBRATION_ENABLED ? lemlib::getStartupPose() : chassis.getPose();
+        if (!robot::odometryReady() || !std::isfinite(pose.x) || !std::isfinite(pose.y) ||
+            !std::isfinite(pose.theta)) {
+            if (line == 0) snprintf(buf, sizeof(buf), "ODOM UNAVAILABLE");
+            else if (!imu.is_installed()) snprintf(buf, sizeof(buf), "Check IMU P%d", cfg::IMU_PORT);
+            else if (!verticalEnc.is_installed()) snprintf(buf, sizeof(buf), "Check vert P%d", std::abs(cfg::VERTICAL_POD_PORT));
+            else if (!horizontalEnc.is_installed()) snprintf(buf, sizeof(buf), "Check horiz P%d", std::abs(cfg::HORIZONTAL_POD_PORT));
+            else snprintf(buf, sizeof(buf), "Check & restart");
+        } else if (line == 0) snprintf(buf, sizeof(buf), "X%+.2f Y%+.2f in", pose.x, pose.y);
+        else snprintf(buf, sizeof(buf), "Heading %+.1f deg", pose.theta);
     }
     // Pad short readings so previous text/digits cannot remain on the LCD.
     controller.print(line, 0, "%-20s", buf);
@@ -520,21 +520,93 @@ void drawMotors() {
 }
 
 
+const char* toggleColorLabel(toggle_color::Color color) {
+    using toggle_color::Color;
+    switch (color) {
+        case Color::Red: return "RED";
+        case Color::Blue: return "BLUE";
+        case Color::Yellow: return "YELLOW";
+        case Color::Unknown: return "UNKNOWN";
+    }
+    return "UNKNOWN";
+}
+
+const char* togglePhaseLabel(toggle_color::Phase phase) {
+    if (cascade_bringup::toggleOpticalPort == 0) return "NO OPTICAL PORT";
+    using toggle_color::Phase;
+    switch (phase) {
+        case Phase::Idle: return "IDLE";
+        case Phase::Waiting: return "WAIT";
+        case Phase::Seeking: return "SEEK";
+        case Phase::Matched: return "MATCH";
+        case Phase::SensorFault: return "SENSOR FAULT";
+    }
+    return "--";
+}
+
+void drawToggle() {
+    const auto lift = cascade_bringup::status();
+    constexpr int wheelX = 14, wheelY = 48, rightX = 198;
+    static toggle_view::Wheel wheel;
+    static bool wheelReady = false;
+    if (!wheelReady) {
+        toggle_view::paint(wheel, COL_BG);
+        wheelReady = true;
+    }
+    pros::screen::copy_area(wheelX, wheelY, wheelX + toggle_view::wheelSize - 1,
+                           wheelY + toggle_view::wheelSize - 1, wheel.data(), toggle_view::wheelSize);
+    const auto dot = toggle_view::marker(lift.toggleHueDeg, lift.toggleSaturation);
+    if (dot.x >= 0) {
+        pen(COL_BG);
+        pros::screen::fill_circle(wheelX + dot.x, wheelY + dot.y, 6);
+        pen(COL_TEXT);
+        pros::screen::draw_circle(wheelX + dot.x, wheelY + dot.y, 5);
+        pen(toggle_view::rgb(lift.toggleHueDeg, lift.toggleSaturation));
+        pros::screen::fill_circle(wheelX + dot.x, wheelY + dot.y, 3);
+    }
+
+    label(rightX, 44, COL_TEXT, "TOGGLE | OPTICAL P%d", cascade_bringup::toggleOpticalPort);
+    pen(toggle_view::rgb(lift.toggleHueDeg, lift.toggleSaturation));
+    pros::screen::fill_rect(rightX, 68, rightX + 47, 93);
+    pen(COL_DIM);
+    pros::screen::draw_rect(rightX, 68, rightX + 47, 93);
+    label(rightX + 58, 74, COL_TEXT, "%s", dot.x >= 0 ? toggleColorLabel(lift.toggleObserved) : "NO READING");
+    if (dot.x >= 0) {
+        label(rightX, 108, COL_TEXT, "Hue: %.1f deg", lift.toggleHueDeg);
+        label(rightX, 129, COL_TEXT, "Saturation: %.0f%%", 100 * lift.toggleSaturation);
+        const bool near = lift.toggleProximity >= cascade_bringup::toggleColorConfig.minimumSeekProximity;
+        label(rightX, 150, near ? COL_TEXT : COL_WARN, "Proximity: %d/255 (%s)",
+              lift.toggleProximity, near ? "NEAR" : "OUT OF RANGE");
+    } else {
+        label(rightX, 108, COL_DIM, "Hue: --");
+        label(rightX, 129, COL_DIM, "Saturation: --");
+        label(rightX, 150, COL_DIM, "Proximity: --");
+    }
+    const bool red = allianceRed.load();
+    label(rightX, 179, red ? COL_RED : COL_BLUE, "Target: %s", red ? "RED" : "BLUE");
+    label(rightX + 122, 179, COL_TEXT, "%s", togglePhaseLabel(lift.togglePhase));
+    label(rightX, 207, COL_DIM, "Target is set on SELECT");
+}
+
 // Read-only calibration panel; the cascade adapter is the only motor owner.
 void drawCascade() {
     const auto lift = cascade_bringup::status();
-    label(8, 40, COL_TEXT, "8275K | Claw H cmd: %s (B)",
-          manualClaw.position() == robot::subsystems::ClawPosition::Open ? "OPEN" : "CLOSED");
-    for (unsigned i = 0; i < 3; ++i)
-        label(8, 62 + i * 18, lift.motorConnected[i] ? COL_GOOD : COL_BAD,
-              "P%d  %dRPM  %s  %s  %+.1fV", cascade_bringup::motorPorts[i],
-              cascade_bringup::cartridgeRpm[i], lift.control.reversed[i] ? "REV" : "FWD",
-              lift.motorConnected[i] ? "connected" : "missing", lift.control.commandMv[i] / 1000.0);
+    label(8, 40, ratchetClaw.connected() ? COL_TEXT : COL_WARN,
+          "Claw P3: intake %s | %s",
+          ratchetClaw.intaking() ? "ON" : "OFF",
+          ratchetClaw.connected() ? "connected" : "missing");
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto color = lift.motorConnected[i] ? COL_GOOD : COL_BAD;
+        const auto link = lift.motorConnected[i] ? "connected" : "missing";
+        label(8, 62 + i * 18, color, "P%d  %dRPM  %s  %s  %+.1fV",
+              cascade_bringup::motorPorts[i], cascade_bringup::cartridgeRpm[i],
+              lift.control.reversed[i] ? "REV" : "FWD", link, lift.control.commandMv[i] / 1000.0);
+    }
     auto angle = [](int y, const char* name, double value) {
         if (std::isfinite(value)) label(8, y, COL_TEXT, "%s: %+.1f deg", name, value);
         else label(8, y, COL_WARN, "%s: UNKNOWN", name);
     };
-    angle(120, "P10 continuous input", lift.rawInputDegrees);
+    angle(120, "P6 continuous input", lift.rawInputDegrees);
     angle(137, "Input change from startup", lift.encoder.externalDegrees);
     angle(154, "Output equivalent (input / 2)", lift.relativeOutputDegrees);
     if (lift.encoder.heightValid)
@@ -546,15 +618,21 @@ void drawCascade() {
               cascade_bringup::referenceName(lift.encoder.reference), lift.encoder.speedIps);
     else label(8, 191, COL_WARN, "Reference: %s | speed: UNKNOWN",
                cascade_bringup::referenceName(lift.encoder.reference));
-    label(8, 207, COL_TEXT, "R1 %s: %s | %.1f +/-%.1f in", lift.returnHomeQuick ? "QUICK" : "FULL",
-          cascade_home::phaseName(lift.returnHome.phase),
-          cascade_bringup::returnHomeConfig.targetHeightIn, cascade_bringup::returnHomeConfig.toleranceIn);
+    using cascade_home::BottomContact;
+    const char* bottom = lift.bottomContact == BottomContact::Pressed ? "PRESSED" :
+                         lift.bottomContact == BottomContact::Open ? "OPEN" : "READ ERROR";
+    char hue[8] = "--";
+    if (std::isfinite(lift.toggleHueDeg)) snprintf(hue, sizeof(hue), "%.0f", lift.toggleHueDeg);
+    label(8, 207, lift.bottomContact == BottomContact::Unavailable ? COL_WARN : COL_TEXT,
+          "H: %s | %s>%s %s (h%s)", bottom, toggleColorLabel(lift.toggleObserved), allianceRed ? "RED" : "BLUE",
+          togglePhaseLabel(lift.togglePhase), hue);
     if (robot::autonomousEnabled() && lift.autonomousStartRejected)
         label(8, 223, COL_BAD, "Auton lift: START REJECTED (drive independent)");
     else if (robot::autonomousEnabled() && lift.autonomousHeight.phase != cascade_home::Phase::Idle)
         label(8, 223, COL_TEXT, "Auton lift %.1f in: %s", lift.autonomousTargetIn,
               lift.autonomousHeight.active() ? "POSITIONING" : cascade_home::phaseName(lift.autonomousHeight.phase));
-    else label(8, 223, COL_DIM, "L1/L2: manual/cancel | B: claw | R1: home");
+    else label(8, 223, COL_DIM, "L1/L2 lift | R1/R2 claw | B home: %s",
+               cascade_home::phaseName(lift.returnHome.phase));
 }
 
 void drawResults() {
@@ -820,6 +898,7 @@ void uiTask() {
             case TAB_RESULTS: drawResults(); break;
             case TAB_RANGE: drawRange(); break;
             case TAB_ALIGN: drawAlignment(); break;
+            case TAB_TOGGLE: drawToggle(); break;
         }
         uiMutex.give();
 

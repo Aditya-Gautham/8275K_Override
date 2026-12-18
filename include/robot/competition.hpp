@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 // =====================================================================
 //  COMPETITION SETTINGS  -  the only file to touch between matches
 // =====================================================================
@@ -9,13 +10,17 @@
 //
 //   "Solo AWP"   "Elims Opener"   "Left Qual"   "Right Qual"
 //   "Skills"     "Prog Skills"    "None"
+//   "Cascade Breakaway"  (bench only; competition switch required, no chassis motion)
 //
-inline constexpr const char* COMP_AUTON = "Solo AWP"; // default autonomous routine for the field
+inline constexpr const char* COMP_AUTON = "None"; // Driver homing evaluation; do not run the old lift benchmark.
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.
 // false = the SELECT tab chooses, starting on COMP_AUTON.
 inline constexpr bool COMP_LOCK_AUTON = true;
+
+// Brain SELECT and the optical toggle share this setting. True=red, false=blue.
+inline std::atomic<bool> AUTON_ALLIANCE_RED {true};
 
 // DRIVER SKILLS: with a field connected and no autonomous period yet this
 // power cycle, driver control starts by running this routine. The driver

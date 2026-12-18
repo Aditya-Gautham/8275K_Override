@@ -11,6 +11,7 @@
  */
 namespace robot {
 bool autonomousEnabled(); // field autonomous + enabled, or a SELECT-tab test run
+bool fieldAutonomousEnabled(); // real enabled autonomous only (not driver Skills or SELECT RUN)
 bool driverEnabled(); // field driver + enabled, and no test run in progress
 bool testAutonActive();
 /** Run the selected routine without a field: refused while a field is

@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en" data-mode="__MODE__"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cascade Scope</title>
+<style>
+:root{color-scheme:dark;font:14px system-ui;background:#10161d;color:#e6edf5;--edge:#2b3a49;--panel:#17212b;--muted:#a0b2c4;--accent:#84d9ef}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}main,.top{max-width:1240px;margin:auto;padding:0 22px}
+.top,.toolbar,.exports,.facts,.head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.top{min-height:64px;border-bottom:1px solid var(--edge)}
+.brand{font-weight:750;font-size:19px;margin-right:auto}.nav{display:flex;gap:4px}.nav button[aria-pressed=true],.run[aria-pressed=true]{background:#233844;border-color:#4a8392;color:var(--accent)}
+button,select,.download{font:inherit;background:#1d2a36;color:inherit;border:1px solid var(--edge);border-radius:7px;padding:7px 11px}button,.download{cursor:pointer}.download{text-decoration:none}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}a{color:var(--accent)}
+.badge{font-size:12px;padding:4px 8px;border-radius:6px;background:#293745;white-space:nowrap}.good{background:#153c32;color:#a7eac8}.warn{background:#493b24;color:#f5db9f}
+.layout{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:20px 0}.layout.library{grid-template-columns:205px minmax(0,1fr)}
+.panel,.chart,.tile{background:var(--panel);border:1px solid var(--edge);border-radius:9px;padding:13px}.head h1{font-size:22px;margin:0 auto 0 0}.section{display:grid;gap:12px;min-width:0}
+h2{font-size:14px;margin:0}.muted,small{color:var(--muted)}.toolbar{justify-content:space-between}.exports{gap:8px}.facts{gap:10px;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.value{font:650 clamp(15px,2vw,23px) ui-monospace,monospace;margin-top:4px;white-space:nowrap}
+.chart svg{display:block;width:100%;height:auto;max-height:170px}.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;margin-top:3px}.plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+details summary{cursor:pointer;color:var(--muted)}details .exports{margin:8px 0}details .plots{margin-top:8px}.diagnostics p{margin:5px 0;overflow-wrap:anywhere}
+.runlist{display:grid;align-content:start;gap:6px;margin-top:10px;max-height:480px;overflow:auto}.run{text-align:left;display:grid;gap:3px;background:transparent}.run small{font-size:11px}.empty{padding:25px 13px;text-align:center;color:var(--muted)}
+@media(max-width:760px){main,.top{padding:0 12px}.layout.library{grid-template-columns:minmax(0,1fr)}.runlist{grid-template-columns:repeat(auto-fit,minmax(115px,1fr));max-height:170px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.plots{grid-template-columns:1fr}}
+</style></head>
+<body><header class="top"><span class="brand">Cascade Scope</span>
+<nav class="nav" aria-label="Views"><button id="liveTab" aria-pressed="true">Live</button><button id="runsTab" aria-pressed="false">Recorded runs</button></nav>
+<span id="status" class="badge" role="status">Waiting for recorder</span></header>
+<main><div id="layout" class="layout">
+<aside id="library" class="panel" hidden><h2>Run library</h2><div id="runList" class="runlist"></div></aside>
+<section class="section" aria-label="Selected recording">
+<div class="head"><h1 id="title">Live capture</h1><span id="quality" class="badge" hidden></span><button id="pause">Pause view</button></div>
+<div class="toolbar"><div class="facts"><span id="summary">No samples yet</span><label id="sectionLabel" hidden>Section <select id="chunk"></select></label></div>
+<div id="exports" class="exports" hidden><a id="csv" class="download" download>Samples CSV</a><a id="motors" class="download" download>Motors CSV</a></div></div>
+<div id="empty" class="panel empty">Connect the Brain by USB and run the robot program.</div>
+<div id="breakaway" class="panel" role="status" hidden></div>
+<div id="traces" class="section" hidden>
+<div class="tiles">
+<section class="tile"><small>Robot time</small><div id="time" class="value">—</div></section>
+<section class="tile"><small>P6 position</small><div id="raw" class="value">—</div></section>
+<section class="tile"><small>Change from startup</small><div id="relative" class="value">—</div></section>
+<section class="tile"><small>Requested voltage</small><div id="volts" class="value">—</div></section>
+</div>
+<div class="plots">
+<section class="chart"><h2>P6 shaft position (°)</h2><svg id="position" role="img" aria-label="Shaft position against robot time"></svg><div id="positionLegend" class="legend"></div></section>
+<section class="chart"><h2>Cascade voltage (V)</h2><svg id="voltage" role="img" aria-label="Requested and reported voltage against robot time"></svg><div id="voltageLegend" class="legend"></div><small>Reported values retain each motor’s sign.</small></section>
+<section class="chart"><h2>P6 shaft speed (°/s, derived)</h2><svg id="speed" role="img" aria-label="Estimated shaft speed against robot time"></svg></section>
+<section class="chart"><h2>Height estimate (in)</h2><svg id="height" role="img" aria-label="Estimated height against robot time"></svg><small id="heightLabel">Old calibration · not measured height</small></section>
+</div></div>
+<details id="advanced" hidden><summary>More data</summary><div class="exports"><a id="meta" download>Run metadata (JSON)</a><a id="records" download>Raw records (JSON)</a><a id="video" target="_blank" rel="noopener">Video / ruler alignment</a></div></details>
+<details class="diagnostics"><summary>Recorder details</summary><p id="details"></p><p id="counters" class="muted"></p><a id="log" href="/recorder-log" target="_blank" rel="noopener" hidden>Recorder log</a></details>
+</section></div></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), finite=Number.isFinite;
+const fmt=(v,unit,digits=2)=>finite(v)?v.toFixed(digits)+unit:'—';
+let view='live', paused=false, session='', chunk='', epoch=0, last=null, revision='', runKey='', logShown=false;
+const colors=['#84d9ef','#f4cb76','#a9a3f3','#9fdaa8'];
+function selectView(next) {
+  view=next; paused=false; chunk=''; revision='';
+  $('liveTab').setAttribute('aria-pressed',view==='live'); $('runsTab').setAttribute('aria-pressed',view==='runs');
+  $('library').hidden=view!=='runs'; $('layout').classList.toggle('library',view==='runs');
+  $('pause').hidden=view!=='live'; $('pause').textContent='Pause view'; update();
+}
+$('liveTab').onclick=()=>selectView('live'); $('runsTab').onclick=()=>selectView('runs');
+$('pause').onclick=()=>{
+  paused=!paused; ++epoch; $('pause').textContent=paused?'Resume view':'Pause view';
+  if(paused) connection(last); else {revision='';update();}
+};
+$('chunk').onchange=()=>{chunk=$('chunk').value;revision='';update();};
+function connection(s) {
+  const t=s?.transport||{}; let text='Waiting for recorder', kind='';
+  if(!s) text='Opening recorder';
+  else if(!s.live) text='Replay · no USB';
+  else if(t.state==='stopped') text='Recorder stopped';
+  else if(t.state==='paused') text='USB paused';
+  else if(t.state==='error'||t.state==='disconnected') {text='USB reconnecting';kind='warn';}
+  else if(t.state==='waiting') text='Waiting for Brain USB';
+  else if(t.state==='connected') {
+    if(finite(t.updated_unix_s)&&Date.now()/1000-t.updated_unix_s>5) {text='Recorder not updating';kind='warn';}
+    else if(!finite(t.last_new_sample_unix_s)) text='Waiting for samples';
+    else if(Date.now()/1000-t.last_new_sample_unix_s>3) {text='No new samples';kind='warn';}
+    else {text='Live';kind='good';}
+  }
+  if(paused && view==='live') text+=' · view paused';
+  const badge=$('status'); if(badge.textContent!==text) badge.textContent=text; badge.className='badge '+kind;
+}
+function library(s) {
+  const runs=s.sessions||[], selected=s.selected_session;
+  const key=JSON.stringify([runs.map(x=>[x.id,x.chunks.length,x.source]),selected]); if(key===runKey)return; runKey=key;
+  $('runList').replaceChildren();
+  for(const item of [...runs].reverse()) {
+    const b=document.createElement('button'), sub=document.createElement('small');
+    b.className='run'; b.type='button'; b.setAttribute('aria-pressed',item.id===selected);
+    b.textContent=`Run ${item.number}`; sub.textContent=`${item.chunks.length} section${item.chunks.length===1?'':'s'}${item.source==='simulated'?' · simulated':''}`;b.append(sub);
+    b.onclick=()=>{session=item.id;chunk='';revision='';update();}; $('runList').append(b);
+  }
+  if(!runs.length) $('runList').textContent='No saved runs yet';
+}
+function svg(tag, attrs, text) {
+  const e=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for(const [k,v] of Object.entries(attrs||{}))e.setAttribute(k,v);if(text!==undefined)e.textContent=text;return e;
+}
+function plot(id, rows, series) {
+  const b=$(id); b.replaceChildren(); b.setAttribute('viewBox','0 0 530 160');
+  const values=rows.flatMap(r=>series.map(([key])=>r[key]).filter(finite));
+  if(!values.length) {b.append(svg('text',{x:48,y:80,fill:'#a0b2c4'},'No readings'));return;}
+  let lo=Math.min(...values), hi=Math.max(...values);if(lo===hi){lo-=1;hi+=1;}
+  const t0=rows[0].t_ms/1000,t1=Math.max(t0+.01,rows.at(-1).t_ms/1000);
+  const x=t=>50+(t-t0)/(t1-t0)*456,y=v=>132-(v-lo)/(hi-lo)*114;
+  for(let i=0;i<5;i++){
+    const v=lo+(hi-lo)*i/4,t=t0+(t1-t0)*i/4;
+    b.append(svg('line',{x1:50,x2:506,y1:y(v),y2:y(v),stroke:'#2b3a49'}),svg('text',{x:44,y:y(v)+4,fill:'#a0b2c4','font-size':11,'text-anchor':'end'},v.toFixed(Math.abs(hi-lo)<10?1:0)),svg('text',{x:x(t),y:151,fill:'#a0b2c4','font-size':11,'text-anchor':'middle'},t.toFixed(t1-t0<1?2:1)+' s'));
+  }
+  const legend=$(id+'Legend'); if(legend)legend.replaceChildren();
+  series.forEach(([key,label],i)=>{
+    let path='', pen=false;
+    for(const r of rows){if(!finite(r[key])){pen=false;continue;}if(r.gap_before||r.gaps?.[key])pen=false;
+      const p=`${x(r.t_ms/1000).toFixed(1)} ${y(r[key]).toFixed(1)}`;path+=(pen?'L':'M')+p;pen=true;}
+    if(!path)return;
+    b.append(svg('path',{d:path,fill:'none',stroke:colors[i],'stroke-width':1.6,'vector-effect':'non-scaling-stroke'}));
+    if(legend){const item=document.createElement('span');item.textContent=label;item.style.color=colors[i];legend.append(item);}
+  });
+}
+function clearGraphs() {
+  for(const id of ['position','voltage','speed','height','positionLegend','voltageLegend']) $(id)?.replaceChildren();
+  for(const id of ['time','raw','relative','volts']) $(id).textContent='—';
+}
+function graphs(rows,s) {
+  const p=rows.at(-1)||{};
+  $('time').textContent=fmt(p.t_ms/1000,' s');$('raw').textContent=fmt(p.raw_deg,'°');
+  $('relative').textContent=fmt(p.relative_deg,'°');$('volts').textContent=fmt(p.command_v,' V',1);
+  plot('position',rows,[['raw_deg','Raw P6'],['relative_deg','From startup']]);
+  const motorLabel=i=>finite(s.motor_ports?.[i-1])?`P${s.motor_ports[i-1]} reported`:`Motor ${i} reported`;
+  plot('voltage',rows,[['command_v','Requested'],...([1,2,3].map(i=>['motor_v'+i,motorLabel(i)]))]);
+  plot('speed',rows,[['shaft_dps','P6 speed']]);plot('height',rows,[['height_in','Estimated height']]);
+}
+function render(s) {
+  const b=s.breakaway;
+  $('breakaway').hidden=!b;
+  if(b) {
+    const volts=v=>finite(v)?fmt(v/1000,' V'):'—';
+    $('breakaway').textContent='Breakaway · '+String(b.phase??'').replace(/^BREAKAWAY_/,'').replace(/_/g,' ').toLowerCase()
+      +' · Lift up '+volts(b.breakaway_up_mv)+' · Lift down '+volts(b.breakaway_down_mv)
+      +' · Shaft up/down '+volts(b.breakaway_up_shaft_mv)+' / '+volts(b.breakaway_down_shaft_mv);
+  }
+  const saved=view==='runs', selected=s.sessions?.find(x=>x.id===s.selected_session);
+  if(saved) library(s);
+  $('title').textContent=saved?(selected?`Run ${selected.number}`:'Recorded runs'):'Live capture';
+  const chunkKey=JSON.stringify([selected?.id,selected?.chunks.map(c=>c.run),s.selected_chunk]);
+  if($('chunk').dataset.key!==chunkKey){$('chunk').dataset.key=chunkKey;$('chunk').replaceChildren();for(const c of selected?.chunks||[])$('chunk').add(new Option(String(c.run),String(c.run)));$('chunk').value=String(s.selected_chunk??'');}
+  $('sectionLabel').hidden=!saved||!selected||selected.chunks.length<2;
+  const have=Boolean(s.report_url); $('empty').hidden=have;$('traces').hidden=!have;$('exports').hidden=!have;$('advanced').hidden=!have;
+  $('empty').textContent=saved?'No saved samples for this run.':'Connect the Brain by USB and run the robot program.';
+  $('quality').hidden=!have; $('quality').textContent=s.capture_status==='COMPLETE'?'Complete':s.data_gaps?'Data gaps':saved||s.transport?.state!=='connected'?'Partial':'Collecting';
+  $('quality').className='badge '+(s.capture_status==='COMPLETE'?'good':s.data_gaps?'warn':'');
+  $('summary').textContent=have?`${s.source==='simulated'?'Simulated · ':''}${!saved&&selected?'Run '+selected.number+' · ':''}${s.selected_chunk?'Section '+s.selected_chunk+' · ':''}${s.captured_samples.toLocaleString()} samples`:'No samples yet';
+  $('heightLabel').textContent=s.calibration_valid?'Encoder-derived · not ruler height':'Old calibration · not measured height';
+  for(const [id,file] of [['csv','samples.csv'],['motors','motors.csv'],['meta','run.json'],['records','records.json'],['video','report.html']]) {
+    if(have)$(id).href=s.report_url.replace(/report\.html$/,file);else $(id).removeAttribute('href');
+  }
+}
+function diagnostic(s) {
+  const t=s.transport||{};
+  $('details').textContent=[s.message,t.recent_error].filter(Boolean).join(' · ');
+  $('counters').textContent=[s.missing_records?`${s.missing_records} missing records in this section`:'',t.invalid_frames?`${t.invalid_frames} rejected records (total)`:'',t.framing_errors?`${t.framing_errors} framing losses (total)`:'',t.dropped_bytes?`${t.dropped_bytes} dropped bytes (total)`:''].filter(Boolean).join(' · ');
+  if(logShown!==s.recorder_log){logShown=s.recorder_log;$('log').hidden=!logShown;}
+}
+async function update() {
+  const id=++epoch, params=new URLSearchParams();
+  if(view==='runs'&&session)params.set('session',session);
+  if(view==='runs'&&chunk)params.set('chunk',chunk);
+  try {
+    const reply=await fetch('/status?'+params,{cache:'no-store'});if(!reply.ok)throw Error();
+    const s=await reply.json();if(id!==epoch)return;last=s;connection(s);diagnostic(s);
+    if(paused&&view==='live')return;
+    render(s);
+    const next=`${s.report_url}:${s.revision}`;
+    if(!s.report_url){clearGraphs();revision='';return;}
+    if(next===revision)return;
+    if(!revision||!revision.startsWith(s.report_url+':'))clearGraphs();
+    const chart=await fetch('/plot-data?'+params,{cache:'no-store'});if(!chart.ok)return;
+    const data=await chart.json();if(id!==epoch)return;graphs(data.rows,s);revision=next;
+  } catch(e) {if(id===epoch){$('status').textContent='Recorder unavailable';$('status').className='badge warn';}}
+}
+selectView(document.documentElement.dataset.mode==='replay'?'runs':'live');
+setInterval(update,1500);
+</script></body></html>

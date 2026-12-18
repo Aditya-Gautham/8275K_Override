@@ -1029,6 +1029,12 @@ void purePursuitBenchmark() {
 
 void autonNone() {}
 
+namespace {
+void cascadeBreakaway() {
+    if (robot::fieldAutonomousEnabled()) cascade_bringup::runBreakawayTest();
+}
+}
+
 // ---------------------------------------------------------------------------
 // selector registry — order = button order on the SELECT tab
 // ---------------------------------------------------------------------------
@@ -1050,7 +1056,8 @@ const AutonRoutine AUTON_LIST[] = {
     {"Prog Skills", progSkills, true}, // Separate worker-owned copy; existing indices stay unchanged.
     {"Four Pin", fourPinStack},
     {"Two Pin", twoPinStack},
-    {"Pure Pursuit Benchmark", purePursuitBenchmark, true}
+    {"Pure Pursuit Benchmark", purePursuitBenchmark, true},
+    {"Cascade Breakaway", cascadeBreakaway, false, true}
 };
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);
@@ -1072,6 +1079,7 @@ void runRoutine(int index) {
     // Only autonomous() (field) or the SELECT-tab test run reach here.
     if (!robot::autonomousEnabled()) return;
     if (index < 0 || index >= AUTON_COUNT) return;
+    if (AUTON_LIST[index].fieldOnlyLiftTest && !robot::fieldAutonomousEnabled()) return;
     cascade_bringup::stop();
     motiontest::clearHook(); motiontest::clearTimed(); manualClaw.cancelScheduled(); // nothing stale from a previous run
     routeFault.store(false);

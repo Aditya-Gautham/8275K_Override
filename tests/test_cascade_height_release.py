@@ -18,7 +18,12 @@ class CascadeHeightReleaseTests(unittest.TestCase):
             "profile", "strict_threshold", "already_below", "at_bottom", "below_bottom",
             "quick_profile", "quick_floor", "final_sample", "validation", "direct_close", "cancel",
             "cancel_restart", "cancel_restart_active", "queued_stop", "timeout", "disconnect", "invalid_read", "discontinuity",
-            "disabled", "driver_b", "waits", "stalled_sampler", "legacy_voltage", "driver_r1",
+            "disabled", "driver_b", "waits", "stalled_sampler", "legacy_voltage", "legacy_below_floor", "driver_b_home",
+            "driver_b_home_rotation_fault", "driver_b_home_motor_fault", "driver_motor_group", "driver_bottom_manual",
+            "driver_switch_already_down", "driver_switch_no_contact", "driver_switch_timeout",
+            "driver_switch_read_error", "driver_switch_early_contact",
+            "driver_seat_manual", "driver_seat_timeout", "driver_seat_disabled", "driver_seat_read_error",
+            "driver_color_toggle", "color_classification",
             "replace_pending", "replace_running", "replaced_waiter",
             "ack_then_stop", "ack_then_replace",
         )
@@ -34,7 +39,7 @@ class CascadeHeightReleaseTests(unittest.TestCase):
                 str(ROOT / "src/cascade/estimator.cpp"),
                 str(ROOT / "src/subsystems/claw.cpp"),
                 "-o", str(executable),
-            ], cwd=ROOT, check=True, timeout=60)
+            ], cwd=ROOT, check=True, timeout=150)
             # A fresh process resets every production static, just like booting.
             for scenario in scenarios:
                 with self.subTest(scenario=scenario):

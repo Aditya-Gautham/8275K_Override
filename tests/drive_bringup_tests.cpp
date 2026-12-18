@@ -7,15 +7,15 @@
 
 int main() {
     namespace cfg = drive_bringup;
-    assert((cfg::leftPorts == std::array<std::int8_t, 3> {-1, -4, -3}));
-    assert((cfg::rightPorts == std::array<std::int8_t, 3> {7, 9, 8}));
+    assert((cfg::leftPorts == std::array<std::int8_t, 3> {-14, -16, -17}));
+    assert((cfg::rightPorts == std::array<std::int8_t, 3> {11, 13, 15}));
     assert(cfg::validDrivePorts());
     assert(cfg::throttleDeadband == 7 && cfg::updateMs == 10);
-    assert(cfg::pending::imuPort == 2);
-    assert(cfg::pending::horizontalPodPort == 5 && cfg::pending::verticalPodPort == 6);
-    assert(cfg::pending::cascadeRotationPort == 16);
-    assert((cfg::pending::cascadeMotorPorts == std::array<int, 3> {11, 12, 21}));
-    assert((cfg::pending::cascadeCartridgeRpm == std::array<int, 3> {200, 100, 100}));
+    assert(cfg::pending::imuPort == 9);
+    assert(cfg::pending::horizontalPodPort == 18 && cfg::pending::verticalPodPort == 12);
+    assert(cfg::pending::cascadeRotationPort == 6);
+    assert((cfg::pending::cascadeMotorPorts == std::array<int, 3> {4, 19, 20}));
+    assert((cfg::pending::cascadeCartridgeRpm == std::array<int, 3> {600, 600, 200}));
 
     // Exercise the real, unchanged LemLib curve implementation, not a replica.
     lemlib::ExpoDriveCurve current(cfg::curveDeadband, cfg::curveMinOutput, cfg::curveGain);

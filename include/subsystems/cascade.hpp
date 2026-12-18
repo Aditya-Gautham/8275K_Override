@@ -7,6 +7,7 @@
 #include "cascade/manual_control.hpp"
 #include "cascade/return_home.hpp"
 #include "cascade/height_release.hpp"
+#include "cascade/toggle_color.hpp"
 
 // Active robot subsystem; namespace/API retained to avoid changing cascade behavior.
 namespace cascade_bringup {
@@ -17,8 +18,13 @@ struct Diagnostics {
     double rawInputDegrees = cascade_estimation::unavailable;
     double relativeOutputDegrees = cascade_estimation::unavailable;
     bool rawInputValid = false;
+    cascade_home::BottomContact bottomContact = cascade_home::BottomContact::Unavailable;
+    toggle_color::Color toggleObserved = toggle_color::Color::Unknown;
+    toggle_color::Phase togglePhase = toggle_color::Phase::Idle;
+    double toggleHueDeg = cascade_estimation::unavailable;
+    double toggleSaturation = cascade_estimation::unavailable;
+    int toggleProximity = -1;
     cascade_home::State returnHome;
-    bool returnHomeQuick = false; // Read-only phase label; not a second motion request.
     cascade_home::State autonomousHeight;
     double autonomousTargetIn = cascade_estimation::unavailable;
     bool autonomousStartRejected = false;
@@ -29,6 +35,7 @@ struct Diagnostics {
 void initialize(); // Assume fully down; reset P10 position once, then reference the estimator.
 void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnHomeRequest = false);
 bool returnHomeActive(); // Atomic driver snapshot; no callback-owned mutex.
+bool runBreakawayTest(); // Field-autonomous only; sampler owns ramp and PID commands.
 struct HeightMoveOptions {
     double minVoltage = 0;  // Volts, magnitude while moving; never applied to a stop.
     double maxVoltage = 12; // Volts, per-request ceiling (not a requested speed).

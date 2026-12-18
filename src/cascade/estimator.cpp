@@ -28,6 +28,19 @@ void Estimator::update(const Inputs& input) {
                            config_.inchesPerExternalRevolution > 0 &&
                            std::isfinite(config_.slackDegrees) && config_.slackDegrees >= 0 &&
                            std::isfinite(config_.extensionCompensationIn) && config_.extensionCompensationIn >= 0 &&
+                           std::isfinite(config_.compensationTransitionDegrees) &&
+                           config_.compensationTransitionDegrees >= 0 &&
+                           (config_.extensionCompensationIn == 0 ||
+                            config_.compensationTransitionDegrees / 360 * config_.inchesPerExternalRevolution >
+                                config_.extensionCompensationIn) &&
+                           std::isfinite(config_.compensationReductionIn) && config_.compensationReductionIn >= 0 &&
+                           config_.compensationReductionIn <= config_.extensionCompensationIn &&
+                           std::isfinite(config_.compensationReductionFullDegrees) &&
+                           config_.compensationReductionFullDegrees >= 0 &&
+                           (config_.compensationReductionIn == 0 ||
+                            (config_.compensationReductionFullDegrees > 0 &&
+                             config_.compensationReductionIn * config_.compensationTransitionDegrees <=
+                                 config_.extensionCompensationIn * config_.compensationReductionFullDegrees)) &&
                            (config_.externalSign == 1 || config_.externalSign == -1);
     state_.extensionValid = state_.heightValid = state_.speedValid = false;
     state_.extensionIn = state_.heightIn = state_.speedIps = unavailable;
@@ -68,14 +81,21 @@ void Estimator::update(const Inputs& input) {
     // reversals retrace this gap instead of restarting a fresh slack allowance.
     const double nextSlack = std::clamp(slackPosition_ + delta, 0.0, config_.slackDegrees);
     effectiveDegrees_ += delta - (nextSlack - slackPosition_);
-    if (!config_.allowNegativeExtension) effectiveDegrees_ = std::max(0.0, effectiveDegrees_);
     slackPosition_ = nextSlack;
     state_.extensionIn = effectiveDegrees_ / 360 * config_.inchesPerExternalRevolution;
-    // Keep bottom at zero extension; subtract the string-slack/mechanical-play allowance above it.
-    // Do not add a new dead zone at each direction change. Negative debug travel
-    // remains signed and uncompensated.
-    if (state_.extensionIn >= 0)
-        state_.extensionIn = std::max(0.0, state_.extensionIn - config_.extensionCompensationIn);
+    // Connect the startup point to the calibrated upper line instead of
+    // flattening the first part of travel. The same slope extends below
+    // startup when signed debugging is enabled; no encoder motion is hidden.
+    if (config_.extensionCompensationIn > 0) {
+        const double fraction = std::min(1.0, effectiveDegrees_ / config_.compensationTransitionDegrees);
+        state_.extensionIn -= fraction * config_.extensionCompensationIn;
+    }
+    if (config_.compensationReductionIn > 0) {
+        // This is a position-dependent adjustment, not accumulated travel.
+        const double fraction = std::clamp(effectiveDegrees_ / config_.compensationReductionFullDegrees, 0.0, 1.0);
+        state_.extensionIn += fraction * config_.compensationReductionIn;
+    }
+    if (!config_.allowNegativeExtension) state_.extensionIn = std::max(0.0, state_.extensionIn);
     state_.extensionValid = true;
     state_.lastValidExtensionIn = state_.extensionIn;
     state_.lastValidExtensionMs = input.timestampMs;

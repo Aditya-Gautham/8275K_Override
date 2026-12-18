@@ -3,9 +3,12 @@
 #include "robot/mode.hpp"
 
 namespace robot::subsystems {
-Claw::Claw(ClawConfig config) : config_(config), valve_(config.port, config.closedValue) {}
+Claw::Claw(ClawConfig config) : config_(config) {
+    if (config.enabled) valve_.emplace(config.port, config.closedValue);
+}
 
 void Claw::initialize() {
+    if (!config_.enabled) return;
     if (initialized_.exchange(true)) return;
     close();
     if (!pros::c::task_create(outputTask, this, TASK_PRIORITY_DEFAULT,
@@ -18,7 +21,7 @@ std::uint32_t Claw::nextRevision(std::uint32_t value) {
 }
 bool Claw::callerOwnsCommands() const {
     const auto owner = driverTask_.load();
-    return !owner || owner == pros::c::task_get_current();
+    return config_.enabled && (!owner || owner == pros::c::task_get_current());
 }
 void Claw::command(ClawPosition position) {
     auto previous = intent_.load();
@@ -104,6 +107,7 @@ bool Claw::updateDriverInput(bool enabled, bool bHeld) {
     } while (true);
 }
 std::uint32_t Claw::armAutomaticRelease() {
+    if (!config_.enabled) return 0;
     if (!robot::autonomousEnabled() || driverTask_.load()) return 0;
     cancelScheduled(); // This newer height event supersedes an older timed action.
     auto previous = intent_.load();
@@ -161,6 +165,7 @@ void Claw::cancelAutomaticRelease() {
     }
 }
 void Claw::serviceOutput() {
+    if (!valve_) return;
     auto command = intent_.load();
     if (command & (armedBit | automaticBit)) {
         // Recheck at the sole hardware writer, not merely when the sampler
@@ -179,7 +184,7 @@ void Claw::serviceOutput() {
     if (intent_.load() != command) return;
     const auto position = (command & openBit) ? ClawPosition::Open : ClawPosition::Closed;
     if (position != appliedPosition_) {
-        if (valve_.set_value(position == ClawPosition::Closed ? config_.closedValue : !config_.closedValue) != 1)
+        if (valve_->set_value(position == ClawPosition::Closed ? config_.closedValue : !config_.closedValue) != 1)
             return;
         appliedPosition_ = position;
     }

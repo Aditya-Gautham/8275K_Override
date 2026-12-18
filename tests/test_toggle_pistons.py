@@ -30,18 +30,17 @@ class TogglePistonsTests(unittest.TestCase):
         prematch = source.split("void competition_initialize() {", 1)[1].split("void autonomous()", 1)[0]
         self.assertIn("togglePistons.raise()", prematch)
         auton = source.split("void autonomous() {", 1)[1].split("void opcontrol()", 1)[0]
-        self.assertLess(auton.index("if (!robot::autonomousEnabled()) return;"), auton.index("togglePistons.deploy()"))
-        self.assertLess(auton.index("togglePistons.deploy()"), auton.index("cancelRoutine()"))
-        self.assertLess(auton.index("togglePistons.deploy()"), auton.index("runRoutine("))
+        self.assertLess(auton.index("if (!robot::autonomousEnabled()) return;"), auton.index("runAutonomousRoutine("))
+        route = source.split("void runAutonomousRoutine(int index) {", 1)[1].split("void testAutonTask", 1)[0]
+        self.assertLess(route.index("if (!robot::autonomousEnabled()) return;"), route.index("togglePistons.deploy()"))
+        self.assertLess(route.index("togglePistons.deploy()"), route.index("cancelRoutine()"))
+        self.assertLess(route.index("togglePistons.deploy()"), route.index("runRoutine("))
         driver = source.split("void opcontrol() {", 1)[1]
-        self.assertIn("togglePistons.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1)", driver)
-        self.assertLess(driver.index("togglePistons.beginDriverControl"), driver.index("while (driverEnabled())"))
-        self.assertIn("togglePistons.updateDriverInput(driverEnabled(),", driver)
-        for call in ("togglePistons.raise()", "togglePistons.deploy()", "togglePistons.initialize()"):
-            self.assertNotIn(call, driver)
+        self.assertNotIn("togglePistons.", driver) # G remains available only outside driver control.
         stop = source.split("void stopAll()", 1)[1].split("bool driverEnabled()", 1)[0]
         self.assertNotIn("togglePistons", stop)
-        self.assertNotIn("togglePistons", (ROOT / "src/autons.cpp").read_text())
+        # Routes may explicitly raise/deploy G, but must not repeat startup.
+        self.assertNotIn("togglePistons.initialize()", (ROOT / "src/autons.cpp").read_text())
         header = (ROOT / "include/main.h").read_text()
         self.assertIn('#include "subsystems/toggle_pistons.hpp"', header)
         self.assertIn("extern robot::subsystems::TogglePistons togglePistons;", header)

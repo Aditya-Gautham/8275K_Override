@@ -10,8 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 class CascadeVoltageLimitsTests(unittest.TestCase):
     def test_real_request_functions(self):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
-        request = adapter[adapter.index("namespace {\nbool startHeightRequest("):
-                          adapter.index("ReleaseStatus clawReleaseStatus()")]
+        gate = adapter[adapter.index("bool heightEnabled("):
+                       adapter.index("cascade_home::State breakawayHeightState()")]
+        publish = adapter[adapter.index("namespace {\nbool startHeightRequest("):
+                          adapter.index("bool runBreakawayTest()")]
+        calls = adapter[adapter.index("bool startMoveToHeight("):
+                        adapter.index("ReleaseStatus clawReleaseStatus()")]
+        request = gate + publish + calls
         blocking = adapter[adapter.index("bool moveToHeight("):adapter.index("void stop()")]
         harness = (ROOT / "tests/cascade_voltage_request_tests.cpp").read_text()
         source = harness.replace("// ACTUAL_REQUEST_IMPLEMENTATION", request).replace(
@@ -33,7 +38,7 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
             self.assertLess(publish.index(field), publish.index("heightPending.store(true)"))
         health = adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("bool waitForHeight()")]
         self.assertNotIn("heightStartRejected", health) # Rejected attempts cannot poison an accepted request.
-        self.assertIn("cascade_home::PidController returnHome(returnHomeConfig)", adapter)
+        self.assertIn("cascade_home::SwitchReturnController returnHome(switchReturnConfig)", adapter)
 
     def test_replaced_waiter_cannot_cancel_new_request(self):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()

@@ -83,9 +83,10 @@ class MotionTests(unittest.TestCase):
 
     def test_autonomous_cascade_lift_ownership(self):
         adapter=(ROOT/"src/subsystems/cascade.cpp").read_text()
-        wait=adapter[adapter.index("bool startHeightRequest("):adapter.index("void stop()")]
-        start=adapter[adapter.index("bool startHeightRequest("):adapter.index("ReleaseStatus clawReleaseStatus()")]
-        self.assertIn("!autonomousEnabled()",wait)
+        wait=adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("void stop()")]
+        start=adapter[adapter.index("bool startHeightRequest("):adapter.index("bool runBreakawayTest()")]
+        start+=adapter[adapter.index("bool startMoveToHeight("):adapter.index("ReleaseStatus clawReleaseStatus()")]
+        self.assertIn("return autonomousEnabled() &&",wait)
         self.assertIn("heightEpoch.load() == token",wait)
         self.assertIn("cascade_home::Phase::Completed",wait)
         self.assertIn("heightEpoch.compare_exchange_strong",wait)
@@ -93,12 +94,13 @@ class MotionTests(unittest.TestCase):
             self.assertNotIn(forbidden,wait)
         sample=adapter[adapter.index("void sample()"):adapter.index("void sampleTask()")]
         self.assertIn("auto config = autonomousHeightConfig",sample)
-        self.assertIn("config.targetHeightIn = requestedHeight.load()",sample)
+        self.assertIn("config.targetHeightIn = std::max(bottomHeightIn, double(requestedHeight.load()))",sample)
         self.assertIn("raiseMv > 0) config.raiseMv = raiseMv",sample)
         self.assertIn("raiseMv < 0 || raiseMv > 12000",start)
         self.assertIn("return startMoveToHeight(floorHeightIn, timeoutMs, 12000);",start)
-        self.assertIn("autonomousEnabled() && activeHeightEpoch == heightEpoch.load()",sample)
-        self.assertLess(sample.index("apply(diagnostics.control)"),sample.index("heightPhase.store"))
+        self.assertIn("heightEnabled(activeKind) && activeHeightEpoch == heightEpoch.load()",sample)
+        self.assertLess(sample.index("apply(diagnostics.control)"),
+                        sample.index("heightPhase.store"))
         stop=adapter[adapter.index("void stop()"):adapter.index("Diagnostics status()")]
         self.assertIn("heightEpoch.fetch_add(1)",stop)
         self.assertNotIn("mutex.take",stop)
@@ -106,7 +108,8 @@ class MotionTests(unittest.TestCase):
         self.assertNotIn("mutex.take",driver)
         self.assertNotIn("apply(",driver)
         self.assertEqual(adapter.count("motors[i].move_voltage"),1)
-        self.assertIn("uint32_t(input.timestampMs - manualUpdated.load()) <= 50",sample)
+        self.assertNotIn("motors[i].move_velocity",adapter)
+        self.assertIn("uint32_t(pros::millis() - lastDriverInputMs) <= 50",sample)
         self.assertIn("if (observedEpoch != epoch)",sample)
         self.assertLess(sample.index("autonomousHeight.cancel(); autonomousLower.cancel(); returnHome.cancel(); control.stop();"),
                         sample.index("heightPending.exchange(false)"))
