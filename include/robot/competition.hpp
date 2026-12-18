@@ -12,7 +12,7 @@
 //   "Skills"     "Prog Skills"    "None"
 //   "Cascade Breakaway"  (bench only; competition switch required, no chassis motion)
 //
-inline constexpr const char* COMP_AUTON = "Turn 180 CW"; // confirming the spin-measured pod offsets; set back when done (was "None")
+inline constexpr const char* COMP_AUTON = "Solo AWP"; // match default; "Pod Offset Spin" / "Turn 180 CW" re-check the pods
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.

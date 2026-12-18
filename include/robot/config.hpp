@@ -95,8 +95,10 @@ inline constexpr float VERTICAL_POD_OFFSET = 0.0f; // X: on the rotation center 
 inline constexpr float VERTICAL_POD_Y = -1.875f;     // Y: behind, mounting reference only
 inline constexpr float HORIZONTAL_POD_OFFSET = 4.56f; // Y: forward (measured by spin)
 
-// Measured mounts are ready for read-only testing, not autonomous navigation.
-inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = false;
+// true: pod offsets accepted for autonomous navigation (spin-measured
+// 2026-12-18, see above). false blocks every chassis motion except the
+// in-place calibration benchmarks.
+inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = true;
 // Start read-only raw tracking/display, NOT acceptance of geometry or
 // permission to run match/Skills navigation routines. Never launches motion.
 inline constexpr bool ODOMETRY_CALIBRATION_ENABLED = true;

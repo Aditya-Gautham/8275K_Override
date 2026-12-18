@@ -26,8 +26,8 @@ class CalibrationBenchmarkTests(unittest.TestCase):
         self.assertLess(run.index("routine.run();"), run.index("robot::setCalibrationRun(false);"))
         cancel = routes.split("void cancelRoutine() {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("robot::setCalibrationRun(false);", cancel)
-        # the geometry itself stays unvalidated until someone decides otherwise
-        self.assertIn("ODOMETRY_GEOMETRY_VALIDATED = false", (ROOT / "include/robot/config.hpp").read_text())
+        # wall sensors are a separate decision and stay off until their mounts are checked
+        self.assertIn("WALL_GEOMETRY_VALIDATED = false", (ROOT / "include/robot/config.hpp").read_text())
 
 
 class PodSpinTests(unittest.TestCase):

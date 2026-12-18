@@ -11,10 +11,10 @@ int main() {
     assert(cfg::RIGHT_TRACKING_MOTOR_PORTS[0] == 11 && cfg::RIGHT_TRACKING_MOTOR_PORTS[1] == 15);
     assert(cfg::VERTICAL_POD_OFFSET == 0.0f && cfg::VERTICAL_POD_Y == -1.875f);
     assert(cfg::HORIZONTAL_POD_OFFSET == 4.56f); // Pod Offset Spin, 2026-12-18
-    assert(!robot::odometryConfigured() && !robot::wallResetsConfigured());
+    assert(robot::odometryConfigured() && !robot::wallResetsConfigured()); // pods accepted, wall sensors not yet
     assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE);
     assert(robot::odometryInputsConfigured() && robot::odometryCalibrationConfigured());
-    assert(!cfg::ODOMETRY_GEOMETRY_VALIDATED && cfg::ODOMETRY_CALIBRATION_ENABLED);
+    assert(cfg::ODOMETRY_GEOMETRY_VALIDATED && cfg::ODOMETRY_CALIBRATION_ENABLED);
     assert(!cfg::WALL_GEOMETRY_VALIDATED);
     for (const auto& sensor : cfg::DISTANCE_SENSORS) assert(sensor.port == 0);
     assert(cascade_bringup::validPorts());
