@@ -9,8 +9,8 @@ int main() {
     assert(cfg::IMU_PORT == 9 && cfg::VERTICAL_POD_PORT == 12 && cfg::HORIZONTAL_POD_PORT == 18);
     assert(cfg::LEFT_TRACKING_MOTOR_PORTS[0] == -14 && cfg::LEFT_TRACKING_MOTOR_PORTS[1] == -17);
     assert(cfg::RIGHT_TRACKING_MOTOR_PORTS[0] == 11 && cfg::RIGHT_TRACKING_MOTOR_PORTS[1] == 15);
-    assert(cfg::VERTICAL_POD_OFFSET == -0.50f && cfg::VERTICAL_POD_Y == -1.875f);
-    assert(cfg::HORIZONTAL_POD_OFFSET == 4.25f);
+    assert(cfg::VERTICAL_POD_OFFSET == 0.0f && cfg::VERTICAL_POD_Y == -1.875f);
+    assert(cfg::HORIZONTAL_POD_OFFSET == 4.56f); // Pod Offset Spin, 2026-12-18
     assert(!robot::odometryConfigured() && !robot::wallResetsConfigured());
     assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE);
     assert(robot::odometryInputsConfigured() && robot::odometryCalibrationConfigured());

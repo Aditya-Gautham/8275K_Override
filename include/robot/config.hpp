@@ -89,9 +89,11 @@ inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 // about (0, 0). If it ends at (x, y), the true values are
 //   VERTICAL_POD_OFFSET - x/2   and   HORIZONTAL_POD_OFFSET - y/2
 // (holds for any sign convention; average three runs, end heading near 180).
-inline constexpr float VERTICAL_POD_OFFSET = -0.50f; // X: left
+// 2026-12-18 Pod Offset Spin x2 on the rebuilt robot: (359 deg: 0.00, +4.52)
+// and (361 deg: +0.01, +4.60). Tape-measured mounts were -0.50 / +4.25.
+inline constexpr float VERTICAL_POD_OFFSET = 0.0f; // X: on the rotation center line (measured by spin)
 inline constexpr float VERTICAL_POD_Y = -1.875f;     // Y: behind, mounting reference only
-inline constexpr float HORIZONTAL_POD_OFFSET = 4.25f; // Y: forward
+inline constexpr float HORIZONTAL_POD_OFFSET = 4.56f; // Y: forward (measured by spin)
 
 // Measured mounts are ready for read-only testing, not autonomous navigation.
 inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = false;

@@ -26,9 +26,13 @@ int main() {
     // including intermediate angles where a 360-degree check can hide error.
     // Devices menu reading, independent of the configured gain under test.
     constexpr double rawTurn = 357.0;
+    // A wheel `offset` from the rotation center rolls -offset * angle in a pure
+    // spin; use the configured offsets so the test follows config.hpp.
+    const float verticalArc = cfg::VERTICAL_POD_OFFSET * float(M_PI_2);
+    const float horizontalArc = cfg::HORIZONTAL_POD_OFFSET * float(M_PI_2);
     for (int step=1; step<=5; ++step) {
-        vertical.inches += .5f * float(M_PI_2);
-        horizontal.inches -= 4.25f * float(M_PI_2);
+        vertical.inches -= verticalArc;
+        horizontal.inches -= horizontalArc;
         imu.degrees = rawTurn * step / 4;
         lemlib::update();
         expect(4,10,90.f*step);
@@ -38,14 +42,14 @@ int main() {
     lemlib::update();
     expect(10,10,450);
     assert(std::abs(lemlib::getPose().y-14) < .001);
-    vertical.inches -= .5f * float(M_PI_2);
-    horizontal.inches += 4.25f * float(M_PI_2);
+    vertical.inches += verticalArc;
+    horizontal.inches += horizontalArc;
     imu.degrees = rawTurn;
     lemlib::update();
     expect(10,10,360);
     for (int step=3; step>=-4; --step) {
-        vertical.inches -= .5f * float(M_PI_2);
-        horizontal.inches += 4.25f * float(M_PI_2);
+        vertical.inches += verticalArc;
+        horizontal.inches += horizontalArc;
         imu.degrees = rawTurn * step / 4;
         lemlib::update();
         expect(10,10,90.f*step);
