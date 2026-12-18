@@ -13,6 +13,7 @@ struct Sample {
     uint32_t timeMs = 0, rotationReadMs = 0, diagMs = 0;
     int mode = 0; // 0 disabled, 1 driver, 2 autonomous
     cascade_home::Phase driverHome = cascade_home::Phase::Idle;
+    cascade_home::BottomContact bottomContact = cascade_home::BottomContact::Unavailable;
     cascade_breakaway::State breakaway;
     int logicalCommandMv = 0;
     float height = unknown, speed = unknown, rawDegrees = unknown, relativeDegrees = unknown;

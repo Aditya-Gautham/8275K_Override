@@ -24,6 +24,7 @@ inline bool autonomous = true, driver = false;
 inline bool rotationConnected = true, rotationValid = true;
 inline int missingMotorPort = 0;
 inline std::int32_t rotationPosition = 0;
+inline std::int32_t bottomInput = 0; // Normally open.
 inline bool opticalInstalled = false;
 inline int opticalPort = 0;
 inline double opticalHue = 55.;
@@ -36,6 +37,12 @@ inline cascade_capture::Sample lastSample;
 }
 
 namespace pros {
+namespace adi {
+struct DigitalIn {
+    explicit DigitalIn(std::uint8_t port) { assert(port == 'H'); }
+    std::int32_t get_value() const { return fixture::bottomInput; }
+};
+}
 enum class MotorGears { green, red, blue };
 enum class MotorBrake { coast, brake, hold, invalid };
 enum class MotorUnits { degrees, rotations };
@@ -171,6 +178,13 @@ void assertMotorCommand(int logicalVoltage) {
         assert(cascade_bringup::motors[i].voltage == expected);
     }
 }
+void assertHalfMotorDown() {
+    const std::array<int, 3> expected {0, 0, 12000}; // P20 reverses the logical down command.
+    assert(status().control.commandMv == expected);
+    assert(fixture::lastSample.commandMv == expected);
+    assert(fixture::lastSample.logicalCommandMv == -12000);
+    for (unsigned i = 0; i < 3; ++i) assert(motors[i].voltage == expected[i]);
+}
 void assertCommand(int logicalVoltage) {
     assert(status().autonomousHeight.commandMv == logicalVoltage);
     assertMotorCommand(logicalVoltage);
@@ -179,9 +193,7 @@ void assertStopped() {
     for (const auto& motor : cascade_bringup::motors) assert(motor.voltage == 0);
 }
 void assertBrake(pros::MotorBrake mode) {
-    for (const auto& motor : cascade_bringup::motors) {
-        assert(motor.mode == mode && motor.modeAtOutput == mode);
-    }
+    for (const auto& motor : motors) assert(motor.mode == mode && motor.modeAtOutput == mode);
 }
 unsigned openWrites() {
     unsigned count = 0;
@@ -634,7 +646,7 @@ void legacyBelowFloor() {
     assertStopped();
 }
 
-void driverY() {
+void driverHomeButton() {
     boot(15);
     fixture::autonomous = false;
     fixture::driver = true;
@@ -642,30 +654,50 @@ void driverY() {
     updateDriverInputs({true, false, false}, true);
     tick();
     assert(returnHomeActive());
-    assert(status().returnHome.commandMv == -10200); // 8.5 in of error; not fixed at 12 V.
-    assertMotorCommand(-10200);
+    assert(status().returnHome.commandMv == -11000);
+    assertMotorCommand(-11000);
     assertBrake(pros::MotorBrake::hold);
     assert(fixture::lastSample.driverHome == Phase::Running);
-    assert(fixture::lastSample.logicalCommandMv == -10200);
+    assert(fixture::lastSample.logicalCommandMv == -11000);
     updateDriverInputs({true, false, false});
     at(8, 30);
     updateDriverInputs({true, false, false});
     fixture::rotationPosition = 20000; // +200°, inside the old false-bottom plateau.
     tick();
-    assert(status().encoder.heightIn > bottomHeightIn + returnHomeConfig.toleranceIn);
     assert(returnHomeActive());
+    assertMotorCommand(-11000);
     updateDriverInputs({true, false, false});
     fixture::rotationPosition = 4000; // +40° was inside the previous band; now it is outside.
     tick();
     assert(returnHomeActive());
     updateDriverInputs({true, false, false});
     at(bottomHeightIn + 0.2);
+    assert(returnHomeActive()); // The old encoder stop band is no longer completion.
+    assertMotorCommand(-11000); // No taper when approaching the switch.
+    assert(status().bottomContact == cascade_home::BottomContact::Open);
+    fixture::bottomInput = 1;
+    tick();
+    assert(returnHomeActive());
+    assertMotorCommand(-8000);
+    assert(fixture::lastSample.logicalCommandMv == -8000);
+    assert(fixture::lastSample.bottomContact == cascade_home::BottomContact::Pressed);
+    for (int i = 1; i <= 19; ++i) {
+        fixture::bottomInput = i == 5 ? 0 : 1; // Open/reclose cannot shift the deadline.
+        updateDriverInputs({true, false, false});
+        tick();
+        assertMotorCommand(-8000);
+    }
+    tick(9);
+    assertMotorCommand(-8000); // Still on 199 ms after first contact.
+    tick(1);
     assert(!returnHomeActive());
     assert(status().returnHome.phase == Phase::Completed);
     assert(fixture::lastSample.driverHome == Phase::Completed);
+    assert(fixture::lastSample.bottomContact == cascade_home::BottomContact::Pressed);
     assertStopped();
     assertBrake(pros::MotorBrake::hold);
     assert(openWrites() == 0);
+    fixture::bottomInput = 0; // Bounce/release cannot restart a latched stop.
     at(8);
     assertStopped(); // Rebound after completion does not restart the motion.
     updateDriverInputs({true, false, false}, true);
@@ -684,7 +716,7 @@ void driverY() {
     assertStopped();
 }
 
-void driverYFault(bool missingRotation) {
+void driverHomeFault(bool missingRotation) {
     boot();
     fixture::autonomous = false;
     fixture::driver = true;
@@ -696,6 +728,132 @@ void driverYFault(bool missingRotation) {
     tick();
     assert(!returnHomeActive());
     assert(status().returnHome.phase == Phase::SensorFault);
+    assertStopped();
+}
+
+void driverSwitch(std::string_view scenario) {
+    const bool alreadyDown = scenario == "driver_switch_already_down";
+    const bool openFault = scenario == "driver_switch_no_contact" || scenario == "driver_switch_timeout";
+    boot(alreadyDown || openFault ? bottomHeightIn : 15.);
+    fixture::autonomous = false;
+    fixture::driver = true;
+    if (alreadyDown) fixture::bottomInput = 1;
+    updateDriverInputs({true, false, false}, true);
+    tick();
+    if (alreadyDown) {
+        assert(status().returnHome.phase == Phase::Completed);
+        assertStopped();
+        return;
+    }
+    assert(returnHomeActive());
+    Phase expected = Phase::BottomSwitchFault;
+    if (scenario == "driver_switch_no_contact") {
+        updateDriverInputs({true, false, false});
+        at(bottomHeightIn - 1.3, 20);
+    } else if (scenario == "driver_switch_timeout") {
+        expected = Phase::TimedOut;
+        for (int i = 0; i < 500; ++i) {
+            updateDriverInputs({true, false, false});
+            tick();
+        }
+    } else {
+        fixture::bottomInput = scenario == "driver_switch_read_error" ? PROS_ERR : 1;
+        tick();
+    }
+    assert(status().returnHome.phase == expected);
+    assert(!returnHomeActive());
+    assertStopped();
+    updateDriverInputs({true, false, true});
+    tick();
+    if (fixture::bottomInput == 1) assertHalfMotorDown();
+    else assertMotorCommand(-12000); // Open/unavailable H does not disable manual movement.
+}
+
+void driverSeatAbort(std::string_view scenario) {
+    boot(bottomHeightIn + .2);
+    fixture::autonomous = false;
+    fixture::driver = true;
+    updateDriverInputs({true, false, false}, true);
+    tick();
+    const auto feed = [](bool up = false) { updateDriverInputs({true, up, false}); tick(); };
+    assertMotorCommand(-11000);
+    if (scenario == "driver_seat_timeout")
+        for (int i = 0; i < 490; ++i) feed(); // 4.9 s of the 5 s total limit elapsed.
+    fixture::bottomInput = 1;
+    feed();
+    assertMotorCommand(-8000);
+    if (scenario == "driver_seat_manual") {
+        feed(true);
+        assert(status().returnHome.phase == Phase::Cancelled);
+        assertMotorCommand(12000);
+        return;
+    }
+    if (scenario == "driver_seat_timeout") {
+        for (int i = 0; i < 9; ++i) feed();
+        assert(status().returnHome.phase == Phase::TimedOut);
+    } else if (scenario == "driver_seat_disabled") {
+        fixture::driver = false;
+        tick();
+        assert(status().returnHome.phase == Phase::Cancelled);
+    } else {
+        fixture::bottomInput = PROS_ERR;
+        feed();
+        assert(status().returnHome.phase == Phase::BottomSwitchFault);
+    }
+    assert(!returnHomeActive());
+    assertStopped();
+}
+
+void driverMotorGroup() {
+    boot();
+    fixture::autonomous = false;
+    fixture::driver = true;
+    auto input = [](bool up, bool down) { updateDriverInputs({true, up, down}); tick(); };
+    input(true, false);
+    assertMotorCommand(12000); // P20 follows on the first tick, even at zero shaft speed.
+    input(false, true);
+    assertMotorCommand(-12000); // All three reverse together.
+    assert(fixture::lastSample.commandMv == status().control.commandMv);
+    input(false, false);
+    assertStopped();
+    fixture::rotationConnected = false;
+    input(false, true);
+    assertMotorCommand(-12000); // No motor needs P6 for manual movement.
+    fixture::driver = false;
+    tick();
+    assertStopped();
+}
+
+void driverBottomManual() {
+    boot(bottomHeightIn + .2);
+    fixture::autonomous = false;
+    fixture::driver = true;
+    auto input = [](bool up, bool down) { updateDriverInputs({true, up, down}); tick(); };
+    input(false, true);
+    assertMotorCommand(-12000);
+    fixture::bottomInput = 1;
+    input(false, true);
+    assertHalfMotorDown();
+    assertBrake(pros::MotorBrake::hold);
+    fixture::bottomInput = 0;
+    input(false, true);
+    assertHalfMotorDown(); // Don't reapply the full group if H bounces.
+    input(true, true);
+    assertStopped();
+    input(false, true);
+    assertHalfMotorDown(); // L2 was never released.
+    input(false, false);
+    assertStopped();
+    input(false, true);
+    assertMotorCommand(-12000);
+    input(false, false);
+    fixture::bottomInput = 1;
+    input(false, true);
+    assertHalfMotorDown(); // Also works if H is pressed before L2.
+    input(true, false);
+    assertMotorCommand(12000); // L1 is unchanged, including with H pressed.
+    fixture::driver = false;
+    tick();
     assertStopped();
 }
 
@@ -719,11 +877,18 @@ void driverColorToggle() {
     assertStopped(); // Exactly 150 cannot start a seek.
     fixture::opticalProximity = 151;
     feed(8);
+    assert(status().bottomContact == cascade_home::BottomContact::Open);
     assert(status().togglePhase == TogglePhase::Seeking && status().toggleObserved == Color::Yellow);
     assert(status().toggleHueDeg == 26. && status().toggleSaturation == .24);
     assert(status().toggleProximity == 151);
     const std::array<int, 3> p20Only {0, 0, 12000};
     assert(status().control.commandMv == p20Only); // Starts with H open and the lift above bottom.
+    fixture::bottomInput = 1;
+    feed();
+    assert(status().control.commandMv == p20Only);
+    fixture::bottomInput = 0;
+    feed();
+    assert(status().control.commandMv == p20Only); // H release does not interrupt a color seek.
     fixture::opticalHue = 359.; // Wrong alliance (red wraps across 0).
     fixture::opticalSaturation = .9;
     feed(250); // Keep seeking beyond the former 1.8 s cutoff.
@@ -838,9 +1003,13 @@ int main(int argc, char** argv) {
     else if (scenario == "stalled_sampler") stalledSampler();
     else if (scenario == "legacy_voltage") legacyVoltage();
     else if (scenario == "legacy_below_floor") legacyBelowFloor();
-    else if (scenario == "driver_y") driverY();
-    else if (scenario == "driver_y_rotation_fault") driverYFault(true);
-    else if (scenario == "driver_y_motor_fault") driverYFault(false);
+    else if (scenario == "driver_b_home") driverHomeButton();
+    else if (scenario == "driver_b_home_rotation_fault") driverHomeFault(true);
+    else if (scenario == "driver_b_home_motor_fault") driverHomeFault(false);
+    else if (scenario.starts_with("driver_switch_")) driverSwitch(scenario);
+    else if (scenario.starts_with("driver_seat_")) driverSeatAbort(scenario);
+    else if (scenario == "driver_motor_group") driverMotorGroup();
+    else if (scenario == "driver_bottom_manual") driverBottomManual();
     else if (scenario == "driver_color_toggle") driverColorToggle();
     else if (scenario == "color_classification") colorClassification();
     else assert(false && "Unknown scenario");

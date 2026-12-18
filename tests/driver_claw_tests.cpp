@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <vector>
+#include "robot/driver_controls.hpp"
 #include "subsystems/claw.hpp"
 #include "subsystems/ratchet_claw.hpp"
 #include "subsystems/toggle_pistons.hpp"
@@ -71,7 +72,6 @@ struct Chassis {
     void cancelAllMotions() {}
     void setBrakeMode(pros::MotorBrake) {}
 } chassis;
-namespace cfg { inline constexpr int JOYSTICK_DEADBAND = 5; }
 // The merged alignment display is optional; this fixture exercises normal driver mode.
 inline constexpr bool DRIVER_SETUP_ALIGNMENT = false;
 inline void driverAlignmentTick(bool = false) {}
@@ -89,10 +89,12 @@ inline void stopTestAuton() {}
 }
 namespace motiontest {
 inline bool prepareDriver() { return fixture::handoffOk; }
-inline void driverArcade(int, int) { ++fixture::driveUpdates; }
+inline void driverArcade(int throttle, int steer) {
+    ++fixture::driveUpdates;
+    const auto& input = fixture::current();
+    assert(throttle == (std::abs(input.throttle) < 7 ? 0 : input.throttle));
+    assert(steer == input.steer);
 }
-namespace cascade_manual {
-struct DriverInputs { bool enabled, positive, negative; };
 }
 namespace cascade_bringup {
 inline void updateDriverInputs(cascade_manual::DriverInputs inputs, bool homePressed = false) {
@@ -127,12 +129,35 @@ void run(std::vector<fixture::Input> inputs, bool handoff = true, unsigned expec
     pros::adi::valveWrites.clear();
     pros::motor_test::commands.clear();
     opcontrol();
+    // Match the simulator's synchronous API against the real driver task
+    // and its production claw adapter on the same input stream.
+    driver_controls::Controller simulated;
+    unsigned homes = 0, raises = 0, lowers = 0;
+    for (unsigned i = 0; i < fixture::snapshots.size(); ++i) {
+        const auto& input = fixture::inputs[i];
+        const bool linked = input.connected == 1 || input.connected == 2;
+        const auto intent = simulated.update({linked, input.throttle, input.steer,
+                                              input.l1, input.l2, input.b, input.r1, input.r2});
+        assert(intent.claw * 12000 == fixture::snapshots[i].voltage);
+        assert(intent.throttle == (linked && std::abs(input.throttle) >= 7 ? input.throttle : 0));
+        assert(intent.steer == (linked ? input.steer : 0));
+        homes += intent.home;
+        raises += intent.raise;
+        lowers += intent.lower;
+    }
+    if (handoff) {
+        assert(homes == fixture::homeStarts && raises == fixture::liftUpUpdates &&
+               lowers == fixture::liftDownUpdates);
+    }
+    const auto idle = simulated.update({});
+    assert(!idle.throttle && !idle.steer && !idle.home && !idle.raise && !idle.lower && !idle.claw);
+    assert(simulated == driver_controls::Controller{});
     assert(!ratchetClaw.intaking() && pros::motor_test::commands.back().calledBrake);
     for (const auto& write : pros::motor_test::commands) {
         assert(write.port == 3);
-        assert(write.voltage == 0 || write.voltage == 12000);
-        assert(write.rpm == 0 || (write.rpm == -12 && write.voltage == 0));
-        assert(write.calledBrake == (write.voltage == 0 && write.rpm == 0));
+        assert(write.voltage == 0 || write.voltage == 12000 || write.voltage == -12000);
+        assert(write.rpm == 0);
+        assert(write.calledBrake == (write.voltage == 0));
     }
     assert(pros::adi::valveWrites.empty()); // Neither H nor G may actuate in driver.
     assert(fixture::homeStarts == expectedHomeStarts);
@@ -140,20 +165,26 @@ void run(std::vector<fixture::Input> inputs, bool handoff = true, unsigned expec
 void expect(unsigned index, bool intaking, bool opening = false) {
     assert(index < fixture::snapshots.size());
     assert(fixture::snapshots[index].intaking == intaking);
-    assert(fixture::snapshots[index].voltage == (intaking ? 12000 : 0));
-    assert(fixture::snapshots[index].rpm == (opening ? -12 : 0));
+    assert(fixture::snapshots[index].voltage == (opening ? -12000 : intaking ? 12000 : 0));
+    assert(fixture::snapshots[index].rpm == 0);
     assert(fixture::snapshots[index].hWrites == 0);
 }
 void testDriverLoop() {
     manualClaw.initialize(); ratchetClaw.initialize(); togglePistons.initialize();
-    run({{}, {.b=true}, {}});
-    for (unsigned i=0; i<3; ++i) expect(i,false); // B is unbound.
+    run({{.throttle=-7,.steer=127},{.throttle=-6,.steer=6},
+         {.throttle=6,.steer=-6},{.l1=true,.l2=true,.throttle=7,.steer=-127}});
+    run({{}, {.y=true}, {}});
+    for (unsigned i=0; i<3; ++i) expect(i,false); // Y is unbound.
 
-    // Y remains independent of the claw: held entry/reconnect is ignored,
+    // B remains independent of the claw: held entry/reconnect is ignored,
     // and each fresh press after a release requests exactly one lift return.
-    run({{.y=true}, {.y=true}, {}, {.y=true}, {.y=true}, {.connected=0,.y=true},
-         {.connected=2,.y=true}, {.connected=2}, {.connected=2,.y=true}}, true, 2);
+    run({{.b=true}, {.b=true}, {}, {.b=true}, {.b=true}, {.connected=0,.b=true},
+         {.connected=2,.b=true}, {.connected=2}, {.connected=2,.b=true}}, true, 2);
     for (unsigned i=0; i<9; ++i) expect(i,false);
+
+    run({{}, {.b=true,.r1=true}, {.b=true}}, true, 1);
+    expect(1,true);
+    expect(2,true);
 
     run({{}, {.r1=true}, {.r1=true}, {}, {.r1=true}});
     expect(0,false);
@@ -283,5 +314,5 @@ void testLegacyScheduledCommands() {
 int main() {
     testDriverLoop();
     testLegacyScheduledCommands();
-    std::puts("Real driver: R1/R2 claw, Y return, inactive B, and mode gates: PASS");
+    std::puts("Real driver: R1/R2 claw, B return, inactive Y, and mode gates: PASS");
 }

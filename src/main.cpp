@@ -12,6 +12,7 @@
 #include "robot/navigation_gate.hpp"
 
 #include "robot/config.hpp"
+#include "robot/driver_controls.hpp"
 #include "robot/distance_odom.hpp"
 #include "robot/screen_ui.hpp"
 #include "robot/motion_runner.hpp"
@@ -30,6 +31,10 @@ robot::subsystems::RatchetClaw ratchetClaw;
 robot::subsystems::TogglePistons togglePistons;
 static_assert(robot::subsystems::TogglePistonsConfig{}.port != robot::subsystems::ClawConfig{}.port,
               "Toggle and claw valves must use separate three-wire ports");
+static_assert(cascade_bringup::bottomSwitchPort != robot::subsystems::TogglePistonsConfig{}.port &&
+              (!cfg::PNEUMATIC_CLAW_ENABLED ||
+               cascade_bringup::bottomSwitchPort != robot::subsystems::ClawConfig{}.port),
+              "The cascade bottom switch must not share a three-wire output");
 static_assert([] {
     for (const auto& sensor : cfg::DISTANCE_SENSORS)
         if (sensor.port && sensor.port == cascade_bringup::toggleOpticalPort) return false;
@@ -210,8 +215,10 @@ lemlib::OdomSensors sensors(cfg::PODS_INSTALLED ? &vertical : &motorTrackLeft,
                             nullptr, nullptr, nullptr, nullptr);
 
 // driver input curves (deadband / min output / expo gain)
-lemlib::ExpoDriveCurve throttleCurve(10, 10, 1.019);
-lemlib::ExpoDriveCurve steerCurve(10, 10, 1.019);
+lemlib::ExpoDriveCurve throttleCurve(drive_bringup::curveDeadband, drive_bringup::curveMinOutput,
+                                    drive_bringup::curveGain);
+lemlib::ExpoDriveCurve steerCurve(drive_bringup::curveDeadband, drive_bringup::curveMinOutput,
+                                 drive_bringup::curveGain);
 
 lemlib::Chassis chassis(drivetrain, linearController, angularController, headingController,
                         linearControllerCurve, angularControllerShort, angularController135,
@@ -287,7 +294,7 @@ void opcontrol() {
     }
     ratchetClaw.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1,
         controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
-    bool homeWasHeld = true; // Require a release before arming Y on driver entry/reconnect.
+    driver_controls::HomeButton home;
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     std::uint32_t wake = pros::millis();
     while (driverEnabled()) {
@@ -299,9 +306,8 @@ void opcontrol() {
         ratchetClaw.updateDriverInput(driverEnabled() && controllerOnline,
             controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1,
             controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
-        const int homeButton = controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y);
-        const bool homePressed = controllerOnline && homeButton == 1 && !homeWasHeld;
-        homeWasHeld = !controllerOnline || homeButton != 0;
+        const int homeButton = controller.get_digital(pros::E_CONTROLLER_DIGITAL_B);
+        const bool homePressed = home.update(controllerOnline, homeButton);
         if (!motionIdle) {
             // Drivetrain handoff does not block the independent claw controls.
             pros::Task::delay_until(&wake, drive_bringup::updateMs);
@@ -317,14 +323,15 @@ void opcontrol() {
             motiontest::driverArcade(0, 0); // Push the robot by hand; no joystick movement.
             driverAlignmentTick();
         } else {
-            int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
-            const int steer = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
-            if (std::abs(throttle) < cfg::JOYSTICK_DEADBAND) throttle = 0;
+            const int leftY = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
+            const int rightX = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
+            const auto [throttle, steer] = driver_controls::drive(leftY, rightX);
             motiontest::driverArcade(throttle, steer); // same LemLib response; serialized ownership
         }
-        const bool liftUp = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) == 1;
-        const bool liftDown = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2) == 1;
-        cascade_bringup::updateDriverInputs({driverEnabled() && controllerOnline, liftUp, liftDown}, homePressed);
+        const int l1 = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1);
+        const int l2 = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2);
+        const auto lift = driver_controls::lift(driverEnabled() && controllerOnline, l1, l2);
+        cascade_bringup::updateDriverInputs(lift, homePressed);
         // No intake/wrist devices, old macros or diagnostic hotkeys.
         pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }

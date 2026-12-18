@@ -3,6 +3,7 @@
 #include "cascade/estimator.hpp"
 #include "cascade/return_home.hpp"
 #include "cascade/home_pid.hpp"
+#include "cascade/home_lqr.hpp"
 #include "cascade/toggle_color.hpp"
 #include "robot/drive_bringup_config.hpp"
 
@@ -16,6 +17,8 @@ inline constexpr std::array<bool, 3> initialReversals {false, true, true};
 inline constexpr std::array<double, 3> motorWatts {11, 11, 5.5};
 inline constexpr unsigned halfMotorIndex = 2; // P20, 5.5 W, 200 RPM.
 static_assert(motorPorts[halfMotorIndex] == 20 && cartridgeRpm[halfMotorIndex] == 200);
+inline constexpr std::uint8_t bottomSwitchPort = 'H';
+inline constexpr bool bottomSwitchPressedHigh = true; // VEX digital switch, normally open
 inline constexpr int toggleOpticalPort = 7; // 0 disables optical hardware and auto motion.
 inline constexpr toggle_color::Config toggleColorConfig {};
 inline constexpr uint32_t toggleOpticalSampleMs = 30;
@@ -23,10 +26,9 @@ inline constexpr int inputGearTeeth = 24;
 inline constexpr int outputGearTeeth = 48;
 inline constexpr double inputRevolutionsPerOutput = double(outputGearTeeth) / inputGearTeeth;
 // P6 and ruler, IMG_1988 fit (checked on IMG_1989), relative to fully-down startup.
-// Preserve the base upper line's slope, but interpolate to 6.5 in at startup zero below the
-// lowest raised IMG_1988 ruler pair. This provisional interpolation exposes
-// motion and drift that the old flat 6.5 in estimate hid.
-inline constexpr double bottomHeightIn = 6.5;
+// Keep the upper ruler fit and blend it to the updated 6.0 in reference at
+// startup zero. Signed travel below zero remains visible for diagnostics.
+inline constexpr double bottomHeightIn = 6.0;
 inline constexpr double inchesPerInputDegree = 0.019684349887186474;
 inline constexpr double engagedHeightInterceptIn = 2.133781634063642;
 inline constexpr double inchesPerInputRevolution = 360.0 * inchesPerInputDegree;
@@ -39,7 +41,7 @@ static_assert(nearBottomInchesPerDegree > 0, "Cascade height must increase with 
 // latest reported 1.25–2 in under-reading for the additional adjustment.
 inline constexpr double compensationReductionIn = 1.075 + 1.25;
 // Widen the ramp so the adjustment never exceeds the original subtraction.
-inline constexpr double compensationReductionFullDegrees = 222.0;
+inline constexpr double compensationReductionFullDegrees = 240.0;
 static_assert(compensationReductionIn <= extensionCompensationIn &&
               compensationReductionIn * nearBottomJoinDegrees <=
                   extensionCompensationIn * compensationReductionFullDegrees,
@@ -49,9 +51,34 @@ inline constexpr cascade_estimation::Config encoderConfig {1, inchesPerInputRevo
                                                           36000, 0, true, extensionCompensationIn,
                                                           nearBottomJoinDegrees, compensationReductionIn,
                                                           compensationReductionFullDegrees};
-// Driver Y: PID can use the full motor voltage range downward, but there is
-// no fixed-voltage phase, voltage floor, or powered upward correction.
-inline constexpr cascade_home::PidConfig returnHomeConfig {
+// Encoder-only Y baseline, retained for host comparison. Fitted descent tau=40.23 ms
+// at 10 ms, with Q=diag(1.15,.0125), R=.004 on the virtual speed request.
+inline constexpr cascade_home::LqrConfig returnHomeConfig {
+    .targetHeightIn = bottomHeightIn,
+    .toleranceIn = 0.35,
+    .kHeight = 14.378789,
+    .kVelocity = 1.064141,
+    .downSpeedsIps = {45.021132, 60.133129, 75.898216},
+};
+static_assert(0 < returnHomeConfig.downSpeedsIps[0] &&
+              returnHomeConfig.downSpeedsIps[0] < returnHomeConfig.downSpeedsIps[1] &&
+              returnHomeConfig.downSpeedsIps[1] < returnHomeConfig.downSpeedsIps[2],
+              "Cascade LQR voltage conversion requires a strictly increasing speed fit");
+inline constexpr cascade_home::SwitchReturnConfig switchReturnConfig {
+    .bottomIn = bottomHeightIn, .downMv = 11000, .seatMv = 8000, .seatMs = 200,
+};
+// Archived switch LQR for host replay or future autonomous work. Driver B
+// uses switchReturnConfig; no competition routine calls this LQR.
+inline constexpr auto switchHomeConfig = [] {
+    auto config = returnHomeConfig;
+    config.kHeight = 18.749858;    // Q = diag(2, .0125), R = .004
+    config.kVelocity = 1.141837;
+    config.homing = {.enabled = true, .marginIn = 1.4, .approachDecelIps2 = 110, .nearBottomDecelIps2 = 2.0,
+                     .lookaheadS = .040, .maxReferenceErrorIn = 1.25, .noProgressMs = 70};
+    return config;
+}();
+// Host comparison against the last tested Y PID; not a second live controller.
+inline constexpr cascade_home::PidConfig driverReturnPidBaseline {
     .targetHeightIn = bottomHeightIn,
     .toleranceIn = 0.35,
     .kP = 1200,
@@ -60,7 +87,7 @@ inline constexpr cascade_home::PidConfig returnHomeConfig {
     .timeoutMs = 5000,
     .descentOnly = true,
 };
-// Keep the characterization routine's upward transfer tuning independent of Y.
+// Keep the characterization routine's upward transfer tuning independent of driver homing.
 inline constexpr cascade_home::PidConfig breakawayTransferConfig {
     .toleranceIn = 0.35,
     .kP = 800,

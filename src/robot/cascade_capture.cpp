@@ -66,7 +66,7 @@ void send(unsigned index, Cursor& cursor) {
         t.add("META|{\"schema\":1,\"name\":\"Cascade Driver Test\",\"simulation\":false,"
               "\"firmware\":\"8275K-cascade-scope %s %s\",\"start_ms\":%u,"
               "\"calibration_valid\":true,\"height_reference\":\"P6 ruler fit with provisional compensation reduction; startup fully down\","
-              "\"controller\":\"manual L1/L2; driver Y descent PID\","
+              "\"controller\":\"B 11 V to H then 8 V for 200 ms; manual L2 P20 only after H\","
               "\"upper_in\":null,\"bottom_in\":%.9g,\"scale_in_per_deg\":%.9g,\"sign\":%.0f,"
               "\"compensation_in\":%.9g,\"compensation_transition_deg\":%.9g,"
               "\"compensation_reduction_in\":%.9g,\"compensation_reduction_full_deg\":%.9g,"
@@ -92,7 +92,7 @@ void send(unsigned index, Cursor& cursor) {
             s.mode==2?"AUTONOMOUS":"DISABLED";
         t.add("SAMPLE|{\"time_ms\":%u,\"t_ms\":%u,\"mode\":%d,\"phase\":\"%s\",\"target_in\":",
               s.timeMs,s.timeMs-start,s.mode,phase);
-        t.number(breakaway?s.breakaway.targetIn:returning?returnHomeConfig.targetHeightIn:unknown);
+        t.number(breakaway?s.breakaway.targetIn:returning?switchReturnConfig.bottomIn:unknown);
         if (breakaway) {
             t.add(",\"breakaway_up_mv\":");t.number(s.breakaway.upMv?s.breakaway.upMv:unknown);
             t.add(",\"breakaway_down_mv\":");t.number(s.breakaway.downMv?s.breakaway.downMv:unknown);
@@ -100,6 +100,8 @@ void send(unsigned index, Cursor& cursor) {
             t.add(",\"breakaway_down_shaft_mv\":");t.number(s.breakaway.downShaftMv?s.breakaway.downShaftMv:unknown);
         }
         if(s.mode==1) t.add(",\"controller_phase\":\"%s\"",cascade_home::phaseName(s.driverHome));
+        t.add(",\"bottom_switch_pressed\":%s", s.bottomContact == cascade_home::BottomContact::Unavailable ?
+              "null" : s.bottomContact == cascade_home::BottomContact::Pressed ? "true" : "false");
         t.add(",\"height_in\":");t.number(s.height);
         t.add(",\"speed_ips\":");t.number(s.speed);t.add(",\"raw_deg\":");t.number(s.rawDegrees);
         t.add(",\"relative_deg\":");t.number(s.relativeDegrees);

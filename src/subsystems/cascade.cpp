@@ -5,6 +5,7 @@
 #include <cmath>
 #include <optional>
 
+#include "pros/adi.hpp"
 #include "pros/device.hpp"
 #include "pros/error.h"
 #include "pros/misc.hpp"
@@ -20,17 +21,18 @@ extern robot::subsystems::Claw manualClaw; // Existing sole owner of valve H.
 
 namespace cascade_bringup {
 namespace {
-// All ports stay positive. The pure controller applies independent voltage signs.
+// All ports stay positive. Output commands apply the individual reversal signs.
 pros::Motor motors[3] {{motorPorts[0], pros::MotorGears::blue},
                        {motorPorts[1], pros::MotorGears::blue},
                        {motorPorts[2], pros::MotorGears::green}};
 pros::Rotation rotation(rotationPort);
+pros::adi::DigitalIn bottomSwitch(bottomSwitchPort);
 std::optional<pros::Optical> toggleOptical;
 toggle_color::Controller colorToggle(toggleColorConfig);
 pros::Mutex mutex;
 pros::Mutex heightRequestMutex; // Protect only request copies/phase publication, never lift travel.
 cascade_manual::Controller control(initialReversals);
-cascade_home::PidController returnHome(returnHomeConfig);
+cascade_home::SwitchReturnController returnHome(switchReturnConfig);
 cascade_home::Controller autonomousHeight(autonomousHeightConfig);
 cascade_home::PidController autonomousLower(scoringLowerConfig);
 // Estimated ceiling inside the characterized mid-travel band, not a physical end stop.
@@ -58,6 +60,7 @@ std::atomic<uint32_t> heightFeedbackAt{0};
 std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Idle};
 unsigned activeHeightEpoch = 0; // sampler-owned
 unsigned observedEpoch = 0; // cancel old controllers even if fresh inputs arrive before this tick
+bool manualHalfOnly = false; // Sampler-owned, latched only for the current L2 hold.
 struct ToggleReading {
     toggle_color::Color color = toggle_color::Color::Unknown;
     double hue = cascade_estimation::unavailable;
@@ -124,8 +127,8 @@ cascade_home::State breakawayHeightState() {
 }
 
 void apply(const cascade_manual::State& state) {
-    // Preserve the legacy scoring-only coast override. Driver Y keeps HOLD,
-    // including when derivative damping temporarily commands zero.
+    // Preserve the scoring-only coast override. All three motors use their
+    // original brake modes outside a scoring return.
     const bool returning = autonomousLower.state().active();
     if (returning != returnCoastActive) {
         for (unsigned i = 0; i < 3; ++i) {
@@ -140,8 +143,7 @@ void apply(const cascade_manual::State& state) {
         returnCoastActive = returning;
     }
     for (unsigned i = 0; i < 3; ++i) {
-        const auto result = state.commandMv[i] == 0 ? motors[i].brake() :
-                                                     motors[i].move_voltage(state.commandMv[i]);
+        const auto result = state.commandMv[i] ? motors[i].move_voltage(state.commandMv[i]) : motors[i].brake();
         commandWriteUs[i] = pros::micros();
         commandWriteOk[i] = result == 1;
     }
@@ -181,11 +183,13 @@ void sample() {
     diagnostics.rawInputDegrees = input.externalDegrees;
     diagnostics.rawInputValid = input.externalValid;
     diagnostics.motorConnected = connected;
+    diagnostics.bottomContact = cascade_home::readBottomContact(bottomSwitch.get_value(), bottomSwitchPressedHigh);
     diagnostics.relativeOutputDegrees = diagnostics.encoder.referenceValid ?
         diagnostics.encoder.externalDegrees / inputRevolutionsPerOutput : cascade_estimation::unavailable;
     const unsigned epoch = heightEpoch.load();
     if (observedEpoch != epoch) {
         observedEpoch = epoch;
+        manualHalfOnly = false;
         colorToggle.update(false, toggle_color::Color::Unknown, false, false,
                            toggle_color::Color::Unknown, false);
         autonomousHeight.cancel(); autonomousLower.cancel(); returnHome.cancel(); control.stop();
@@ -236,6 +240,7 @@ void sample() {
     }
     bool toggleAllowed = false;
     if (request || wasActive) {
+        manualHalfOnly = false;
         const bool enabled = heightEnabled(activeKind) && activeHeightEpoch == heightEpoch.load();
         if (activeKind == HeightKind::Breakaway) {
             const bool allConnected = connected[0] && connected[1] && connected[2];
@@ -262,7 +267,7 @@ void sample() {
     } else {
         const unsigned token = manualEpoch.load();
         // Driver may publish after this tick's encoder timestamp. Compare the
-        // snapshot with a later clock read so a fresh Y edge isn't discarded.
+        // snapshot with a later clock read so a fresh B edge isn't discarded.
         const uint32_t lastDriverInputMs = manualUpdated.load();
         cascade_manual::DriverInputs gated{manualEnabled.load() && token == heightEpoch.load() &&
             robot::driverEnabled() &&
@@ -273,13 +278,24 @@ void sample() {
         const bool homeRequest = homeRequested.exchange(false);
         const bool homeWasActive = returnHome.state().active();
         returnHome.update(input.timestampMs, gated.enabled, gated.positive || gated.negative,
-                          homeRequest, homeFeedback);
+                          homeRequest, homeFeedback, diagnostics.bottomContact);
         control.update(gated);
         if (returnHome.state().active()) control.setVoltage(returnHome.state().commandMv);
+        if (!gated.enabled || !gated.negative) {
+            manualHalfOnly = false;
+        } else if (diagnostics.bottomContact == cascade_home::BottomContact::Pressed) {
+            manualHalfOnly = true;
+        }
         if (token != heightEpoch.load() || !robot::driverEnabled()) {
+            manualHalfOnly = false;
             returnHome.cancel(); control.stop();
         }
         diagnostics.returnHome = returnHome.state(); diagnostics.control = control.state();
+        // Keep P4/P19 stopped for the rest of this L2 hold once H is pressed.
+        // This mask never applies to the B macro, L1, or autonomous commands.
+        if (manualHalfOnly && !gated.positive)
+            for (unsigned i = 0; i < 3; ++i)
+                if (i != halfMotorIndex) diagnostics.control.commandMv[i] = 0;
         toggleAllowed = !DRIVER_SETUP_ALIGNMENT && gated.enabled && robot::driverEnabled() &&
                         token == heightEpoch.load() &&
                         !gated.positive && !gated.negative && !homeRequest && !homeWasActive &&
@@ -333,11 +349,11 @@ void sample() {
         heightRequestMutex.give();
     }
     homeActive.store(returnHome.state().active());
-    diagnostics.returnHomeQuick = returnHome.stage() == cascade_home::PidStage::Quick;
     // Only copy data here. Formatting and USB writes are on the capture task.
     capture.timeMs = input.timestampMs;
     capture.mode = robot::autonomousEnabled() ? 2 : robot::driverEnabled() ? 1 : 0;
     capture.driverHome = diagnostics.returnHome.phase;
+    capture.bottomContact = diagnostics.bottomContact;
     if (activeKind == HeightKind::Breakaway && capture.mode != 1) capture.breakaway = breakaway.state();
     capture.rawDegrees = input.externalValid ? input.externalDegrees : cascade_capture::unknown;
     capture.rotationValid = input.externalValid;
@@ -407,7 +423,7 @@ void initialize() {
     if (initialized) return;
     initialized = true;
     if constexpr (toggleOpticalPort != 0) toggleOptical.emplace(toggleOpticalPort);
-    for (auto& motor : motors) motor.set_brake_mode(pros::MotorBrake::hold); // hold height at zero command
+    for (auto& motor : motors) motor.set_brake_mode(pros::MotorBrake::hold);
     stop();
     estimator.initializeAtBottom(); // start fully down; sampler resets P6 once before referencing
     cascade_capture::initialize(); // Passive recording only: no new input or motion path.
@@ -562,7 +578,7 @@ bool waitForClawRelease() {
 bool heightMotionHealthy() {
     const auto phase = heightPhase.load();
     return autonomousEnabled() && requestedHeightEpoch.load() == heightEpoch.load() &&
-           heightFeedbackHealthy.load() && uint32_t(pros::millis() - heightFeedbackAt.load()) <= returnHomeConfig.maxFeedbackAgeMs &&
+           heightFeedbackHealthy.load() && uint32_t(pros::millis() - heightFeedbackAt.load()) <= scoringLowerConfig.maxFeedbackAgeMs &&
            (heightPending.load() || phase == cascade_home::Phase::Running || phase == cascade_home::Phase::Completed) &&
            // Do not let a stalled sampler's pending/running job appear healthy indefinitely.
            (phase == cascade_home::Phase::Completed ||

@@ -592,7 +592,7 @@
       }
     },
     "upload_options": {
-      "description": "Cascade Breakaway",
+      "description": "Cascade H Home",
       "icon": "pizza",
       "slot": 1,
       "after": "screen"

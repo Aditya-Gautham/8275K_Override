@@ -38,7 +38,7 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
             self.assertLess(publish.index(field), publish.index("heightPending.store(true)"))
         health = adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("bool waitForHeight()")]
         self.assertNotIn("heightStartRejected", health) # Rejected attempts cannot poison an accepted request.
-        self.assertIn("cascade_home::PidController returnHome(returnHomeConfig)", adapter)
+        self.assertIn("cascade_home::SwitchReturnController returnHome(switchReturnConfig)", adapter)
 
     def test_replaced_waiter_cannot_cancel_new_request(self):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()

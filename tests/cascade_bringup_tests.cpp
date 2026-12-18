@@ -93,8 +93,10 @@ void testEncoder() {
 void testMeasuredHeight() {
     namespace cb = cascade_bringup;
     // Compare the unadjusted archived profile against its own video evidence.
-    const double b0 = cb::bottomHeightIn;
+    constexpr double b0 = 6.5; // Actual bottom reference used for the archived ruler run.
     auto archived = cb::encoderConfig;
+    archived.bottomHeightIn = b0;
+    archived.extensionCompensationIn = b0 - cb::engagedHeightInterceptIn;
     archived.compensationReductionIn = 0;
     cascade_estimation::Estimator e(archived);
     e.initializeAtBottom();
@@ -118,7 +120,8 @@ void testMeasuredHeight() {
     assert(e.state().extensionIn < 0 && e.state().heightIn < b0);
     e.update({520, 7000 + 190, true, true, false});
     assert(e.state().externalDegrees == 190 &&
-           std::fabs(e.state().heightIn - (b0 + 190 * cb::nearBottomInchesPerDegree)) < 1e-9);
+           std::fabs(e.state().heightIn - (b0 + 190 * (cb::inchesPerInputDegree -
+                     archived.extensionCompensationIn / archived.compensationTransitionDegrees))) < 1e-9);
     e.update({530, 0, false, false, false});
     assert(!e.state().heightValid && !std::isfinite(e.state().heightIn));
     e.update({540, 7000, true, true, false});
@@ -159,7 +162,7 @@ void testNoFlatBottomBand() {
     assert(std::fabs(e.state().heightIn - (b0 - 40 * cb::nearBottomInchesPerDegree)) < 1e-9);
 
     auto invalidBlend = cb::encoderConfig;
-    invalidBlend.compensationTransitionDegrees = 200; // Would make low-end slope negative.
+    invalidBlend.compensationTransitionDegrees = 160; // Would make low-end slope negative.
     cascade_estimation::Estimator invalid(invalidBlend);
     invalid.initializeAtBottom();
     invalid.update({10, 0, true, true, false});
@@ -186,17 +189,17 @@ void testCompensationReduction() {
     cascade_estimation::Estimator e(cb::encoderConfig);
     e.initializeAtBottom();
     e.update({10, 720, true, true, false});
-    assert(e.state().heightIn == 6.5);
-    e.update({110, 720 + 111, true, true, false});
-    assert(std::fabs(e.state().heightIn - 8.555785509464) < 1e-8);
-    e.update({210, 720 + 222, true, true, false});
-    assert(std::fabs(e.state().heightIn - 10.611571018928) < 1e-8);
+    assert(e.state().heightIn == 6.0);
+    e.update({110, 720 + 120, true, true, false});
+    assert(std::fabs(e.state().heightIn - 8.288124518269) < 1e-8);
+    e.update({210, 720 + 240, true, true, false});
+    assert(std::fabs(e.state().heightIn - 10.576249036538) < 1e-8);
     e.update({310, 720 + 1458.83498975, true, true, false});
     assert(std::fabs(e.state().heightIn - 33.175) < 1e-8);
-    e.update({410, 720 + 222, true, true, false});
-    assert(std::fabs(e.state().heightIn - 10.611571018928) < 1e-8);
+    e.update({410, 720 + 240, true, true, false});
+    assert(std::fabs(e.state().heightIn - 10.576249036538) < 1e-8);
     e.update({510, 720, true, true, false});
-    assert(std::fabs(e.state().heightIn - 6.5) < 1e-9);
+    assert(std::fabs(e.state().heightIn - 6.0) < 1e-9);
 }
 } // namespace
 

@@ -10,18 +10,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DriveBringupTests(unittest.TestCase):
+    def test_startup_relative_odometry(self):
+        with tempfile.TemporaryDirectory(prefix="8275k-startup-odom-") as directory:
+            executable = Path(directory) / "startup-odom"
+            subprocess.run([
+                "clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                "-Itests/odom_fakes", "-Iinclude", "tests/startup_odometry_tests.cpp",
+                "src/lemlib/chassis/odom.cpp", "src/lemlib/pose.cpp", "src/lemlib/util.cpp",
+                "-o", str(executable),
+            ], check=True, cwd=ROOT)
+            subprocess.run([str(executable)], check=True)
+
     def test_controller_cascade_display(self):
         source = (ROOT / "src/robot/screen_ui.cpp").read_text()
         display = source[source.index("void controllerUiTick() {"):
                          source.index("// PREMATCH tab")]
         for field in ("lift.encoder.heightIn", "lift.encoder.externalDegrees"):
             self.assertIn(field, display)
-        for label in ("Height:", "Angle:", "ODOM UNAVAILABLE", "O X%.1f Y%.1f", "O H%+.1fdeg"):
+        for label in ("L%sin A%sdeg", "ODOM UNAVAILABLE", "X%+.2f Y%+.2f in", "Heading %+.1f deg",
+                      "Check IMU P%d", "Check vert P%d", "Check horiz P%d"):
             self.assertIn(label, display)
         for obsolete in ("getDivergence", "AUTON_LIST", "diagResult", "fmod", "remainder", "rawInputDegrees"):
             self.assertNotIn(obsolete, display)
         self.assertIn('"%-20s"', display)
-        self.assertEqual(display.count("UNKNOWN"), 2)
+        self.assertNotIn("millis() / 3000", display)
+        self.assertIn("lemlib::getStartupPose()", display)
+        self.assertNotIn("setPose(", display)
         self.assertIn("chassis.getPose()", display)
         self.assertIn("robot::odometryReady()", display)
         self.assertNotIn("skills_localization", display)
@@ -39,7 +53,7 @@ class DriveBringupTests(unittest.TestCase):
     def test_controller_button_assignments(self):
         source = (ROOT / "src/main.cpp").read_text()
         buttons = re.findall(r"get_digital(?:_new_press)?\s*\(\s*(?:pros::)?E_CONTROLLER_DIGITAL_(\w+)", source)
-        self.assertEqual(set(buttons), {"R1", "R2", "L1", "L2", "A", "X", "Y"})
+        self.assertEqual(set(buttons), {"R1", "R2", "L1", "L2", "A", "X", "B"})
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         self.assertNotIn("captureTask", adapter)
         self.assertNotIn("lift-capture", adapter)
@@ -198,7 +212,7 @@ class DriveBringupTests(unittest.TestCase):
             ], check=True, cwd=ROOT)
             subprocess.run([str(executable)], check=True)
 
-    def test_driver_lift_and_y_return_binding(self):
+    def test_driver_lift_and_b_return_binding(self):
         source = (ROOT / "src/main.cpp").read_text()
         self.assertNotIn("E_CONTROLLER_DIGITAL_DOWN", source)
         self.assertNotIn("homeWasActive", source)
@@ -206,15 +220,18 @@ class DriveBringupTests(unittest.TestCase):
         driver = source[source.index("void opcontrol() {"):]
         self.assertNotIn("clawToggled", driver)
         self.assertNotIn("manualClaw.open()", driver)
-        self.assertIn("bool homeWasHeld = true;", driver)
-        self.assertIn("controllerOnline && homeButton == 1 && !homeWasHeld", driver)
-        self.assertIn("homeWasHeld = !controllerOnline || homeButton != 0", driver)
-        self.assertIn("cascade_bringup::updateDriverInputs({driverEnabled() && controllerOnline, liftUp, liftDown}, homePressed);", driver)
+        self.assertIn("driver_controls::HomeButton home;", driver)
+        self.assertIn("homeButton = controller.get_digital(pros::E_CONTROLLER_DIGITAL_B)", driver)
+        self.assertNotIn("E_CONTROLLER_DIGITAL_Y", driver)
+        self.assertIn("home.update(controllerOnline, homeButton)", driver)
+        self.assertIn("driver_controls::lift(driverEnabled() && controllerOnline, l1, l2)", driver)
+        self.assertIn("cascade_bringup::updateDriverInputs(lift, homePressed);", driver)
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         self.assertIn("returnHome.cancel()", adapter)
         self.assertIn("gated.positive || gated.negative", adapter)
         self.assertIn("control.setVoltage(returnHome.state().commandMv)", adapter)
-        self.assertIn("cascade_home::PidController returnHome(returnHomeConfig)", adapter)
+        self.assertIn("cascade_home::SwitchReturnController returnHome(switchReturnConfig)", adapter)
+        self.assertIn("bottomSwitch.get_value()", adapter)
         self.assertIn("cascade_home::Controller autonomousHeight(autonomousHeightConfig)", adapter)
 
     def test_cascade_home_pid(self):
@@ -248,7 +265,7 @@ class DriveBringupTests(unittest.TestCase):
             subprocess.run([str(executable)], check=True)
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         ui = (ROOT / "src/robot/screen_ui.cpp").read_text()
-        self.assertIn("diagnostics.returnHomeQuick = returnHome.stage() == cascade_home::PidStage::Quick", adapter)
+        self.assertIn("cascade_home::PidController autonomousLower(scoringLowerConfig)", adapter)
         self.assertIn("cascade_home::phaseName(lift.returnHome.phase)", ui)
 
     def test_navigation_and_hardware_configuration(self):

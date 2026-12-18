@@ -11,7 +11,7 @@ int main() {
     assert((cfg::rightPorts == std::array<std::int8_t, 3> {11, 13, 15}));
     assert(cfg::validDrivePorts());
     assert(cfg::throttleDeadband == 7 && cfg::updateMs == 10);
-    assert(cfg::pending::imuPort == 2);
+    assert(cfg::pending::imuPort == 9);
     assert(cfg::pending::horizontalPodPort == 18 && cfg::pending::verticalPodPort == 12);
     assert(cfg::pending::cascadeRotationPort == 6);
     assert((cfg::pending::cascadeMotorPorts == std::array<int, 3> {4, 19, 20}));

@@ -19,6 +19,9 @@ namespace lemlib {
  * @return Pose
  */
 Pose getPose(bool radians = false);
+// Same compensated wheel measurements, relative to the first tracking
+// sample. Field-frame setPose calls never move this diagnostic origin.
+Pose getStartupPose(); // inches, continuous clockwise degrees
 /**
  * @brief Set the Pose of the robot
  *

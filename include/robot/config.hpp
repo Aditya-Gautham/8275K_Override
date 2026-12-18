@@ -61,14 +61,9 @@ inline constexpr float HORIZONTAL_DRIFT = 2; // lemlib: 2 = all omnis, 8 = tract
 // ---------------------------------------------------------------------------
 inline constexpr int IMU_PORT = drive_bringup::pending::imuPort;
 
-// IMU scale calibration. Spin the robot exactly 10 full turns by hand and
-// type in what the IMU reported (PREMATCH tab shows "raw"). Every heading read
-// in the project is multiplied by 3600 / this number, so the error cancels
-// everywhere: odometry, every turn/drive motion, distance odom, Drive Diag.
-// Measured 2026-10-15 on the rebuilt robot: 3570 after 10 clockwise turns
-// (reads 30 deg low, so scale = 3600/3570 = 1.0084). Re-measure after any
-// IMU remount.
-inline constexpr float IMU_DEG_PER_10_TURNS = 3570;
+// P9: the Brain Devices menu showed 357 raw degrees per physical turn.
+// Ten-turn equivalent; the controller already displays the scaled heading.
+inline constexpr float IMU_DEG_PER_10_TURNS = 3570.0f;
 inline constexpr float IMU_SCALE = 3600.0f / IMU_DEG_PER_10_TURNS;
 
 // true: LemLib odometry = vertical + horizontal pods + IMU (normal).
@@ -84,22 +79,18 @@ inline constexpr int VERTICAL_POD_PORT = drive_bringup::pending::verticalPodPort
 inline constexpr int HORIZONTAL_POD_PORT = -drive_bringup::pending::horizontalPodPort; // P18: preserve reversal
 
 inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
-// Offsets are from the drive's CENTER OF ROTATION (midpoint of the wheelbase,
-// midway between the left and right wheel rows), not the frame's center.
-// 2026-10-18: fitted from the in-place turns in a Solo AWP trace (the pose
-// was drifting 2-6 in per turn with the pre-rebuild -0.95 / -0.8). Verify
-// with the Turn 180 CW benchmark: its MOTION line should end near (0, 0);
-// if it ends at (x, y), subtract x/2 from VERTICAL and y/2 from HORIZONTAL.
-// 2026-10-18 Turn 180 CW x3 ended at mean (-0.6, -2.7) with the -0.5 / -3.3
-// guess, so: vertical -0.5 - (-0.6/2) = -0.2, horizontal -3.3 - (-2.7/2) = -1.95.
-inline constexpr float VERTICAL_POD_OFFSET = -0.2; // in, left of tracking center = negative
-inline constexpr float HORIZONTAL_POD_OFFSET = -1.95; // in, behind tracking center = negative
+// Wheel contact points from the rotation center, in inches. +X right,
+// +Y forward (away from the claw). LemLib compensates only the distance
+// perpendicular to each wheel's rolling direction, not the radial distance.
+inline constexpr float VERTICAL_POD_OFFSET = -0.50f; // X: left
+inline constexpr float VERTICAL_POD_Y = -1.875f;     // Y: behind, mounting reference only
+inline constexpr float HORIZONTAL_POD_OFFSET = 4.25f; // Y: forward
 
-// Manual-drive recovery: new IMU port and pod geometry are unconfirmed.
+// Measured mounts are ready for read-only testing, not autonomous navigation.
 inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = false;
 // Start read-only raw tracking/display, NOT acceptance of geometry or
 // permission to run match/Skills navigation routines. Never launches motion.
-inline constexpr bool ODOMETRY_CALIBRATION_ENABLED = false;
+inline constexpr bool ODOMETRY_CALIBRATION_ENABLED = true;
 inline constexpr bool WALL_GEOMETRY_VALIDATED = false;
 
 // ---------------------------------------------------------------------------
@@ -211,7 +202,7 @@ enum class DriveScheme { ARCADE_LEFT, ARCADE_RIGHT, SPLIT_ARCADE, TANK };
 // Current driver loop explicitly preserves split arcade; alternatives are deferred.
 inline constexpr DriveScheme DRIVE_SCHEME = DriveScheme::SPLIT_ARCADE;
 
-inline constexpr int JOYSTICK_DEADBAND = 7; // out of 127, applied to throttle
+inline constexpr int JOYSTICK_DEADBAND = drive_bringup::throttleDeadband; // out of 127, applied to throttle
 
 // SELECT-tab RUN/STOP: run the selected routine without a field (see
 // robot/mode.hpp). OFF for now; flip to true to show the button again.

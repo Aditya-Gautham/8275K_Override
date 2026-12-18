@@ -18,13 +18,13 @@ struct Diagnostics {
     double rawInputDegrees = cascade_estimation::unavailable;
     double relativeOutputDegrees = cascade_estimation::unavailable;
     bool rawInputValid = false;
+    cascade_home::BottomContact bottomContact = cascade_home::BottomContact::Unavailable;
     toggle_color::Color toggleObserved = toggle_color::Color::Unknown;
     toggle_color::Phase togglePhase = toggle_color::Phase::Idle;
     double toggleHueDeg = cascade_estimation::unavailable;
     double toggleSaturation = cascade_estimation::unavailable;
     int toggleProximity = -1;
     cascade_home::State returnHome;
-    bool returnHomeQuick = false; // Read-only phase label; not a second motion request.
     cascade_home::State autonomousHeight;
     double autonomousTargetIn = cascade_estimation::unavailable;
     bool autonomousStartRejected = false;

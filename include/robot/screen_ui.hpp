@@ -26,14 +26,9 @@
  *             DRIVER_SETUP_ALIGNMENT is true. Joysticks and screen RUN/ZERO
  *             are disabled in that mode; existing mechanism buttons remain live.
  *
- * Controller LCD shows cascade height, continuous degrees and raw odometry X/Y/heading.
- * No controller selector/run shortcuts are active. Only L1/L2 control the cascade;
- * B toggles H independently; R1 starts the cascade return and may open H once
- * at request time when there is no simultaneous fresh B press.
- * R2 toggles the paired pneumatic toggles on G (UP/retracted or DOWN/vented).
- * A/X/Y/d-pad remain inactive. Routes dispatch from autonomous(), which the
- * field calls or the SELECT-tab RUN calls when no field is connected (see
- * robot/mode.hpp); default is Elims Opener.
+ * Controller LCD: startup-relative X/Y (inches), continuous clockwise heading
+ * (degrees), and cascade height (L) and unwrapped shaft angle (A). In calibration
+ * mode the origin stays fixed across field pose resets and driver re-entry.
  */
 
 namespace wallloc { struct ResetReport; }

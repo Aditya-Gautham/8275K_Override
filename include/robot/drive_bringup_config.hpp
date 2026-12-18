@@ -36,7 +36,7 @@ static_assert(validDrivePorts(), "Drive ports must be unique valid Smart Ports")
 
 // New hardware inventory; previous geometry remains provisional.
 namespace pending {
-inline constexpr int imuPort = 2; // Legacy placeholder; odometry startup disabled.
+inline constexpr int imuPort = 9;
 inline constexpr int horizontalPodPort = 18;
 inline constexpr int verticalPodPort = 12;
 inline constexpr int cascadeRotationPort = 6;

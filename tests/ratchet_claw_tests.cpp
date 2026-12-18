@@ -11,11 +11,11 @@ namespace robot { bool driverEnabled() { return fixture::driver; } }
 using robot::subsystems::RatchetClaw;
 namespace motors = pros::motor_test;
 
-void expect(const RatchetClaw& claw, bool intaking, int voltage, int rpm = 0) {
+void expect(const RatchetClaw& claw, bool intaking, int voltage) {
     assert(claw.intaking() == intaking);
     assert(motors::voltage() == voltage);
-    assert(motors::velocity() == rpm);
-    assert(motors::commands.back().calledBrake == (voltage == 0 && rpm == 0));
+    assert(motors::velocity() == 0);
+    assert(motors::commands.back().calledBrake == (voltage == 0));
     assert(!motors::brakeWrites.empty());
     assert(motors::brakeWrites.back().mode == pros::MotorBrake::hold);
 }
@@ -28,30 +28,30 @@ void testOpen(RatchetClaw& claw) {
     buttons(true); expect(claw, false, 0); // Held on entry cannot start movement.
     buttons(false);
     buttons(false, true); expect(claw, true, 12000);
-    buttons(true); expect(claw, false, 0, -12); // R2 immediately replaces intake.
+    buttons(true); expect(claw, false, -12000); // R2 immediately replaces intake.
     for (int i = 0; i < 1000; ++i) {
-        buttons(true); expect(claw, false, 0, -12); // No timer or stall cutoff.
+        buttons(true); expect(claw, false, -12000); // No timer or stall cutoff.
     }
-    buttons(true, true); expect(claw, false, 0, -12); // R2 owns opening while held.
+    buttons(true, true); expect(claw, false, -12000); // R2 owns opening while held.
     buttons(false, true); expect(claw, false, 0); // Release stops and holds.
     buttons(false, true); expect(claw, false, 0); // No queued intake press.
     buttons(false);
     buttons(false, true); expect(claw, true, 12000); // Fresh R1 press starts intake.
-    buttons(true); expect(claw, false, 0, -12);
+    buttons(true); expect(claw, false, -12000);
     buttons(false); expect(claw, false, 0); // A short tap does not latch open.
 
-    buttons(true); expect(claw, false, 0, -12);
+    buttons(true); expect(claw, false, -12000);
     motors::installed = false;
     buttons(true); expect(claw, false, 0);
     motors::installed = true;
     buttons(true); expect(claw, false, 0); // Reconnect requires release.
     buttons(false);
-    buttons(true); expect(claw, false, 0, -12);
+    buttons(true); expect(claw, false, -12000);
     buttons(true, false, false); expect(claw, false, 0); // Lost controller link.
     buttons(true); expect(claw, false, 0);
     buttons(false);
 
-    buttons(true, true); expect(claw, false, 0, -12); // R2 wins simultaneous presses.
+    buttons(true, true); expect(claw, false, -12000); // R2 wins simultaneous presses.
     fixture::driver = false;
     buttons(true, true); expect(claw, false, 0);
     fixture::driver = true;
@@ -146,7 +146,7 @@ int main() {
     motors::installed = true;
 
     // A reversed port still maps intake and opening to opposite voltage commands.
-    RatchetClaw reversed({.port = 3, .reversed = true, .intakeVoltageMv = 6500});
+    RatchetClaw reversed({.port = 3, .reversed = true, .intakeVoltageMv = 6500, .openVoltageMv = 8000});
     reversed.initialize();
     assert(motors::constructions.back().port == -3);
     assert(motors::constructions.back().gears == pros::MotorGears::green);
@@ -158,15 +158,16 @@ int main() {
     expect(reversed, false, 0);
 
     reversed.updateDriverInput(true, false, true);
-    expect(reversed, false, 0, -12);
+    expect(reversed, false, -8000);
     assert(motors::commands.back().port == -3);
     reversed.stop();
 
     testOpen(claw);
     for (const auto& write : motors::commands)
-        assert(write.voltage == 0 || write.voltage == 12000 || write.voltage == 6500);
+        assert(write.voltage == 0 || write.voltage == 12000 || write.voltage == 6500 ||
+               write.voltage == -12000 || write.voltage == -8000);
     for (const auto& write : motors::brakeWrites) assert(write.mode == pros::MotorBrake::hold);
     assert(pros::c::createdTasks == tasks); // No dedicated motor-output task.
     assert(pros::adi::valveWrites.size() == valves); // P3 does not touch old ADI H.
-    std::puts("Ratchet claw: P3 green, intake isolation, held -12 RPM release, Hold, and mode gates: PASS");
+    std::puts("Ratchet claw: P3 green, intake isolation, held -12 V release, Hold, and mode gates: PASS");
 }

@@ -18,36 +18,23 @@ void RatchetClaw::stop() {
 
 void RatchetClaw::beginDriverControl(bool intakeHeld, bool openHeld) {
     stop();
-    intakeWasHeld_ = intakeHeld; // A button held during mode entry is not a new press.
-    openNeedsRelease_ = openHeld;
+    buttons_.begin(intakeHeld, openHeld);
 }
 
 void RatchetClaw::updateDriverInput(bool enabled, bool intakeHeld, bool openHeld) {
-    const bool intakePressed = intakeHeld && !intakeWasHeld_;
-    intakeWasHeld_ = intakeHeld;
-    if (!enabled || !robot::driverEnabled() || !connected()) {
-        stop();
-        intakeWasHeld_ = openNeedsRelease_ = true; // Require release after a lost link/device.
-        return;
-    }
-    if (!openHeld) openNeedsRelease_ = false;
+    const bool ready = enabled && robot::driverEnabled() && connected();
     const auto previous = mode_.load();
-    if (openHeld && !openNeedsRelease_) {
-        if (config_.openVelocityRpm <= 0 || config_.openVelocityRpm > drive_bringup::pending::clawMotorRpm) {
-            stop();
-            return;
-        }
-        mode_.store(Mode::Opening); // R2 takes priority and clears the intake latch.
-    } else if (previous == Mode::Opening) {
-        stop(); // Releasing R2 holds immediately; don't resume intake.
+    const auto next = buttons_.update(previous, ready, intakeHeld, openHeld);
+    if (next == Mode::Stopped ||
+        (next == Mode::Opening && (config_.openVoltageMv <= 0 || config_.openVoltageMv > 12000))) {
+        stop();
         return;
-    } else if (intakePressed) {
-        mode_.store(previous == Mode::Intaking ? Mode::Stopped : Mode::Intaking);
     }
+    if (next != previous) mode_.store(next);
 
     if (!robot::driverEnabled()) { stop(); return; }
     const auto mode = mode_.load();
-    if (mode == Mode::Opening) motor_->move_velocity(-config_.openVelocityRpm);
+    if (mode == Mode::Opening) motor_->move_voltage(-config_.openVoltageMv);
     else if (mode == Mode::Intaking) motor_->move_voltage(config_.intakeVoltageMv);
     else stop();
 }

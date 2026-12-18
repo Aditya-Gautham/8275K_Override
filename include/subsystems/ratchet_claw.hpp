@@ -3,14 +3,14 @@
 #include <atomic>
 #include <optional>
 #include "pros/motors.hpp"
-#include "robot/drive_bringup_config.hpp"
+#include "robot/driver_controls.hpp"
 
 namespace robot::subsystems {
 struct RatchetClawConfig {
     int port = drive_bringup::pending::clawMotorPort;
     bool reversed = false; // Provisional: confirm forward intakes on the robot.
     int intakeVoltageMv = 12000;
-    int openVelocityRpm = 12;
+    int openVoltageMv = 12000;
 };
 
 // Driver-only P3 motor owner. Intake latches; opening runs only while commanded.
@@ -25,11 +25,10 @@ class RatchetClaw {
     bool connected();
 
   private:
-    enum class Mode { Stopped, Intaking, Opening };
+    using Mode = driver_controls::ClawMode;
     RatchetClawConfig config_;
     std::optional<pros::Motor> motor_; // No device setup before initialize().
     std::atomic<Mode> mode_ {Mode::Stopped};
-    // Driver-task only. A held button cannot start opening on entry/reconnect.
-    bool intakeWasHeld_ = false, openNeedsRelease_ = false;
+    driver_controls::ClawButtons buttons_; // Edge history is owned by the driver task.
 };
 } // namespace robot::subsystems

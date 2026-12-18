@@ -29,7 +29,7 @@ class DistanceResetNoticeTests(unittest.TestCase):
         self.assertIn("afterY - beforeY", publish)
         tick = source[source.index("void controllerUiTick() {"):source.index("// PREMATCH tab")]
         self.assertNotIn("distanceReset", tick)
-        for retained in ("Height:", "Angle:", "End H:", "End X:", "End Y:"):
+        for retained in ("L%sin A%sdeg", "End H:", "End X:", "End Y:"):
             self.assertIn(retained, tick)
         self.assertNotIn("reportDistanceResetRejections", source)
 

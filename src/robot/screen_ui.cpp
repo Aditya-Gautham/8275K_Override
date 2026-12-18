@@ -9,6 +9,7 @@
 
 #include "autons.h"
 #include "main.h"
+#include "lemlib/chassis/odom.hpp"
 #include "pros/error.h"
 #include "pros/misc.hpp"
 #include "pros/rtos.hpp"
@@ -238,11 +239,10 @@ void holdSelect(bool pressed, int x, int y) {
 }
 
 // ---------------------------------------------------------------------------
-// Cascade + raw odometry LCD rows; display only, no motion or prediction.
+// Startup-relative odometry and cascade LCD; no motion, resets or prediction.
 // ---------------------------------------------------------------------------
 void controllerUiTick() {
-    // One row per 100 ms UI tick; every row has a stable purpose.
-    // Rotation is continuous startup-zeroed degrees, never wrapped to 0-360.
+    // One padded row per 100 ms tick keeps LCD traffic out of the driver loop.
     static int line = 0;
     if (robot::driverEnabled())
         autonPoseReport = false; // Restore normal driver diagnostics.
@@ -255,31 +255,29 @@ void controllerUiTick() {
         line = (line + 1) % 3;
         return;
     }
-    const auto lift = cascade_bringup::status();
     char buf[21];
-    switch (line) {
-        case 0:
-            if (lift.encoder.heightValid && std::isfinite(lift.encoder.heightIn))
-                snprintf(buf, sizeof(buf), "Height: %.2fin", lift.encoder.heightIn);
-            else snprintf(buf, sizeof(buf), "Height: UNKNOWN");
-            break;
-        case 1:
-            if (lift.encoder.referenceValid && std::isfinite(lift.encoder.externalDegrees))
-                snprintf(buf, sizeof(buf), "Angle: %+.1fdeg", lift.encoder.externalDegrees);
-            else snprintf(buf, sizeof(buf), "Angle: UNKNOWN");
-            break;
-        default:
-            {
-                const auto pose = chassis.getPose();
-                if (!robot::odometryReady() || !std::isfinite(pose.x) ||
-                    !std::isfinite(pose.y) || !std::isfinite(pose.theta))
-                    snprintf(buf, sizeof(buf), "ODOM UNAVAILABLE");
-                else if ((pros::millis() / 3000) % 2 == 0)
-                    snprintf(buf, sizeof(buf), "O X%.1f Y%.1f", pose.x, pose.y);
-                else
-                    snprintf(buf, sizeof(buf), "O H%+.1fdeg", pose.theta);
-            }
-            break;
+    if (line == 2) {
+        const auto lift = cascade_bringup::status();
+        char height[9] = "--", angle[10] = "--";
+        if (lift.encoder.heightValid && std::isfinite(lift.encoder.heightIn))
+            snprintf(height, sizeof(height), "%.2f", lift.encoder.heightIn);
+        if (lift.encoder.referenceValid && std::isfinite(lift.encoder.externalDegrees))
+            snprintf(angle, sizeof(angle), "%+.1f", lift.encoder.externalDegrees);
+        snprintf(buf, sizeof(buf), "L%sin A%sdeg", height, angle);
+    } else {
+        // XY and heading belong to the same sample, even during a fast turn.
+        static lemlib::Pose pose(0, 0, 0);
+        if (line == 0)
+            pose = cfg::ODOMETRY_CALIBRATION_ENABLED ? lemlib::getStartupPose() : chassis.getPose();
+        if (!robot::odometryReady() || !std::isfinite(pose.x) || !std::isfinite(pose.y) ||
+            !std::isfinite(pose.theta)) {
+            if (line == 0) snprintf(buf, sizeof(buf), "ODOM UNAVAILABLE");
+            else if (!imu.is_installed()) snprintf(buf, sizeof(buf), "Check IMU P%d", cfg::IMU_PORT);
+            else if (!verticalEnc.is_installed()) snprintf(buf, sizeof(buf), "Check vert P%d", std::abs(cfg::VERTICAL_POD_PORT));
+            else if (!horizontalEnc.is_installed()) snprintf(buf, sizeof(buf), "Check horiz P%d", std::abs(cfg::HORIZONTAL_POD_PORT));
+            else snprintf(buf, sizeof(buf), "Check & restart");
+        } else if (line == 0) snprintf(buf, sizeof(buf), "X%+.2f Y%+.2f in", pose.x, pose.y);
+        else snprintf(buf, sizeof(buf), "Heading %+.1f deg", pose.theta);
     }
     // Pad short readings so previous text/digits cannot remain on the LCD.
     controller.print(line, 0, "%-20s", buf);
@@ -597,11 +595,13 @@ void drawCascade() {
           "Claw P3: intake %s | %s",
           ratchetClaw.intaking() ? "ON" : "OFF",
           ratchetClaw.connected() ? "connected" : "missing");
-    for (unsigned i = 0; i < 3; ++i)
-        label(8, 62 + i * 18, lift.motorConnected[i] ? COL_GOOD : COL_BAD,
-              "P%d  %dRPM  %s  %s  %+.1fV", cascade_bringup::motorPorts[i],
-              cascade_bringup::cartridgeRpm[i], lift.control.reversed[i] ? "REV" : "FWD",
-              lift.motorConnected[i] ? "connected" : "missing", lift.control.commandMv[i] / 1000.0);
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto color = lift.motorConnected[i] ? COL_GOOD : COL_BAD;
+        const auto link = lift.motorConnected[i] ? "connected" : "missing";
+        label(8, 62 + i * 18, color, "P%d  %dRPM  %s  %s  %+.1fV",
+              cascade_bringup::motorPorts[i], cascade_bringup::cartridgeRpm[i],
+              lift.control.reversed[i] ? "REV" : "FWD", link, lift.control.commandMv[i] / 1000.0);
+    }
     auto angle = [](int y, const char* name, double value) {
         if (std::isfinite(value)) label(8, y, COL_TEXT, "%s: %+.1f deg", name, value);
         else label(8, y, COL_WARN, "%s: UNKNOWN", name);
@@ -618,12 +618,20 @@ void drawCascade() {
               cascade_bringup::referenceName(lift.encoder.reference), lift.encoder.speedIps);
     else label(8, 191, COL_WARN, "Reference: %s | speed: UNKNOWN",
                cascade_bringup::referenceName(lift.encoder.reference));
+    using cascade_home::BottomContact;
+    const char* bottom = lift.bottomContact == BottomContact::Pressed ? "PRESSED" :
+                         lift.bottomContact == BottomContact::Open ? "OPEN" : "READ ERROR";
+    char hue[8] = "--";
+    if (std::isfinite(lift.toggleHueDeg)) snprintf(hue, sizeof(hue), "%.0f", lift.toggleHueDeg);
+    label(8, 207, lift.bottomContact == BottomContact::Unavailable ? COL_WARN : COL_TEXT,
+          "H: %s | %s>%s %s (h%s)", bottom, toggleColorLabel(lift.toggleObserved), allianceRed ? "RED" : "BLUE",
+          togglePhaseLabel(lift.togglePhase), hue);
     if (robot::autonomousEnabled() && lift.autonomousStartRejected)
         label(8, 223, COL_BAD, "Auton lift: START REJECTED (drive independent)");
     else if (robot::autonomousEnabled() && lift.autonomousHeight.phase != cascade_home::Phase::Idle)
         label(8, 223, COL_TEXT, "Auton lift %.1f in: %s", lift.autonomousTargetIn,
               lift.autonomousHeight.active() ? "POSITIONING" : cascade_home::phaseName(lift.autonomousHeight.phase));
-    else label(8, 223, COL_DIM, "L1/L2 lift | R1/R2 claw | Y home: %s",
+    else label(8, 223, COL_DIM, "L1/L2 lift | R1/R2 claw | B home: %s",
                cascade_home::phaseName(lift.returnHome.phase));
 }
 

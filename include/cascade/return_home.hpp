@@ -6,7 +6,12 @@
 #include "cascade/estimator.hpp"
 
 namespace cascade_home {
-enum class Phase { Idle, Running, Completed, Overshot, Cancelled, TimedOut, SensorFault };
+enum class Phase { Idle, Running, Completed, Overshot, Cancelled, TimedOut, SensorFault, BottomSwitchFault };
+enum class BottomContact { Unavailable, Open, Pressed };
+inline BottomContact readBottomContact(int value, bool pressedHigh) {
+    if (value != 0 && value != 1) return BottomContact::Unavailable;
+    return (value == 1) == pressedHigh ? BottomContact::Pressed : BottomContact::Open;
+}
 struct Config {
     double targetHeightIn = 6;
     double toleranceIn = 0.5;
@@ -26,6 +31,77 @@ struct State {
     Phase phase = Phase::Idle;
     int commandMv = 0; // positive raises, negative lowers; adapter applies motor reversals
     bool active() const { return phase == Phase::Running; }
+};
+
+struct SwitchReturnConfig {
+    double bottomIn;
+    int downMv;
+    int seatMv = 0;
+    uint32_t seatMs = 0;
+    double maxReferenceErrorIn = 1.25;
+    uint32_t timeoutMs = 5000;
+    uint32_t maxFeedbackAgeMs = 100;
+};
+
+// Driver B: fixed downward voltage, then one timed seat pulse after H
+// closes during the move. P6 is a fault guard, not a motion controller.
+class SwitchReturnController {
+  public:
+    explicit SwitchReturnController(SwitchReturnConfig config) : config_(config) {}
+
+    void update(uint32_t now, bool enabled, bool manualOverride, bool request,
+                const cascade_estimation::CascadeState& f, BottomContact bottom) {
+        state_.commandMv = 0;
+        if (!enabled || manualOverride) { cancel(); return; }
+        const bool starting = request && !state_.active();
+        if (starting) {
+            startedMs_ = now;
+            seating_ = false;
+            state_.phase = Phase::Running;
+        }
+        if (!state_.active()) return;
+        if (!f.referenceValid || !f.heightValid || !f.externalConnected || !std::isfinite(f.heightIn) ||
+            uint32_t(now - f.timestampMs) > config_.maxFeedbackAgeMs) {
+            state_.phase = Phase::SensorFault;
+            return;
+        }
+        const double remaining = f.heightIn - config_.bottomIn;
+        if (bottom == BottomContact::Unavailable || remaining < -config_.maxReferenceErrorIn ||
+            (bottom == BottomContact::Pressed && remaining > config_.maxReferenceErrorIn)) {
+            state_.phase = Phase::BottomSwitchFault;
+            return;
+        }
+        if (starting && bottom == BottomContact::Pressed) {
+            state_.phase = Phase::Completed; // Do not push an already seated lift on B.
+            return;
+        }
+        if (uint32_t(now - startedMs_) >= config_.timeoutMs) {
+            state_.phase = Phase::TimedOut;
+            return;
+        }
+        if (!seating_ && bottom == BottomContact::Pressed) {
+            seating_ = true;
+            seatStartedMs_ = now; // First valid press; bounce cannot refresh it.
+        }
+        if (seating_ && uint32_t(now - seatStartedMs_) >= config_.seatMs) {
+            state_.phase = Phase::Completed;
+            return;
+        }
+        state_.commandMv = -std::clamp(seating_ ? config_.seatMv : config_.downMv, 0, 12000);
+    }
+
+    void cancel() {
+        if (state_.active()) state_.phase = Phase::Cancelled;
+        state_.commandMv = 0;
+    }
+    State state() const { return state_; }
+
+  private:
+    SwitchReturnConfig config_;
+    State state_;
+    uint32_t startedMs_ = 0;
+    uint32_t seatStartedMs_ = 0;
+    bool seating_ = false;
 };
 
 // Nonblocking, hardware-independent return-to-start controller.
@@ -88,6 +164,7 @@ inline const char* phaseName(Phase phase) {
         case Phase::Cancelled: return "CANCELLED";
         case Phase::TimedOut: return "TIMEOUT";
         case Phase::SensorFault: return "SENSOR FAULT";
+        case Phase::BottomSwitchFault: return "SWITCH FAULT";
     }
     return "UNKNOWN";
 }

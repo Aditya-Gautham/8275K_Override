@@ -6,6 +6,7 @@
 
 using cascade_home::Phase;
 using cascade_home::PidController;
+using cascade_home::BottomContact;
 cascade_estimation::CascadeState reading(uint32_t now, double height) {
     cascade_estimation::CascadeState result;
     result.timestampMs = now;
@@ -13,12 +14,75 @@ cascade_estimation::CascadeState reading(uint32_t now, double height) {
     result.referenceValid = result.heightValid = result.externalConnected = true;
     return result;
 }
-void step(PidController& c, uint32_t now, double height, bool request = false,
+template <typename Controller>
+void step(Controller& c, uint32_t now, double height, bool request = false,
           bool enabled = true, bool manual = false) {
     c.update(now, enabled, manual, request, reading(now, height));
 }
+
+void testDriverLqr() {
+    cascade_home::LqrController c(cascade_bringup::returnHomeConfig);
+    constexpr double bottom = cascade_bringup::bottomHeightIn, stalled = bottom + 1;
+    step(c, 0, bottom, true);
+    assert(c.state().phase == Phase::Completed && c.state().commandMv == 0);
+    c.cancel(); // Separate scenario: already stationary at 15 in.
+    step(c, 10, 15, true);
+    assert(c.state().active() && c.state().commandMv == -12000);
+    step(c, 20, 7);
+    assert(c.state().active() && c.state().commandMv == 0); // Drop speed asks for Hold, not reversal.
+    step(c, 30, bottom + 0.3);
+    assert(c.state().phase == Phase::Completed && c.state().commandMv == 0);
+    step(c, 40, 8);
+    assert(c.state().commandMv == 0); // Rebound doesn't resume the move.
+
+    c.cancel(); // A new stationary position for the stall-assist test.
+    step(c, 100, stalled, true);
+    const int nominal = c.state().commandMv;
+    assert(-2000 < nominal && nominal < 0);
+    for (uint32_t t = 110; t < 250; t += 10) step(c, t, stalled);
+    assert(c.state().commandMv == nominal);
+    for (uint32_t t = 250; t <= 1000; t += 10) step(c, t, stalled, true);
+    assert(c.state().commandMv < -4500 && c.state().commandMv > -6000);
+    const int plateau = c.state().commandMv;
+    step(c, 1010, stalled);
+    assert(c.state().commandMv == plateau);
+    step(c, 5100, stalled); // Repeated requests did not extend the original deadline.
+    assert(c.state().phase == Phase::TimedOut && c.state().commandMv == 0);
+    step(c, 5110, stalled, true);
+    assert(c.state().commandMv == nominal); // No learned assist survives a new run.
+    c.update(5220, true, false, false, reading(5110, stalled));
+    assert(c.state().phase == Phase::SensorFault && c.state().commandMv == 0);
+    step(c, 5230, stalled, true);
+    step(c, 5240, stalled, false, false);
+    assert(c.state().phase == Phase::Cancelled && c.state().commandMv == 0);
+    step(c, 5250, stalled);
+    assert(!c.state().active() && c.state().commandMv == 0);
+}
+
+void testSwitchTaper() {
+    const auto config = cascade_bringup::switchHomeConfig;
+    auto downwardRequest = [&](double aboveReference) {
+        cascade_home::LqrController c(config);
+        c.update(10, true, false, true, reading(10, config.targetHeightIn + aboveReference), BottomContact::Open);
+        assert(c.state().active());
+        return -c.state().commandMv;
+    };
+    // The last inches no longer sit at one speed setpoint. A low P6 estimate
+    // still allows motion until H closes or a fault cuts power.
+    const int higher = downwardRequest(1.0);
+    const int closer = downwardRequest(.25);
+    const int estimatedLow = downwardRequest(-.8);
+    assert(higher > closer && closer > estimatedLow && estimatedLow > 0);
+    cascade_home::LqrController c(config);
+    const auto low = reading(10, config.targetHeightIn - .8);
+    c.update(10, true, false, true, low, BottomContact::Pressed);
+    assert(c.state().phase == Phase::Completed && c.state().commandMv == 0);
+}
+
 int main() {
-    const auto live = cascade_bringup::returnHomeConfig;
+    testDriverLqr();
+    testSwitchTaper();
+    const auto live = cascade_bringup::driverReturnPidBaseline;
     assert(live.descentOnly && live.maxVoltageMv == 12000 && live.coarseVoltageMv == 0);
     PidController y(live);
     step(y, 0, 5, true);
@@ -27,9 +91,9 @@ int main() {
     assert(y.state().commandMv == -12000);
     step(y, 110, 9);
     assert(y.state().active() && y.state().commandMv == 0); // Fast descent asks for braking, never raising.
-    step(y, 120, 6.8);
+    step(y, 120, live.targetHeightIn + 0.3);
     assert(y.state().phase == Phase::Completed && y.state().commandMv == 0);
-    step(y, 130, 8, true);
+    step(y, 130, live.targetHeightIn + 1.5, true);
     assert(y.state().commandMv == -1800); // 1.5 in of error, still no voltage floor.
     step(y, 140, 8, true, true, true);
     assert(y.state().phase == Phase::Cancelled && y.state().commandMv == 0);
@@ -177,5 +241,5 @@ int main() {
     step(antiWindup, 1100, 8);
     step(antiWindup, 1200, 8);
     assert(antiWindup.state().commandMv == -1440); // Only the two unsaturated ticks integrated.
-    std::puts("Cascade PID: descent-only Y, proportional slowdown, damping, limits, faults, takeover: PASS");
+    std::puts("Cascade Y LQR and PID regressions: boost, damping, limits, faults, takeover: PASS");
 }

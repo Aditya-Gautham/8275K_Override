@@ -40,7 +40,7 @@ int main() {
     }
     returnHome.value.phase = cascade_home::Phase::Running;
     apply(moving);
-    apply(stopped); // Driver Y stays in HOLD, also during zero-output damping.
+    apply(stopped); // Driver home stops using HOLD.
     for (const auto& motor : motors) assert(motor.modeAtOutput == pros::MotorBrake::hold);
     returnHome.value.phase = cascade_home::Phase::Completed;
     // Every scoring return exit restores the snapshot before zero-output braking.
@@ -82,5 +82,5 @@ int main() {
     autonomousLower.value.phase = cascade_home::Phase::SensorFault;
     apply(stopped);
     assert(motors[0].mode == originals[0]);
-    std::puts("Driver Y HOLD and scoring COAST: all exits, zero commands, per-motor restore: PASS");
+    std::puts("Driver home HOLD and scoring COAST: all exits, zero commands, per-motor restore: PASS");
 }
