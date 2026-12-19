@@ -307,7 +307,7 @@ void soloAWP() {
 
     // back into the first goal, raise, let go of the preload
     chassis.moveToPoint(22, -1, 1200, {.forwards = false, .minSpeed = 45, .pidSelector = 1});
-    cascade_bringup::moveToHeight(14.5);
+    cascade_bringup::moveToHeight(14);
     pros::delay(900);
     cascade_bringup::stop();
     cascade_bringup::lowerToHeight(9.5); // lower target: moveToHeight only raises, so the lift holds 8.5
@@ -352,7 +352,7 @@ void soloAWP() {
     chassis.moveToPoint(45, 0, 1400, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
     pros::delay(300);
     claw.intakeOverride(); // grab the combo at a full 12 V
-    chassis.moveToPoint(27, 0.5, 1450, {.forwards = false, .minSpeed = 50, .pidSelector = 1});
+    chassis.moveToPoint(27, 1.5, 1450, {.forwards = false, .minSpeed = 40, .pidSelector = 1});
     cascade_bringup::stop();
     cascade_bringup::moveToHeight(23); // raise for the goal
     pros::delay(1100);
@@ -366,7 +366,7 @@ void soloAWP() {
     cascade_bringup::stop();
     cascade_bringup::returnToBottom(); // was height 3
     claw.stop();
-    chassis.turnToPoint(23, 22.5, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2, .pidSelector = 1});
+    chassis.turnToPoint(23, 22.5, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 15, .earlyExitRange = 2, .pidSelector = 1});
     chassis.moveToPoint(23, 22.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
     chassis.waitUntil(22);
     claw.intakeOverride(); // grab the last pin at a full 12 V
