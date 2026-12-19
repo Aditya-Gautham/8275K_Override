@@ -72,6 +72,47 @@ void testAutonomousClaw(RatchetClaw& claw) {
     pros::c::nowMs += 10;
     claw.service();
     expect(claw, true, 3000);
+    // Not a one-way latch: a claw that turns freely for 100 ms returns to full voltage.
+    for (unsigned i = 0; i < 9; ++i) {
+        pros::c::nowMs += 10;
+        claw.service();
+        expect(claw, true, 3000);
+    }
+    pros::c::nowMs += 10;
+    claw.service();
+    expect(claw, true, 12000);
+    assert(claw.intakeLimit() == Limit::None);
+    // intakeOverride(): full voltage with no current trip, for as long as it is commanded.
+    assert(claw.intakeOverride());
+    motors::currentMa = 2500;
+    for (unsigned i = 0; i < 100; ++i) {
+        pros::c::nowMs += 10;
+        claw.service();
+        expect(claw, true, 12000);
+        assert(claw.intakeLimit() == Limit::None && claw.intakeCurrentMa() == 2500);
+    }
+    assert(claw.intakeOverride()); // Idempotent.
+    // A plain intake() goes back to the current-limited behaviour and trips as usual.
+    assert(claw.intake());
+    const auto limited = pros::c::nowMs;
+    claw.service();
+    expect(claw, true, 12000);
+    for (unsigned elapsed = 10; elapsed < 160; elapsed += 10) {
+        pros::c::nowMs = limited + elapsed;
+        claw.service();
+        expect(claw, true, 12000);
+    }
+    pros::c::nowMs = limited + 160;
+    claw.service();
+    expect(claw, true, 3000);
+    assert(claw.intakeLimit() == Limit::CurrentWall);
+    // The override takes over even from the 3 V hold: straight back to 12 V.
+    assert(claw.intakeOverride());
+    pros::c::nowMs += 10;
+    claw.service();
+    expect(claw, true, 12000);
+    assert(claw.intakeLimit() == Limit::None);
+    motors::currentMa = 10;
     assert(claw.outtake());
     claw.service();
     expect(claw, false, -12000);
@@ -188,7 +229,7 @@ void testCurrentWall(RatchetClaw& claw) {
     expect(claw, true, 3000);
     assert(claw.intakeLimit() == Limit::CurrentWall && claw.intakeCurrentMa() == 1000);
     sample(260, 0); expect(claw, true, 3000);
-    sample(310, 0, false); expect(claw, true, 3000); // Lower current and letting go don't reboost.
+    sample(310, 0, false); expect(claw, true, 3000); // A short dip, a sampling gap and letting go don't reboost.
     sample(311, 0); expect(claw, false, 0); // R1 still toggles off.
     sample(312, 0, false);
     sample(313, 0); expect(claw, true, 12000); // A fresh intake starts at full voltage.
@@ -201,10 +242,24 @@ void testCurrentWall(RatchetClaw& claw) {
     sample(520, 0); expect(claw, true, 12000);
     for (uint32_t time = 620; time <= 680; time += 10) sample(time, 1500);
     expect(claw, true, 3000);
-    sample(690, std::numeric_limits<std::int32_t>::max());
+    // Retention is not a one-way latch. A grip (stalled at 3 V, above the
+    // 250 mA release threshold) keeps holding at 3 V for as long as it lasts.
+    for (uint32_t time = 690; time <= 790; time += 10) { sample(time, 600); expect(claw, true, 3000); }
+    assert(claw.intakeLimit() == Limit::CurrentWall);
+    // A dip shorter than the 100 ms release window does not reboost.
+    for (uint32_t time = 800; time <= 880; time += 10) { sample(time, 100); expect(claw, true, 3000); }
+    sample(890, 250); expect(claw, true, 3000); // Equality still counts as loaded: the window restarts.
+    for (uint32_t time = 900; time <= 990; time += 10) { sample(time, 249); expect(claw, true, 3000); }
+    sample(1000, 249); expect(claw, true, 12000); // Free for 100 ms: back to full voltage.
+    assert(claw.intakeLimit() == Limit::None);
+    sample(1090, 2200); expect(claw, true, 12000); // A fresh spin-up window ignores the inrush,
+    for (uint32_t time = 1100; time <= 1150; time += 10) { sample(time, 1500); expect(claw, true, 12000); }
+    sample(1160, 1500); expect(claw, true, 3000); // and a sustained wall trips again.
+    assert(claw.intakeLimit() == Limit::CurrentWall);
+    sample(1170, std::numeric_limits<std::int32_t>::max());
     expect(claw, false, 0);
     assert(claw.intakeLimit() == Limit::CurrentUnavailable && claw.intakeCurrentMa() < 0);
-    sample(700, 0); expect(claw, false, 0); // Do not restart if feedback returns.
+    sample(1180, 0); expect(claw, false, 0); // Do not restart if feedback returns.
     motors::currentMa = 0;
 }
 

@@ -28,6 +28,7 @@ void RatchetClaw::resetIntake(uint32_t now) {
     intakeCurrentMa_.store(-1);
     intakeStarted_ = lastCurrentSample_ = now;
     currentWallSince_.reset();
+    currentFreeSince_.reset();
 }
 
 void RatchetClaw::brake() {
@@ -45,15 +46,17 @@ void RatchetClaw::stop() {
     }
 }
 
-bool RatchetClaw::publishAutonomous(Request kind) {
+bool RatchetClaw::publishAutonomous(Request kind, uint32_t flags) {
     auto previous = requested_.load();
     if (!autonEnabled() || !connected()) return false;
     if (kind == Request::Outtake && (config_.openVoltageMv <= 0 || config_.openVoltageMv > 12000)) return false;
-    if ((previous & kindMask) == uint32_t(kind)) return requested_.load() == previous && autonEnabled();
-    return requested_.compare_exchange_strong(previous, nextRequest(previous, kind));
+    // Same command again is a no-op; intake() and intakeOverride() differ by the flag.
+    if ((previous & flagsMask) == (uint32_t(kind) | flags)) return requested_.load() == previous && autonEnabled();
+    return requested_.compare_exchange_strong(previous, nextRequest(previous, kind, flags));
 }
 
 bool RatchetClaw::intake() { return publishAutonomous(Request::Intake); }
+bool RatchetClaw::intakeOverride() { return publishAutonomous(Request::Intake, overrideFlag); }
 bool RatchetClaw::outtake() { return publishAutonomous(Request::Outtake); }
 
 void RatchetClaw::beginDriverControl(bool intakeHeld, bool openHeld) {
@@ -82,8 +85,20 @@ RatchetClaw::IntakeLimit RatchetClaw::checkIntakeCurrent(uint32_t now) {
         return IntakeLimit::CurrentUnavailable;
     }
     intakeCurrentMa_.store(current);
-    // A lower draw at the reduced voltage must not send the claw back to 12 V.
-    if (intakeLimit_.load() == IntakeLimit::CurrentWall) return IntakeLimit::CurrentWall;
+    if (intakeLimit_.load() == IntakeLimit::CurrentWall) {
+        // Holding at the retention voltage. A stalled motor draws far less here
+        // than at 12 V, so the 12 V wall threshold cannot be reused: release
+        // only on a sustained draw below the separate, lower release threshold.
+        if (config_.retentionReleaseMa <= 0) return IntakeLimit::CurrentWall; // latched
+        const bool gap = uint32_t(now - lastCurrentSample_) > config_.intakeCurrentMaxGapMs;
+        lastCurrentSample_ = now;
+        if (gap || current >= config_.retentionReleaseMa) currentFreeSince_.reset();
+        if (current >= config_.retentionReleaseMa) return IntakeLimit::CurrentWall;
+        if (!currentFreeSince_) currentFreeSince_ = now;
+        if (uint32_t(now - *currentFreeSince_) < config_.retentionReleaseConfirmMs) return IntakeLimit::CurrentWall;
+        resetIntake(now); // Back to full voltage; the spin-up window hides the inrush.
+        return IntakeLimit::None;
+    }
     if (uint32_t(now - lastCurrentSample_) > config_.intakeCurrentMaxGapMs ||
         current < config_.intakeCurrentWallMa) currentWallSince_.reset();
     lastCurrentSample_ = now;
@@ -130,7 +145,14 @@ void RatchetClaw::service() {
     int voltage = 0;
     if (next == Mode::Opening && config_.openVoltageMv > 0 && config_.openVoltageMv <= 12000)
         voltage = -config_.openVoltageMv;
-    else if (next == Mode::Intaking) {
+    else if (next == Mode::Intaking && kind == Request::Intake && (job & overrideFlag)) {
+        // intakeOverride(): full voltage with no current trip. The current is
+        // still read, but only for the LIFT tab; a bad reading changes nothing.
+        const int current = motor_->get_current_draw();
+        intakeCurrentMa_.store(current == PROS_ERR || current < 0 ? -1 : current);
+        intakeLimit_.store(IntakeLimit::None);
+        voltage = config_.intakeVoltageMv;
+    } else if (next == Mode::Intaking) {
         const auto limit = checkIntakeCurrent(now);
         intakeLimit_.store(limit);
         if (limit == IntakeLimit::CurrentUnavailable) {
