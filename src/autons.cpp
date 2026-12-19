@@ -333,9 +333,9 @@ void soloAWP() {
     chassis.moveToPoint(35, -10, 1500, {.minSpeed = 55, .earlyExitRange = 4, .pidSelector = 1});
     // backward to the first goal again, score the combo
     chassis.turnToPoint(26, -2, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
-    chassis.moveToPoint(26, -2, 850, {.forwards = false, .minSpeed = 40});
+    chassis.moveToPoint(26, -2, 950, {.forwards = false, .minSpeed = 40});
     //chassis.moveToPoint(21, -1, 1500, {.forwards = false, .maxSpeed = 80, .minSpeed = 35, .earlyExitRange = 2, .pidSelector = 1});
-    pros::delay(450);
+    pros::delay(550);
     cascade_bringup::stop();
     cascade_bringup::lowerToHeight(11); // lower target: holds 12.5
     pros::delay(200);
@@ -352,36 +352,38 @@ void soloAWP() {
     chassis.moveToPoint(45, 0, 1400, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
     pros::delay(300);
     claw.intakeOverride(); // grab the combo at a full 12 V
-    chassis.moveToPoint(27, 1.5, 1450, {.forwards = false, .minSpeed = 40, .pidSelector = 1});
+    chassis.moveToPoint(26, 1.5, 1750, {.forwards = false, .minSpeed = 25, .pidSelector = 1});
     cascade_bringup::stop();
     cascade_bringup::moveToHeight(23); // raise for the goal
-    pros::delay(1100);
+    pros::delay(1400);
     cascade_bringup::stop();
-    cascade_bringup::lowerToHeight(17); // raise for the goal
+    cascade_bringup::returnToBottom();  // raise for the goal
     pros::delay(200);
     claw.outtake(); // goal 2: score the combo
     pros::delay(150);
-    chassis.moveToPoint(35, 0.5, 1500, {.minSpeed = 40, .earlyExitRange = 2});
+    chassis.moveToPoint(40, 1.5, 1500, {.minSpeed = 20, .earlyExitRange = 2});
     pros::delay(50);
-    cascade_bringup::stop();
-    cascade_bringup::returnToBottom(); // was height 3
+    //cascade_bringup::stop();
+    //cascade_bringup::returnToBottom(); // was height 3
     claw.stop();
-    chassis.turnToPoint(23, 22.5, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 15, .earlyExitRange = 2, .pidSelector = 1});
+    // TEST: normal turn gains here (was .pidSelector = 1, the hotter short-turn gains)
+    chassis.turnToPoint(23, 22.5, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2, .pidSelector = 1});
     chassis.moveToPoint(23, 22.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
     chassis.waitUntil(22);
     claw.intakeOverride(); // grab the last pin at a full 12 V
     pros::delay(150);
-    chassis.moveToPoint(42, 69, 1800, {.forwards = false, .minSpeed = 30, .pidSelector = 1});
     cascade_bringup::stop();
-    cascade_bringup::moveToHeight(22); // raise for the goal
-    pros::delay(1450);
+    cascade_bringup::moveToHeight(20); // raise for the goal
+    chassis.turnToPoint(42, 69, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
+    chassis.moveToPoint(42, 69, 1850, {.forwards = false, .minSpeed = 40});
+    pros::delay(1400);
     cascade_bringup::returnToBottom(); // lift comes down during the drive: same state the first toggle ran in
     pros::delay(200);
     claw.outtake(); // goal 3: score the last pin
     pros::delay(150);
     chassis.moveToPoint(43, 52, 1300, {.minSpeed = 60, .earlyExitRange = 4, .pidSelector = 1});
     cascade_bringup::returnToBottom(); // lift comes down during the drive: same state the first toggle ran in
-    chassis.moveToPoint(68, 52, 1400, {.minSpeed = 35, .pidSelector = 1});
+    chassis.moveToPoint(68, 52, 1400, {.minSpeed = 50, .pidSelector = 1});
     pros::delay(400);
     claw.stop(); // the pin is released; do not hold the jaws open at 12 V for the rest of the run
 
