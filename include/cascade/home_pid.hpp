@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include "cascade/return_home.hpp" // Shared status only; autonomous controller stays unchanged.
+#include "cascade/return_home.hpp"
 
 namespace cascade_home {
 enum class PidStage { Coarse, Quick };
@@ -24,9 +24,10 @@ struct PidConfig {
     int quickMinVoltageMv = -1; // -1 inherits minVoltageMv; otherwise QUICK's target-drive floor.
     int coarseVoltageMv = 0; // 0 uses coarse PID; positive holds this command magnitude until QUICK.
     bool descentOnly = false; // Hold instead of reversing for derivative braking or a low start.
+    bool ascentOnly = false; // Reject lower targets and never command downward damping.
 };
 
-// Driver return only. No device access, blocking calls, or fixed-speed zones.
+// Nonblocking height controller. No device access.
 // First tolerance entry/crossing stops the request; no restart without a press.
 class PidController {
   public:
@@ -37,6 +38,10 @@ class PidController {
         if (!enabled || manualOverride) { cancel(); return; }
         if (request && !state_.active()) {
             if (!valid(now, feedback)) { state_.phase = Phase::SensorFault; return; }
+            if (config_.ascentOnly && feedback.heightIn > config_.targetHeightIn + config_.toleranceIn) {
+                state_.phase = Phase::WrongDirection;
+                return;
+            }
             if (config_.descentOnly && feedback.heightIn <= config_.targetHeightIn + config_.toleranceIn) {
                 state_.phase = Phase::Completed;
                 return;
@@ -97,7 +102,8 @@ class PidController {
         const double output = pd + gains.kI * integral_;
         if (!std::isfinite(output)) { state_.phase = Phase::SensorFault; return; }
         const double ceiling = config_.descentOnly ? 0.0 : double(config_.maxVoltageMv);
-        double limited = std::clamp(output, -double(config_.maxVoltageMv), ceiling);
+        const double floor = config_.ascentOnly ? 0.0 : -double(config_.maxVoltageMv);
+        double limited = std::clamp(output, floor, ceiling);
         const int minimum = stage_ == PidStage::Quick && config_.quickMinVoltageMv >= 0 ?
                             config_.quickMinVoltageMv : config_.minVoltageMv;
         if (limited * direction_ > 0 && std::fabs(limited) < minimum)
@@ -119,7 +125,8 @@ class PidController {
                std::isfinite(config_.targetHeightIn) && std::isfinite(config_.toleranceIn) && config_.toleranceIn >= 0 &&
                std::isfinite(config_.kP) && config_.kP >= 0 && std::isfinite(config_.kI) && config_.kI >= 0 &&
                std::isfinite(config_.kD) && config_.kD >= 0 && std::isfinite(config_.integralLimitMv) &&
-               config_.integralLimitMv >= 0 && config_.maxVoltageMv > 0 && config_.maxVoltageMv <= 12000 &&
+               config_.integralLimitMv >= 0 && config_.maxVoltageMv >= 0 && config_.maxVoltageMv <= 12000 &&
+               !(config_.ascentOnly && config_.descentOnly) &&
                config_.minVoltageMv >= 0 && config_.minVoltageMv <= config_.maxVoltageMv &&
                config_.quickMinVoltageMv >= -1 && config_.quickMinVoltageMv <= config_.maxVoltageMv &&
                config_.coarseVoltageMv >= 0 && config_.coarseVoltageMv <= config_.maxVoltageMv &&

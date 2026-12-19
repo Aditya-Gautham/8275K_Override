@@ -40,19 +40,17 @@ class SkillsPursuitTests(unittest.TestCase):
         before,after=skills.split('// APPEND PURE PURSUIT BENCHMARK HERE:',1)
         active=re.sub(r'/\*.*?\*/|//[^\n]*','',before,flags=re.S)
         self.assertEqual(re.findall(r'chassis\.moveToPoint\(([^;]+)\);',active)[-1],
-                         '60.5, -5, 750, {.forwards = true}')
+                         '60.5, -5, 1500, {.forwards = true, .minSpeed = 25, .earlyExitRange = 1}')
         self.assertIn('ASSET(prog_skills_pursuit_txt);',source)
-        expected=['chassis.turnToHeading(315, 1250);',
-                  'chassis.follow(prog_skills_pursuit_txt, 15, 4000, true);',
-                  'chassis.turnToPoint(8, 48, 1000, {.forwards = false});',
-                  'togglePistons.deploy();',
-                  'chassis.driveStraight(5, 750);',
-                  'cascade_bringup::startMoveToHeight(24);',
-                  'chassis.moveToPoint(8, 46, 1500, {.forwards = false});']
+        expected=['chassis.turnToPoint(39.625, 3.5, 750,',
+                  'chassis.follow(prog_skills_pursuit_txt, 13, 2500, true);',
+                  'chassis.driveStraight(5, 500);',
+                  'cascade_bringup::moveToHeight(12);',
+                  'chassis.moveToPoint(8, 46, 1500,']
         positions=[after.index(call) for call in expected]
         self.assertEqual(positions,sorted(positions))
         for reset in ['setPose(', 'startPose(', 'purePursuitBenchmark();']:
             self.assertNotIn(reset,after)
-        self.assertLess(positions[-1],after.index('cascade_bringup::startLowerToBottom'))
+        self.assertIn('cascade_bringup::stop();',after[positions[-1]:])
 
 if __name__=='__main__':unittest.main()

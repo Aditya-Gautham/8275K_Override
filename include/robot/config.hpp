@@ -40,8 +40,7 @@ namespace cfg {
 inline constexpr auto LEFT_MOTOR_PORTS = drive_bringup::leftPorts; // front, middle(5.5W), back
 inline constexpr auto RIGHT_MOTOR_PORTS = drive_bringup::rightPorts; // front, middle(5.5W), back
 
-// No wrist/intake is initialized. P3 ratchet claw is driver-only; old H stays disabled.
-inline constexpr bool PNEUMATIC_CLAW_ENABLED = false;
+// No wrist/intake is initialized. P3 is the motorized claw; ADI H is the lift switch.
 // Cascade P4/P19/P20 is exclusively owned by subsystems/cascade.cpp.
 
 // 11W motors only (front + back of each side) — used for odometry math when the

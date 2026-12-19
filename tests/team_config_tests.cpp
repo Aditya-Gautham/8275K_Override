@@ -26,6 +26,6 @@ int main() {
     assert(cascade_bringup::switchReturnConfig.downMv == 11000);
     assert(cascade_bringup::switchReturnConfig.seatMv == 8000 && cascade_bringup::switchReturnConfig.seatMs == 200);
     assert(cascade_bringup::bottomSwitchPort == 'H' && cascade_bringup::bottomSwitchPressedHigh);
-    assert(cascade_bringup::toggleOpticalPort == 7);
+    assert(robot::subsystems::active_toggle_config::opticalPort == 7);
     assert(cascade_bringup::encoderConfig.externalSign == 1);
 }

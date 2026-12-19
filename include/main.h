@@ -39,11 +39,9 @@ void opcontrol(void);
 #ifdef __cplusplus
 #include "robot/config.hpp"
 #include "robot/mode.hpp"
-#include "subsystems/toggle_pistons.hpp"
 #include "robot/pod_spin.hpp"
 
 class DistanceOdom;
-namespace robot::subsystems { class Claw; class RatchetClaw; }
 
 // global devices (defined in main.cpp)
 extern pros::Controller controller;
@@ -54,9 +52,6 @@ extern pros::Rotation horizontalEnc;
 extern pros::MotorGroup leftMotors;
 extern pros::MotorGroup rightMotors;
 extern DistanceOdom distanceOdom;
-extern robot::subsystems::Claw manualClaw;
-extern robot::subsystems::RatchetClaw ratchetClaw;
-extern robot::subsystems::TogglePistons togglePistons;
 
 namespace robot {
 bool odometryReady(); // live tracking, possibly provisional/calibration-only

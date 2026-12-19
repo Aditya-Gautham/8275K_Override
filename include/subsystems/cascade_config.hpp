@@ -4,8 +4,8 @@
 #include "cascade/return_home.hpp"
 #include "cascade/home_pid.hpp"
 #include "cascade/home_lqr.hpp"
-#include "cascade/toggle_color.hpp"
 #include "robot/drive_bringup_config.hpp"
+#include "subsystems/active_toggle_config.hpp"
 
 // Configuration for the active cascade subsystem.
 namespace cascade_bringup {
@@ -19,9 +19,6 @@ inline constexpr unsigned halfMotorIndex = 2; // P20, 5.5 W, 200 RPM.
 static_assert(motorPorts[halfMotorIndex] == 20 && cartridgeRpm[halfMotorIndex] == 200);
 inline constexpr std::uint8_t bottomSwitchPort = 'H';
 inline constexpr bool bottomSwitchPressedHigh = true; // VEX digital switch, normally open
-inline constexpr int toggleOpticalPort = 7; // 0 disables optical hardware and auto motion.
-inline constexpr toggle_color::Config toggleColorConfig {};
-inline constexpr uint32_t toggleOpticalSampleMs = 30;
 inline constexpr int inputGearTeeth = 24;
 inline constexpr int outputGearTeeth = 48;
 inline constexpr double inputRevolutionsPerOutput = double(outputGearTeeth) / inputGearTeeth;
@@ -87,6 +84,13 @@ inline constexpr cascade_home::PidConfig driverReturnPidBaseline {
     .timeoutMs = 5000,
     .descentOnly = true,
 };
+// Reuse the last tested Y PID gains, but only allow upward output in auton.
+inline constexpr auto autonomousRaiseConfig = [] {
+    auto config = driverReturnPidBaseline;
+    config.descentOnly = false;
+    config.ascentOnly = true;
+    return config;
+}();
 // Keep the characterization routine's upward transfer tuning independent of driver homing.
 inline constexpr cascade_home::PidConfig breakawayTransferConfig {
     .toleranceIn = 0.35,
@@ -94,19 +98,18 @@ inline constexpr cascade_home::PidConfig breakawayTransferConfig {
     .kD = 120,
     .timeoutMs = 5000,
 };
-// Preserve the legacy autonomous scoring descent's separate voltage/gain profile.
+// Historical profiles for host replay and regression tests; not live firmware.
 inline constexpr cascade_home::PidConfig scoringLowerConfig {encoderConfig.bottomHeightIn, 0.5,
                                                              700, 0, 200, 800, 12000, 50, 10000, 100, 0,
                                                              5.0, {800, 0, 240}, 2000, 6000};
-// Autonomous height requests (startMoveToHeight): constant speed, no
-// approach crawl. Raise at 70%, lower at 15%; HOLD brake mode (cascade.cpp)
-// keeps the height once inside tolerance.
+// Fixed-voltage model of the legacy height moves used in archived runs.
 inline constexpr int AUTON_LIFT_RAISE_MV = 8400; // 70%
 inline constexpr int AUTON_LIFT_LOWER_MV = 1800; // 15%
 inline constexpr cascade_home::Config autonomousHeightConfig {encoderConfig.bottomHeightIn, 0.5, 0.0,
                                                              12000, 3000, 10000, 100,
                                                              AUTON_LIFT_RAISE_MV, AUTON_LIFT_LOWER_MV};
 constexpr bool validPorts() {
+    constexpr auto opticalPort = robot::subsystems::active_toggle_config::opticalPort;
     const std::array<int, 14> ports {
         drive_bringup::physicalPort(drive_bringup::leftPorts[0]),
         drive_bringup::physicalPort(drive_bringup::leftPorts[1]),
@@ -117,10 +120,10 @@ constexpr bool validPorts() {
         motorPorts[0], motorPorts[1], motorPorts[2], rotationPort,
         drive_bringup::pending::imuPort, drive_bringup::pending::horizontalPodPort,
         drive_bringup::pending::verticalPodPort, drive_bringup::pending::clawMotorPort};
-    if (toggleOpticalPort < 0 || toggleOpticalPort > 21 || toggleOpticalPort == 5) return false; // P5 radio.
+    if (opticalPort < 0 || opticalPort > 21 || opticalPort == 5) return false; // P5 radio.
     for (unsigned i = 0; i < ports.size(); ++i) {
         if (ports[i] < 1 || ports[i] > 21) return false;
-        if (ports[i] == toggleOpticalPort) return false;
+        if (ports[i] == opticalPort) return false;
         for (unsigned j = 0; j < i; ++j) if (ports[i] == ports[j]) return false;
     }
     return true;

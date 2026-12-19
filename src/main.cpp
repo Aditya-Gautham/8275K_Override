@@ -7,8 +7,6 @@
 #include <memory>
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
-#include "subsystems/claw.hpp"
-#include "subsystems/ratchet_claw.hpp"
 #include "robot/navigation_gate.hpp"
 
 #include "robot/config.hpp"
@@ -17,6 +15,7 @@
 #include "robot/screen_ui.hpp"
 #include "robot/motion_runner.hpp"
 #include "robot/motion_config.hpp"
+#include "robot/superstructure.hpp"
 
 static_assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE,
               "This hardware milestone preserves split arcade only");
@@ -26,18 +25,9 @@ static_assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE,
 // ===========================================================================
 
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
-robot::subsystems::Claw manualClaw({.enabled = cfg::PNEUMATIC_CLAW_ENABLED});
-robot::subsystems::RatchetClaw ratchetClaw;
-robot::subsystems::TogglePistons togglePistons;
-static_assert(robot::subsystems::TogglePistonsConfig{}.port != robot::subsystems::ClawConfig{}.port,
-              "Toggle and claw valves must use separate three-wire ports");
-static_assert(cascade_bringup::bottomSwitchPort != robot::subsystems::TogglePistonsConfig{}.port &&
-              (!cfg::PNEUMATIC_CLAW_ENABLED ||
-               cascade_bringup::bottomSwitchPort != robot::subsystems::ClawConfig{}.port),
-              "The cascade bottom switch must not share a three-wire output");
 static_assert([] {
     for (const auto& sensor : cfg::DISTANCE_SENSORS)
-        if (sensor.port && sensor.port == cascade_bringup::toggleOpticalPort) return false;
+        if (sensor.port && sensor.port == robot::subsystems::active_toggle_config::opticalPort) return false;
     return true;
 }(), "The toggle optical port must not share a range sensor port");
 
@@ -88,7 +78,7 @@ pros::Distance* kDistanceSensors[cfg::DS_COUNT] {
     rangeDevices[0].get(), rangeDevices[1].get(), rangeDevices[2].get(), rangeDevices[3].get()};
 std::atomic<bool> odometryStarted {false};
 void stopDrive() { chassis.setDrive(0, 0); }
-void stopAll() { stopDrive(); cascade_bringup::stop(); ratchetClaw.stop(); }
+void stopAll() { stopDrive(); superstructure.stop(); }
 bool driverEnabled() { return robot::driverEnabled(); }
 void driverAlignmentTick(bool enteringDriver = false) {
     static setup_alignment::Reference reference;
@@ -122,15 +112,12 @@ std::atomic<int> testAutonIndex {-1}; // -1 = the selected routine (RUN button)
 void runAutonomousRoutine(int index) {
     const bool liftTest = index >= 0 && index < AUTON_COUNT && AUTON_LIST[index].fieldOnlyLiftTest;
     if (liftTest && !robot::fieldAutonomousEnabled()) return;
-    ratchetClaw.stop();
+    superstructure.claw().stop();
     if (!robot::autonomousEnabled()) return;
-    if (!liftTest) {
-        manualClaw.beginAutonomousControl(); // Permit route commands; do not move the piston here.
-        togglePistons.deploy(); // Release air; bands lower both toggles before the route.
-    }
     cancelRoutine();
     stopAll();
     runRoutine(index); // only this autonomous path dispatches a route
+    superstructure.claw().stop(); // End the claw latch even if the mode has already changed.
     if (robot::autonomousEnabled()) {
         chassis.cancelAllMotions();
         stopAll();
@@ -247,11 +234,8 @@ DistanceOdom distanceOdom(&imu, &leftTracking, &rightTracking, kDistanceSensors)
 // ===========================================================================
 
 void initialize() {
-    togglePistons.initialize(); // UP before IMU calibration; both pistons share G.
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
-    cascade_bringup::initialize();
-    manualClaw.initialize(); // Old pneumatic H output remains disabled.
-    ratchetClaw.initialize(); // P3 starts stopped; intake and release are driver only.
+    superstructure.initialize();
     stopAll();
     if ((robot::odometryConfigured() || robot::odometryCalibrationConfigured()) && imu.is_installed() &&
         (!cfg::PODS_INSTALLED || (verticalEnc.is_installed() && horizontalEnc.is_installed()))) {
@@ -268,7 +252,7 @@ void initialize() {
     // Initialization only configures devices and starts read-only odometry/UI.
 }
 void disabled() {
-    ratchetClaw.stop();
+    superstructure.claw().stop();
     motiontest::cancel();
     cancelRoutine();
     stopAll();
@@ -279,12 +263,11 @@ void disabled() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
 }
 void competition_initialize() {
-    togglePistons.raise(); // UP for pre-match setup, independent of the last driver state.
     stopAll();
     ui::setTab(ui::TAB_SELECT);
 }
 void autonomous() {
-    ratchetClaw.stop();
+    superstructure.claw().stop();
     if (!robot::autonomousEnabled()) return;
     if (!testAuton.load()) fieldAutonRan.store(true); // a real match: driver skills auto-start stays off
     runAutonomousRoutine(ui::selectedAutonIndex());
@@ -307,6 +290,7 @@ void opcontrol() {
         driverAlignmentTick(true);
         ui::setTab(ui::TAB_ALIGN);
     }
+    auto& ratchetClaw = superstructure.claw();
     ratchetClaw.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1,
         controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
     driver_controls::HomeButton home;

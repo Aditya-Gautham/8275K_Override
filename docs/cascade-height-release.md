@@ -1,5 +1,9 @@
 # Scoring descent with height-triggered claw release
 
+This is a historical routine. The pneumatic height-release API below is no
+longer in the robot firmware. See [Cascade commands in autonomous](cascade-auton-control.md)
+for the rebuilt robot.
+
 ## Change and rationale
 
 The earlier opt-in bottom-return helper copied driver R1's fixed 12 V descent.

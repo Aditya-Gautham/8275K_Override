@@ -18,7 +18,7 @@ void asyncTest() {
     chassis.moveToPoint(0,48,2500);
     pros::delay(75);
     manualClaw.open();
-    cascade_bringup::startMoveToHeight(20);
+    cascade_bringup::moveToHeight(20);
     chassis.waitUntil(10);
     manualClaw.close();
     chassis.turnToHeading(90,1000);

@@ -14,13 +14,11 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
                        adapter.index("cascade_home::State breakawayHeightState()")]
         publish = adapter[adapter.index("namespace {\nbool startHeightRequest("):
                           adapter.index("bool runBreakawayTest()")]
-        calls = adapter[adapter.index("bool startMoveToHeight("):
-                        adapter.index("ReleaseStatus clawReleaseStatus()")]
+        calls = adapter[adapter.index("bool moveToHeight("):
+                        adapter.index("bool heightMotionHealthy()")]
         request = gate + publish + calls
-        blocking = adapter[adapter.index("bool moveToHeight("):adapter.index("void stop()")]
         harness = (ROOT / "tests/cascade_voltage_request_tests.cpp").read_text()
-        source = harness.replace("// ACTUAL_REQUEST_IMPLEMENTATION", request).replace(
-            "// ACTUAL_BLOCKING_IMPLEMENTATION", blocking)
+        source = harness.replace("// ACTUAL_REQUEST_IMPLEMENTATION", request)
         with tempfile.TemporaryDirectory(prefix="8275k-voltage-test-") as directory:
             executable = Path(directory) / "voltage-test"
             subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
@@ -42,13 +40,12 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
 
     def test_replaced_waiter_cannot_cancel_new_request(self):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
-        actual = adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("bool moveToHeight(")]
+        actual = adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("void stop()")]
         source = r'''
         #include <atomic>
         #include <cassert>
         #include <functional>
         #include "subsystems/cascade_config.hpp"
-        #include "cascade/height_release.hpp"
         namespace pros {
             std::function<void()> duringDelay;
             uint32_t millis() { return 100; }
@@ -61,9 +58,6 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
             std::atomic<bool> heightPending{false}, heightFeedbackHealthy{true};
             std::atomic<uint32_t> heightFeedbackAt{100}, requestedStarted{100}, requestedTimeout{1000};
             std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Running};
-            std::atomic<unsigned> requestedReleaseTicket{0};
-            detail::ReleaseRecord releaseStatus;
-            struct FakeClaw { void cancelAutomaticRelease(unsigned) {} } manualClaw;
             // ACTUAL_WAITER
         }
         int main() {

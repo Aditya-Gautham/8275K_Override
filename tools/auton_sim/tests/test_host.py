@@ -136,14 +136,14 @@ class HostTests(unittest.TestCase):
             source = Path(directory) / 'replacement.cpp'
             source.write_text('''void replacementTest() {
                 chassis.setPose(0,0,0);
-                cascade_bringup::startMoveToHeight(40,300, {.minVoltage=4,.maxVoltage=4});
+                cascade_bringup::moveToHeight(40,300, {.minVoltage=4,.maxVoltage=4});
                 pros::delay(200);
-                cascade_bringup::startMoveToHeight(0,500, {.minVoltage=2,.maxVoltage=2});
+                cascade_bringup::moveToHeight(0,500, {.minVoltage=2,.maxVoltage=2});
                 pros::delay(100);
-                cascade_bringup::startMoveToHeight(99,500, {.minVoltage=7,.maxVoltage=6});
+                cascade_bringup::moveToHeight(99,500, {.minVoltage=7,.maxVoltage=6});
                 pros::delay(500);
                 cascade_bringup::stop();
-                cascade_bringup::startMoveToHeight(20,500, {.minVoltage=3,.maxVoltage=3});
+                cascade_bringup::moveToHeight(20,500, {.minVoltage=3,.maxVoltage=3});
                 pros::delay(100);
                 cascade_bringup::stop();
             }''')

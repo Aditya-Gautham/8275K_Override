@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <vector>
+#include "pros/rtos.h"
 #include "robot/driver_controls.hpp"
+#include "subsystems/cascade.hpp"
 #include "subsystems/claw.hpp"
 #include "subsystems/ratchet_claw.hpp"
 #include "subsystems/toggle_pistons.hpp"
@@ -97,24 +99,27 @@ inline void driverArcade(int throttle, int steer) {
 }
 }
 namespace cascade_bringup {
-inline void updateDriverInputs(cascade_manual::DriverInputs inputs, bool homePressed = false) {
+inline void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool homePressed) {
     ++fixture::liftUpdates;
     if (homePressed) ++fixture::homeStarts;
     if (inputs.enabled && inputs.positive) ++fixture::liftUpUpdates;
     if (inputs.enabled && inputs.negative) ++fixture::liftDownUpdates;
 }
 }
-robot::subsystems::Claw manualClaw({.enabled = false});
 robot::subsystems::RatchetClaw ratchetClaw;
+struct {
+    robot::subsystems::RatchetClaw& claw() { return ratchetClaw; }
+} superstructure;
 robot::subsystems::TogglePistons togglePistons;
 inline bool driverEnabled() { return robot::driverEnabled(); }
 inline void cancelRoutine() {}
-inline void stopAll() { ratchetClaw.stop(); }
+inline void stopAll() { ratchetClaw.stop(); ratchetClaw.service(); }
 
 void fixture::advance() {
-    manualClaw.serviceOutput(); // Disabled compatibility adapter must not write H.
+    ratchetClaw.service(); // The persistent output task consumes this driver sample.
     snapshots.push_back({ratchetClaw.intaking(), pros::motor_test::voltage(), pros::motor_test::velocity(), hWrites()});
     ++index;
+    pros::c::nowMs += 10;
     assert(index < 1000); // A stuck loop fails instead of hanging a test run.
 }
 
@@ -152,7 +157,7 @@ void run(std::vector<fixture::Input> inputs, bool handoff = true, unsigned expec
     const auto idle = simulated.update({});
     assert(!idle.throttle && !idle.steer && !idle.home && !idle.raise && !idle.lower && !idle.claw);
     assert(simulated == driver_controls::Controller{});
-    assert(!ratchetClaw.intaking() && pros::motor_test::commands.back().calledBrake);
+    assert(!ratchetClaw.intaking() && pros::motor_test::voltage() == 0);
     for (const auto& write : pros::motor_test::commands) {
         assert(write.port == 3);
         assert(write.voltage == 0 || write.voltage == 12000 || write.voltage == -12000);
@@ -170,7 +175,7 @@ void expect(unsigned index, bool intaking, bool opening = false) {
     assert(fixture::snapshots[index].hWrites == 0);
 }
 void testDriverLoop() {
-    manualClaw.initialize(); ratchetClaw.initialize(); togglePistons.initialize();
+    ratchetClaw.initialize(); togglePistons.initialize();
     run({{.throttle=-7,.steer=127},{.throttle=-6,.steer=6},
          {.throttle=6,.steer=-6},{.l1=true,.l2=true,.throttle=7,.steer=-127}});
     run({{}, {.y=true}, {}});
@@ -311,8 +316,27 @@ void testLegacyScheduledCommands() {
     assert(!serviceClaw(0xfffffffeu) && serviceClaw(0) && manualClaw.position() == ClawPosition::Open);
 }
 
+void testClawRetentionDoesNotMoveLift() {
+    fixture::inputs = std::vector<fixture::Input>(21, {.r1 = true});
+    fixture::inputs.front().r1 = false;
+    fixture::inputs.back().r2 = true;
+    fixture::index = 0;
+    fixture::handoffOk = true;
+    fixture::homeStarts = fixture::liftUpUpdates = fixture::liftDownUpdates = 0;
+    fixture::snapshots.clear();
+    pros::motor_test::currentMa = 1100;
+    opcontrol();
+    assert(!fixture::homeStarts && !fixture::liftUpUpdates && !fixture::liftDownUpdates);
+    assert(fixture::snapshots[16].voltage == 12000);
+    assert(fixture::snapshots[17].voltage == 3000);
+    assert(fixture::snapshots[19].voltage == 3000);
+    assert(fixture::snapshots[20].voltage == -12000);
+    pros::motor_test::currentMa = 0;
+}
+
 int main() {
     testDriverLoop();
+    testClawRetentionDoesNotMoveLift();
     testLegacyScheduledCommands();
-    std::puts("Real driver: R1/R2 claw, B return, inactive Y, and mode gates: PASS");
+    std::puts("Real driver: R1/R2 claw independent of lift, B return, and mode gates: PASS");
 }

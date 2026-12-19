@@ -20,30 +20,12 @@ class TogglePistonsTests(unittest.TestCase):
             ], cwd=ROOT, check=True)
             subprocess.run([str(executable)], check=True)
 
-    def test_competition_and_driver_wiring(self):
+    def test_legacy_valve_is_not_owned_by_competition_firmware(self):
         source = (ROOT / "src/main.cpp").read_text()
-        self.assertEqual(source.count("robot::subsystems::TogglePistons togglePistons;"), 1)
-        initialize = source.split("void initialize() {", 1)[1].split("void disabled()", 1)[0]
-        self.assertLess(initialize.index("togglePistons.initialize()"), initialize.index("chassis.calibrate()"))
-        disabled = source.split("void disabled() {", 1)[1].split("void competition_initialize()", 1)[0]
-        self.assertNotIn("togglePistons", disabled)
-        prematch = source.split("void competition_initialize() {", 1)[1].split("void autonomous()", 1)[0]
-        self.assertIn("togglePistons.raise()", prematch)
-        auton = source.split("void autonomous() {", 1)[1].split("void opcontrol()", 1)[0]
-        self.assertLess(auton.index("if (!robot::autonomousEnabled()) return;"), auton.index("runAutonomousRoutine("))
-        route = source.split("void runAutonomousRoutine(int index) {", 1)[1].split("void testAutonTask", 1)[0]
-        self.assertLess(route.index("if (!robot::autonomousEnabled()) return;"), route.index("togglePistons.deploy()"))
-        self.assertLess(route.index("togglePistons.deploy()"), route.index("cancelRoutine()"))
-        self.assertLess(route.index("togglePistons.deploy()"), route.index("runRoutine("))
-        driver = source.split("void opcontrol() {", 1)[1]
-        self.assertNotIn("togglePistons.", driver) # G remains available only outside driver control.
-        stop = source.split("void stopAll()", 1)[1].split("bool driverEnabled()", 1)[0]
-        self.assertNotIn("togglePistons", stop)
-        # Routes may explicitly raise/deploy G, but must not repeat startup.
-        self.assertNotIn("togglePistons.initialize()", (ROOT / "src/autons.cpp").read_text())
         header = (ROOT / "include/main.h").read_text()
-        self.assertIn('#include "subsystems/toggle_pistons.hpp"', header)
-        self.assertIn("extern robot::subsystems::TogglePistons togglePistons;", header)
+        routes = (ROOT / "src/autons.cpp").read_text()
+        self.assertNotRegex(source + header + routes, r"\b(?:TogglePistons|togglePistons)\b")
+        self.assertNotIn("subsystems/toggle_pistons", (ROOT / "Makefile").read_text())
 
 
 if __name__ == "__main__":

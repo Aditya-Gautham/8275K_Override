@@ -49,7 +49,7 @@ void pickupDemo() {
     manualClaw.open();
     waitAuton(500);
     manualClaw.close(); // Test pin at (0,0), behind robot center.
-    cascade_bringup::startMoveToHeight(16, 3000, {.minVoltage=12, .maxVoltage=12});
+    cascade_bringup::moveToHeight(16, 3000, {.minVoltage=12, .maxVoltage=12});
     chassis.moveToPoint(0, 33, 3000, {.maxSpeed=60});
     cascade_bringup::waitForHeight();
     waitAuton(300);
@@ -58,13 +58,13 @@ void pickupDemo() {
 }
 void sequenceTest() {
     chassis.setPose(0,0,0);
-    cascade_bringup::startMoveToHeight(20,3000);
+    cascade_bringup::moveToHeight(20,3000);
     chassis.moveToPoint(0,24,3000);
     chassis.turnToHeading(90,2000);
     chassis.moveToPoint(-24,24,3000,{.forwards=false});
     chassis.swingToHeading(0,DriveSide::LEFT,2000);
     cascade_bringup::stop();
-    cascade_bringup::moveToHeight(5,5000,{.minVoltage=3,.maxVoltage=6});
+    if (cascade_bringup::moveToHeight(5,5000,{.minVoltage=3,.maxVoltage=6})) cascade_bringup::waitForHeight();
 }
 void loopsAndHook() {
     chassis.setPose(0,0,0);
@@ -84,7 +84,7 @@ void unsupportedDemo() {
 }
 void busyLift() {
     chassis.setPose(0,0,0);
-    cascade_bringup::startMoveToHeight(20,1000);
-    cascade_bringup::startMoveToHeight(6,1000); // Latest target replaces the pending raise.
+    cascade_bringup::moveToHeight(20,1000);
+    cascade_bringup::moveToHeight(6,1000); // Latest target replaces the pending raise.
     waitAuton(1500);
 }

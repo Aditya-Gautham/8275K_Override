@@ -4,10 +4,9 @@
 
 namespace motiontest {
 /**
- * One-shot action fired in the middle of a drive motion, e.g. clamp the claw
- * before the approach finishes. Arm it right before the move:
+ * One-shot action fired during a drive motion. Arm it right before the move:
  *
- *   motiontest::whenWithin(3, [] { manualClaw.close(); });
+ *   motiontest::whenWithin(3, [] { cascade_bringup::moveToHeight(12); });
  *   chassis.moveToPoint(19.25, 22.25, 1500, {.forwards = false, .minSpeed = 5, .earlyExitRange = 2});
  *
  * moveToPoint / moveToPose call reportRemaining(distance to target) every
@@ -15,8 +14,8 @@ namespace motiontest {
  * the motion worker and the hook clears. The hook also clears when the motion
  * ends (fired or not) and at the start of every routine, so it never leaks
  * into a later motion. Only the most recent whenWithin() counts. The action
- * must be a capture-less lambda or plain function; keep it quick (claw,
- * cascade start request), never a blocking motion.
+ * must be a capture-less lambda or plain function; use a nonblocking
+ * request, never a blocking motion.
  */
 using HookAction = void (*)();
 inline std::atomic<HookAction> hookAction {nullptr};
@@ -39,12 +38,10 @@ inline void reportRemaining(float inches) {
 }
 
 /**
- * Timed one-shot actions: claw, toggle pistons or a cascade request that
- * should happen a fixed time after a motion STARTS, while the route is still
- * blocked inside that motion. Arm them right before the move:
+ * Timed one-shot actions, such as a cascade request a fixed time after a
+ * motion starts while the route is still blocked. Arm them before the move:
  *
- *   motiontest::after(200, [] { manualClaw.open(); });        // 200 ms into the next move
- *   motiontest::after(450, [] { togglePistons.deploy(); });
+ *   motiontest::after(200, [] { cascade_bringup::moveToHeight(12); });
  *   chassis.moveToPoint(18, -2, 400, {.forwards = false, .minSpeed = 65});
  *
  * The runner's output task services them every 5 ms while autonomous is

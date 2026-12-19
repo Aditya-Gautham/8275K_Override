@@ -2,8 +2,20 @@
 #include "main.h"
 #include "robot/motion_runner.hpp"
 #include "subsystems/cascade.hpp"
+#include "cascade/height_release.hpp"
 #include <stdexcept>
 #include <string>
+
+// Historical scoring for sim replay only; this API does not exist on the robot.
+namespace cascade_bringup {
+struct LowerToBottomOptions {
+    double openClawBelowIn = cascade_estimation::unavailable;
+};
+bool startLowerToBottom(uint32_t timeoutMs, LowerToBottomOptions options);
+ReleaseStatus clawReleaseStatus();
+const char* releaseStatusName(ReleaseStatus status);
+bool waitForClawRelease();
+}
 
 extern lemlib::Chassis chassis;
 using lemlib::DriveSide;

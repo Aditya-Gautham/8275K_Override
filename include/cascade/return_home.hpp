@@ -6,7 +6,7 @@
 #include "cascade/estimator.hpp"
 
 namespace cascade_home {
-enum class Phase { Idle, Running, Completed, Overshot, Cancelled, TimedOut, SensorFault, BottomSwitchFault };
+enum class Phase { Idle, Running, Completed, Overshot, Cancelled, TimedOut, SensorFault, BottomSwitchFault, WrongDirection };
 enum class BottomContact { Unavailable, Open, Pressed };
 inline BottomContact readBottomContact(int value, bool pressedHigh) {
     if (value != 0 && value != 1) return BottomContact::Unavailable;
@@ -165,6 +165,7 @@ inline const char* phaseName(Phase phase) {
         case Phase::TimedOut: return "TIMEOUT";
         case Phase::SensorFault: return "SENSOR FAULT";
         case Phase::BottomSwitchFault: return "SWITCH FAULT";
+        case Phase::WrongDirection: return "TARGET BELOW LIFT";
     }
     return "UNKNOWN";
 }

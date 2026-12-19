@@ -18,19 +18,10 @@ std::atomic<unsigned> heightEpoch{1}, requestedHeightEpoch{0};
 std::atomic<bool> heightPending{false}, heightStartRejected{false};
 std::atomic<float> requestedHeight{0};
 std::atomic<uint32_t> requestedTimeout{0}, requestedStarted{0};
-std::atomic<int> requestedRaiseMv{0}, requestedMinVoltageMv{0}, requestedMaxVoltageMv{12000};
+std::atomic<int> requestedMinVoltageMv{0}, requestedMaxVoltageMv{12000};
 std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Idle};
-enum class HeightKind { FixedVoltage, LowerToBottom, Breakaway };
-std::atomic<HeightKind> requestedKind{HeightKind::FixedVoltage};
-std::atomic<unsigned> requestedReleaseTicket{0};
-std::atomic<float> requestedReleaseHeight{NAN};
-detail::ReleaseRecord releaseStatus;
-struct FakeClaw {
-    unsigned ticket = 0;
-    unsigned armAutomaticRelease() { return ++ticket; }
-    void cancelAutomaticRelease() { ++ticket; }
-    void cancelAutomaticRelease(unsigned old) { if (old == ticket) ++ticket; }
-} manualClaw;
+enum class HeightKind { RaisePid, ReturnToBottom, Breakaway };
+std::atomic<HeightKind> requestedKind{HeightKind::RaisePid};
 struct RequestMutex {
     bool available = true, held = false;
     std::function<void()> onTake;
@@ -56,42 +47,38 @@ void endRequest() {
 }
 
 // ACTUAL_REQUEST_IMPLEMENTATION
-// ACTUAL_BLOCKING_IMPLEMENTATION
 } // namespace cascade_bringup
 
 int main() {
     using namespace cascade_bringup;
-    assert(startMoveToHeight(12)); // Existing one-argument/default-timeout call.
-    assert(requestedTimeout == 10000 && requestedRaiseMv == 0);
+    assert(moveToHeight(12)); // One-argument/default-timeout call.
+    assert(requestedTimeout == 10000);
     assert(requestedMinVoltageMv == 0 && requestedMaxVoltageMv == 12000);
     endRequest();
-    assert(startMoveToHeight(12, 1500));
+    assert(moveToHeight(12, 1500));
     assert(requestedTimeout == 1500);
     endRequest();
-    assert(startMoveToHeight(12, 1500, 6000)); // Existing legacy millivolt override.
-    assert(requestedRaiseMv == 6000);
-    endRequest();
-    assert(startRaiseFullSpeed(20));
-    assert(requestedRaiseMv == 12000);
-    assert(requestedMinVoltageMv == 0 && requestedMaxVoltageMv == 12000);
+    assert(returnToBottom());
+    assert(requestedKind == HeightKind::ReturnToBottom && requestedHeight == bottomHeightIn);
+    assert(requestedTimeout == switchReturnConfig.timeoutMs);
     endRequest();
 
     HeightMoveOptions options{.minVoltage = 2, .maxVoltage = 6};
-    assert(startMoveToHeight(12, 1500, options));
+    assert(moveToHeight(12, 1500, options));
     options.minVoltage = 9; options.maxVoltage = 10; // Caller changes do not mutate the pending request.
     assert(requestedMinVoltageMv == 2000 && requestedMaxVoltageMv == 6000);
-    assert(requestedHeight == 12 && requestedTimeout == 1500 && requestedRaiseMv == 0);
+    assert(requestedHeight == 12 && requestedTimeout == 1500);
     assert(heightPending && requestedHeightEpoch == heightEpoch && requestedStarted == 1234);
     // A valid new target replaces the WHOLE pending snapshot, then a running one.
     const auto firstToken = requestedHeightEpoch.load();
     pros::clockNow = 1300;
-    assert(startMoveToHeight(25, 2000, {.minVoltage = 3, .maxVoltage = 4}));
+    assert(moveToHeight(25, 2000, {.minVoltage = 3, .maxVoltage = 4}));
     assert(requestedHeight == 25 && requestedMinVoltageMv == 3000 && requestedMaxVoltageMv == 4000);
     assert(requestedTimeout == 2000 && requestedStarted == 1300 && requestedHeightEpoch != firstToken);
     heightPending.store(false); // Simulate consumer accepting it: phase still Running.
     const auto secondToken = requestedHeightEpoch.load();
     pros::clockNow = 1400;
-    assert(startMoveToHeight(12, 1500, {.minVoltage = 2, .maxVoltage = 6}));
+    assert(moveToHeight(12, 1500, {.minVoltage = 2, .maxVoltage = 6}));
     assert(requestedHeight == 12 && requestedMaxVoltageMv == 6000);
     assert(requestedTimeout == 1500 && requestedStarted == 1400 && requestedHeightEpoch != secondToken);
     assert(heightPending && !heightStartRejected && !heightRequestMutex.held);
@@ -103,50 +90,55 @@ int main() {
                                HeightMoveOptions{0, 13}, HeightMoveOptions{0, -1},
                                HeightMoveOptions{nan, 6}, HeightMoveOptions{0, nan},
                                HeightMoveOptions{inf, 6}, HeightMoveOptions{0, inf}}) {
-        assert(!startMoveToHeight(99, 1000, invalid));
+        assert(!moveToHeight(99, 1000, invalid));
         assert(heightStartRejected && requestedHeight == 12);
         assert(requestedMinVoltageMv == 2000 && requestedMaxVoltageMv == 6000);
         assert(heightEpoch == validToken && requestedHeightEpoch == validToken);
     }
     // Infrastructure/mode failure must not corrupt the current request.
     heightRequestMutex.available = false;
-    assert(!startMoveToHeight(99));
+    assert(!moveToHeight(99));
     assert(requestedHeight == 12 && heightEpoch == validToken);
     heightRequestMutex.available = true;
     heightRequestMutex.onTake = [] { ++heightEpoch; }; // A concurrent stop wins.
-    assert(!startMoveToHeight(99));
+    assert(!moveToHeight(99));
     assert(!heightRequestMutex.held && requestedHeightEpoch == validToken);
     heightRequestMutex.onTake = [] { enabled = false; };
-    assert(!startMoveToHeight(99));
+    assert(!moveToHeight(99));
     assert(!heightRequestMutex.held && requestedHeight == 12);
     heightRequestMutex.onTake = {}; enabled = true;
     endRequest();
-    assert(!startMoveToHeight(12, 1500, -1));
-    assert(!startMoveToHeight(12, 1500, 12001));
-    assert(!startMoveToHeight(nan, 1500, HeightMoveOptions{}));
-    assert(!startMoveToHeight(12, 0, HeightMoveOptions{}));
-    assert(!startMoveToHeight(12, 10001, HeightMoveOptions{}));
+    assert(!moveToHeight(nan, 1500, HeightMoveOptions{}));
+    assert(!moveToHeight(12, 0, HeightMoveOptions{}));
+    assert(!moveToHeight(12, 10001, HeightMoveOptions{}));
     enabled = false;
-    assert(!startMoveToHeight(12, 1500, {.minVoltage = 2, .maxVoltage = 6}));
+    assert(!moveToHeight(12, 1500, {.minVoltage = 2, .maxVoltage = 6}));
     enabled = true;
-    assert(startMoveToHeight(12, 1500, {.minVoltage = 2.1234, .maxVoltage = 6.7896}));
+    assert(moveToHeight(12, 1500, {.minVoltage = 2.1234, .maxVoltage = 6.7896}));
     assert(requestedMinVoltageMv == 2123 && requestedMaxVoltageMv == 6790);
     endRequest();
-    assert(startMoveToHeight(12)); // No limits leak into the next default/legacy request.
+    assert(moveToHeight(12)); // No limits leak into the next default request.
     assert(requestedMinVoltageMv == 0 && requestedMaxVoltageMv == 12000);
     endRequest();
-    assert(startMoveToHeight(12, 1500, {.minVoltage = 0, .maxVoltage = 0}));
+    assert(moveToHeight(12, 1500, {.minVoltage = 0, .maxVoltage = 0}));
     assert(requestedMinVoltageMv == 0 && requestedMaxVoltageMv == 0);
     endRequest();
-    assert(startMoveToHeight(12, 1500, {.minVoltage = 3, .maxVoltage = 3}));
+    assert(moveToHeight(12, 1500, {.minVoltage = 3, .maxVoltage = 3}));
     assert(requestedMinVoltageMv == 3000 && requestedMaxVoltageMv == 3000);
     endRequest();
 
+    assert(moveToHeight(12)); // The short name publishes without waiting.
+    assert(waitCalls == 0 && heightPending && requestedTimeout == 10000);
+    assert(returnToBottom());
+    assert(waitCalls == 0 && heightPending && requestedKind == HeightKind::ReturnToBottom);
+    endRequest();
     assert(moveToHeight(12, 1500, {.minVoltage = 2, .maxVoltage = 6}));
-    assert(waitCalls == 1 && requestedMinVoltageMv == 2000 && requestedMaxVoltageMv == 6000);
-    assert(moveToHeight(12)); // Existing blocking source call still compiles and uses defaults.
-    assert(waitCalls == 2 && requestedMinVoltageMv == 0 && requestedMaxVoltageMv == 12000);
-    assert(!moveToHeight(12, 1500, {.minVoltage = 8, .maxVoltage = 6}));
-    assert(waitCalls == 2); // A rejected request must not wait on a previous request.
-    std::puts("Cascade request limits: overloads, units, validation, snapshot, defaults and blocking: PASS");
+    assert(waitCalls == 0 && requestedMinVoltageMv == 2000 && requestedMaxVoltageMv == 6000);
+    assert(waitForHeight()); // Wait is a separate, explicit call.
+    assert(waitCalls == 1);
+    assert(!returnToBottom(0) && waitCalls == 1);
+    assert(returnToBottom());
+    assert(waitCalls == 1 && heightPending);
+    assert(waitForHeight() && waitCalls == 2);
+    std::puts("Cascade request limits: units, validation, snapshots, defaults and explicit waits: PASS");
 }

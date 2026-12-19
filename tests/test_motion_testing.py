@@ -85,7 +85,7 @@ class MotionTests(unittest.TestCase):
         adapter=(ROOT/"src/subsystems/cascade.cpp").read_text()
         wait=adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("void stop()")]
         start=adapter[adapter.index("bool startHeightRequest("):adapter.index("bool runBreakawayTest()")]
-        start+=adapter[adapter.index("bool startMoveToHeight("):adapter.index("ReleaseStatus clawReleaseStatus()")]
+        start+=adapter[adapter.index("bool moveToHeight("):adapter.index("bool heightMotionHealthy()")]
         self.assertIn("return autonomousEnabled() &&",wait)
         self.assertIn("heightEpoch.load() == token",wait)
         self.assertIn("cascade_home::Phase::Completed",wait)
@@ -93,25 +93,25 @@ class MotionTests(unittest.TestCase):
         for forbidden in ("mutex.take", "move_voltage", "apply(", "rotation.reset_position", "estimator.initializeAtBottom"):
             self.assertNotIn(forbidden,wait)
         sample=adapter[adapter.index("void sample()"):adapter.index("void sampleTask()")]
-        self.assertIn("auto config = autonomousHeightConfig",sample)
+        self.assertIn("auto config = autonomousRaiseConfig",sample)
         self.assertIn("config.targetHeightIn = std::max(bottomHeightIn, double(requestedHeight.load()))",sample)
-        self.assertIn("raiseMv > 0) config.raiseMv = raiseMv",sample)
-        self.assertIn("raiseMv < 0 || raiseMv > 12000",start)
-        self.assertIn("return startMoveToHeight(floorHeightIn, timeoutMs, 12000);",start)
+        self.assertIn("config.maxVoltageMv = requestedMaxVoltageMv.load()",sample)
+        self.assertIn("minVoltageMv < 0 || minVoltageMv > maxVoltageMv || maxVoltageMv > 12000",start)
+        self.assertIn("return startHeightRequest(bottomHeightIn, timeoutMs, 0, 12000, HeightKind::ReturnToBottom);",start)
         self.assertIn("heightEnabled(activeKind) && activeHeightEpoch == heightEpoch.load()",sample)
         self.assertLess(sample.index("apply(diagnostics.control)"),
                         sample.index("heightPhase.store"))
         stop=adapter[adapter.index("void stop()"):adapter.index("Diagnostics status()")]
         self.assertIn("heightEpoch.fetch_add(1)",stop)
         self.assertNotIn("mutex.take",stop)
-        driver=adapter[adapter.index("void updateDriverInputs("):adapter.index("bool startMoveToHeight(")]
+        driver=adapter[adapter.index("void updateDriverInputs("):adapter.index("bool moveToHeight(")]
         self.assertNotIn("mutex.take",driver)
         self.assertNotIn("apply(",driver)
         self.assertEqual(adapter.count("motors[i].move_voltage"),1)
         self.assertNotIn("motors[i].move_velocity",adapter)
         self.assertIn("uint32_t(pros::millis() - lastDriverInputMs) <= 50",sample)
         self.assertIn("if (observedEpoch != epoch)",sample)
-        self.assertLess(sample.index("autonomousHeight.cancel(); autonomousLower.cancel(); returnHome.cancel(); control.stop();"),
+        self.assertLess(sample.index("autonomousHeight.cancel(); autonomousReturn.cancel(); returnHome.cancel(); control.stop();"),
                         sample.index("heightPending.exchange(false)"))
         main=(ROOT/"src/main.cpp").read_text()
         self.assertNotIn("cascade_bringup::status()",main[main.index("void opcontrol() {"):])

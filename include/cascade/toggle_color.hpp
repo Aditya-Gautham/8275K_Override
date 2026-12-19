@@ -39,7 +39,8 @@ inline Color classify(double hue, double saturation, int proximity, const Config
 // fresh qualifying samples can start it again without a cooldown.
 class Controller {
   public:
-    explicit Controller(Config config = {}) : config_(config) {}
+    explicit Controller(Config config = {}, unsigned matchSamples = 1)
+        : config_(config), matchSamples_(std::max(1u, matchSamples)) {}
     int update(bool allowed, Color target, bool healthy, bool fresh, Color observed, bool nearby) {
         if (!allowed || (target != Color::Red && target != Color::Blue)) {
             reset(target);
@@ -59,10 +60,12 @@ class Controller {
         if (phase_ == Phase::Idle || phase_ == Phase::SensorFault) phase_ = Phase::Waiting;
         if (fresh) {
             if (observed == target_) {
-                phase_ = Phase::Matched;
+                if (matches_ < matchSamples_) ++matches_;
+                if (matches_ == matchSamples_) phase_ = Phase::Matched;
                 consecutive_ = 0;
                 return 0;
             }
+            matches_ = 0;
             if (phase_ != Phase::Seeking) {
                 phase_ = Phase::Waiting;
                 if (observed == Color::Unknown) consecutive_ = 0;
@@ -71,7 +74,7 @@ class Controller {
                 if (consecutive_ >= 2) phase_ = Phase::Seeking;
             }
         }
-        return phase_ == Phase::Seeking ? -std::clamp(config_.voltageMv, 0, 12000) : 0;
+        return phase_ == Phase::Seeking && matches_ == 0 ? -std::clamp(config_.voltageMv, 0, 12000) : 0;
     }
     Phase phase() const { return phase_; }
   private:
@@ -80,10 +83,13 @@ class Controller {
         phase_ = Phase::Idle;
         previous_ = Color::Unknown;
         consecutive_ = 0;
+        matches_ = 0;
     }
     Config config_;
+    unsigned matchSamples_;
     Color target_ = Color::Unknown, previous_ = Color::Unknown;
     Phase phase_ = Phase::Idle;
     unsigned consecutive_ = 0;
+    unsigned matches_ = 0;
 };
 } // namespace toggle_color

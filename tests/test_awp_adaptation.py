@@ -1,6 +1,5 @@
 """Branch integration contracts; these do not establish physical route accuracy."""
 from pathlib import Path
-import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,12 +12,11 @@ class AwpAdaptationTests(unittest.TestCase):
         for forbidden in ("pros::Task", "leftMotors", "rightMotors", "requestMotionStart"):
             self.assertNotIn(forbidden, adapter)
 
-    def test_delayed_claw_commands_check_autonomous_ownership(self):
+    def test_elims_waits_check_autonomous_ownership(self):
         routes = (ROOT / "src/autons.cpp").read_text()
-        active = routes.split("void elims() {", 1)[1].split("/*", 1)[0]
+        active = routes.split("void elims() {", 1)[1].split("void swingBenchmark()", 1)[0]
         self.assertNotIn("pros::delay(", active)
-        for statement in re.findall(r"[^\n]*manualClaw\.(?:open|close)\(\);", active):
-            self.assertIn("if (!motiontest::allowed()) return;\n" + statement, active)
+        self.assertIn("if (!waitAuton(550)) return;", active)
         wait = routes.split("bool waitAuton(", 1)[1].split("bool routeReady()", 1)[0]
         self.assertIn("if (!motiontest::allowed()) return false;", wait)
         self.assertIn("remaining < 10 ? remaining : 10", wait)

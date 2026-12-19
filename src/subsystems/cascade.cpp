@@ -1,23 +1,19 @@
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
-#include "subsystems/claw.hpp"
+#include "subsystems/active_toggle.hpp"
 #include <atomic>
 #include <cmath>
-#include <optional>
 
 #include "pros/adi.hpp"
 #include "pros/device.hpp"
 #include "pros/error.h"
 #include "pros/misc.hpp"
 #include "pros/motors.hpp"
-#include "pros/optical.hpp"
 #include "pros/rotation.hpp"
 #include "pros/rtos.hpp"
 #include "robot/mode.hpp"
 #include "robot/cascade_capture.hpp"
 #include "robot/competition.hpp"
-
-extern robot::subsystems::Claw manualClaw; // Existing sole owner of valve H.
 
 namespace cascade_bringup {
 namespace {
@@ -27,24 +23,18 @@ pros::Motor motors[3] {{motorPorts[0], pros::MotorGears::blue},
                        {motorPorts[2], pros::MotorGears::green}};
 pros::Rotation rotation(rotationPort);
 pros::adi::DigitalIn bottomSwitch(bottomSwitchPort);
-std::optional<pros::Optical> toggleOptical;
-toggle_color::Controller colorToggle(toggleColorConfig);
+robot::subsystems::ActiveToggle* activeToggle = nullptr;
 pros::Mutex mutex;
 pros::Mutex heightRequestMutex; // Protect only request copies/phase publication, never lift travel.
 cascade_manual::Controller control(initialReversals);
 cascade_home::SwitchReturnController returnHome(switchReturnConfig);
-cascade_home::Controller autonomousHeight(autonomousHeightConfig);
-cascade_home::PidController autonomousLower(scoringLowerConfig);
+cascade_home::PidController autonomousHeight(autonomousRaiseConfig);
+cascade_home::SwitchReturnController autonomousReturn(switchReturnConfig);
 // Estimated ceiling inside the characterized mid-travel band, not a physical end stop.
 cascade_breakaway::Controller breakaway(bottomHeightIn, 37.5, breakawayTransferConfig);
-enum class HeightKind { FixedVoltage, LowerToBottom, Breakaway };
-std::atomic<HeightKind> requestedKind{HeightKind::FixedVoltage};
-HeightKind activeKind = HeightKind::FixedVoltage; // sampler-owned
-std::atomic<float> requestedReleaseHeight{0};
-std::atomic<uint32_t> requestedReleaseTicket{0};
-detail::ReleaseRecord releaseStatus;
-uint32_t activeReleaseTicket = 0;
-double activeReleaseHeight = 0;
+enum class HeightKind { RaisePid, ReturnToBottom, Breakaway };
+std::atomic<HeightKind> requestedKind{HeightKind::RaisePid};
+HeightKind activeKind = HeightKind::RaisePid; // sampler-owned
 // One autonomous-callback producer, one persistent sampler consumer. Callbacks
 // publish values, never hold a mutex while waiting for lift travel.
 std::atomic<unsigned> heightEpoch{1}, requestedHeightEpoch{0};
@@ -52,7 +42,6 @@ std::atomic<bool> heightPending{false};
 std::atomic<bool> heightStartRejected{false};
 std::atomic<float> requestedHeight{10};
 std::atomic<uint32_t> requestedTimeout{10000};
-std::atomic<int> requestedRaiseMv{0}; // 0 = autonomousHeightConfig raise speed
 std::atomic<int> requestedMinVoltageMv{0}, requestedMaxVoltageMv{12000};
 std::atomic<uint32_t> requestedStarted{0};
 std::atomic<bool> heightFeedbackHealthy{false};
@@ -61,40 +50,6 @@ std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Idle};
 unsigned activeHeightEpoch = 0; // sampler-owned
 unsigned observedEpoch = 0; // cancel old controllers even if fresh inputs arrive before this tick
 bool manualHalfOnly = false; // Sampler-owned, latched only for the current L2 hold.
-struct ToggleReading {
-    toggle_color::Color color = toggle_color::Color::Unknown;
-    double hue = cascade_estimation::unavailable;
-    bool healthy = false, fresh = false, nearby = false;
-    double saturation = cascade_estimation::unavailable;
-    int proximity = -1;
-};
-
-ToggleReading readToggleOptical(uint32_t now) {
-    static ToggleReading latest;
-    static uint32_t sampledAt = 0;
-    static bool configured = false;
-    latest.fresh = false;
-    if (!toggleOptical || !toggleOptical->is_installed()) {
-        configured = false;
-        latest = {};
-    } else if (!sampledAt || uint32_t(now - sampledAt) >= toggleOpticalSampleMs) {
-        sampledAt = now;
-        if (!configured)
-            configured = toggleOptical->disable_gesture() == 1 &&
-                         toggleOptical->set_integration_time(20) == 1 &&
-                         toggleOptical->set_led_pwm(35) == 1;
-        if (configured) {
-            const double hue = toggleOptical->get_hue(), saturation = toggleOptical->get_saturation();
-            const int proximity = toggleOptical->get_proximity();
-            const bool healthy = toggle_color::validReading(hue, saturation, proximity);
-            latest = {toggle_color::classify(hue, saturation, proximity, toggleColorConfig),
-                      healthy ? hue : cascade_estimation::unavailable, healthy, true,
-                      healthy && proximity >= toggleColorConfig.minimumSeekProximity,
-                      healthy ? saturation : cascade_estimation::unavailable, healthy ? proximity : -1};
-        }
-    }
-    return latest;
-}
 std::atomic<bool> manualEnabled{false}, manualUp{false}, manualDown{false}, homeRequested{false}, homeActive{false};
 std::atomic<uint32_t> manualUpdated{0};
 std::atomic<unsigned> manualEpoch{0};
@@ -106,9 +61,6 @@ std::array<bool, 3> commandWriteOk{};
 uint32_t lastCaptureDiagnosticsMs = 0;
 bool haveCaptureDiagnostics = false;
 cascade_capture::Sample captureDiagnostics;
-bool returnCoastActive = false; // Sampler-owned legacy scoring brake override.
-std::array<pros::MotorBrake, 3> previousBrakeModes {
-    pros::MotorBrake::hold, pros::MotorBrake::hold, pros::MotorBrake::hold};
 
 bool autonomousEnabled() { return robot::autonomousEnabled(); } // field or SELECT-tab test run
 bool heightEnabled(HeightKind kind) {
@@ -126,22 +78,13 @@ cascade_home::State breakawayHeightState() {
     }
 }
 
+cascade_home::State autonomousLiftState() {
+    if (activeKind == HeightKind::Breakaway) return breakawayHeightState();
+    return activeKind == HeightKind::ReturnToBottom ? autonomousReturn.state() : autonomousHeight.state();
+}
+
 void apply(const cascade_manual::State& state) {
-    // Preserve the scoring-only coast override. All three motors use their
-    // original brake modes outside a scoring return.
-    const bool returning = autonomousLower.state().active();
-    if (returning != returnCoastActive) {
-        for (unsigned i = 0; i < 3; ++i) {
-            if (returning) {
-                const auto previous = motors[i].get_brake_mode();
-                // A missing motor cannot supply a previous mode; retain the
-                // last known snapshot (startup fallback is HOLD), not INVALID.
-                if (previous != pros::MotorBrake::invalid) previousBrakeModes[i] = previous;
-            }
-            motors[i].set_brake_mode(returning ? pros::MotorBrake::coast : previousBrakeModes[i]);
-        }
-        returnCoastActive = returning;
-    }
+    // Both automatic paths retain the same HOLD mode as manual driver control.
     for (unsigned i = 0; i < 3; ++i) {
         const auto result = state.commandMv[i] ? motors[i].move_voltage(state.commandMv[i]) : motors[i].brake();
         commandWriteUs[i] = pros::micros();
@@ -172,7 +115,7 @@ void sample() {
     std::array<bool, 3> connected;
     for (unsigned i = 0; i < 3; ++i)
         connected[i] = pros::Device::get_plugged_type(motorPorts[i]) == pros::DeviceType::motor;
-    const auto toggleReading = readToggleOptical(pros::millis());
+    activeToggle->pollOptical(pros::millis());
     input.timestampMs = pros::millis();
     mutex.take(TIMEOUT_MAX);
     estimator.update(input);
@@ -190,18 +133,13 @@ void sample() {
     if (observedEpoch != epoch) {
         observedEpoch = epoch;
         manualHalfOnly = false;
-        colorToggle.update(false, toggle_color::Color::Unknown, false, false,
-                           toggle_color::Color::Unknown, false);
-        autonomousHeight.cancel(); autonomousLower.cancel(); returnHome.cancel(); control.stop();
+        autonomousHeight.cancel(); autonomousReturn.cancel(); returnHome.cancel(); control.stop();
         breakaway.cancel();
-        manualClaw.cancelAutomaticRelease(activeReleaseTicket);
-        releaseStatus.finish(activeHeightEpoch, ReleaseStatus::Cancelled);
-        activeReleaseTicket = 0;
-        diagnostics.autonomousHeight = autonomousHeight.state();
+        diagnostics.autonomousHeight = autonomousLiftState();
         diagnostics.returnHome = returnHome.state();
     }
     bool request = false;
-    const bool wasActive = autonomousHeight.state().active() || autonomousLower.state().active() ||
+    const bool wasActive = autonomousHeight.state().active() || autonomousReturn.state().active() ||
                            breakaway.state().active();
     // A new target may arrive while the old controller runs. Copy the complete
     // target/timeout/voltage snapshot together; never wait in the sampler.
@@ -212,27 +150,18 @@ void sample() {
             observedEpoch = activeHeightEpoch; // May have arrived after this tick's initial epoch read.
             activeKind = requestedKind.load();
             breakaway.cancel(); // A new request takes sole lift ownership on this tick.
-            activeReleaseTicket = requestedReleaseTicket.load();
-            activeReleaseHeight = requestedReleaseHeight.load();
-            auto config = autonomousHeightConfig; // raise 70% / lower 15%: see cascade_config.hpp
-            // Old routes can ask for heights below the new reference. Treat those
-            // as bottom moves instead of driving down until an impossible timeout.
+            auto config = autonomousRaiseConfig;
             config.targetHeightIn = std::max(bottomHeightIn, double(requestedHeight.load()));
             config.timeoutMs = requestedTimeout.load();
-            if (const int raiseMv = requestedRaiseMv.load(); raiseMv > 0) config.raiseMv = raiseMv;
-            config.minVoltageMv = requestedMinVoltageMv.load();
             config.maxVoltageMv = requestedMaxVoltageMv.load();
-            diagnostics.autonomousTargetIn = config.targetHeightIn;
-            autonomousHeight = cascade_home::Controller(config);
-            auto lowerConfig = scoringLowerConfig;
-            lowerConfig.timeoutMs = requestedTimeout.load();
-            // Lowering-only: do not raise when already below the calibrated bottom.
-            if (diagnostics.encoder.heightValid && std::isfinite(diagnostics.encoder.heightIn))
-                lowerConfig.targetHeightIn = std::min(lowerConfig.targetHeightIn, diagnostics.encoder.heightIn);
-            autonomousLower = cascade_home::PidController(lowerConfig);
-            diagnostics.autonomousLowerToBottom = activeKind == HeightKind::LowerToBottom;
-            diagnostics.releaseHeightIn = diagnostics.autonomousLowerToBottom ? activeReleaseHeight :
-                cascade_estimation::unavailable;
+            config.minVoltageMv = requestedMinVoltageMv.load();
+            autonomousHeight = cascade_home::PidController(config);
+
+            auto bottomConfig = switchReturnConfig;
+            bottomConfig.timeoutMs = requestedTimeout.load();
+            autonomousReturn = cascade_home::SwitchReturnController(bottomConfig);
+            diagnostics.autonomousReturningToBottom = activeKind == HeightKind::ReturnToBottom;
+            diagnostics.autonomousTargetIn = diagnostics.autonomousReturningToBottom ? bottomHeightIn : config.targetHeightIn;
             returnHome.cancel();
             diagnostics.returnHome = returnHome.state();
         }
@@ -246,22 +175,23 @@ void sample() {
             const bool allConnected = connected[0] && connected[1] && connected[2];
             const bool previousWriteOk = request || (commandWriteOk[0] && commandWriteOk[1] && commandWriteOk[2]);
             breakaway.update(input.timestampMs, enabled, request, allConnected && previousWriteOk, diagnostics.encoder);
-        } else if (activeKind == HeightKind::LowerToBottom)
-            autonomousLower.update(input.timestampMs, enabled, false, request, diagnostics.encoder);
-        else autonomousHeight.update(input.timestampMs, enabled, false, request, diagnostics.encoder);
+        } else {
+            auto feedback = diagnostics.encoder;
+            for (const bool online : connected) feedback.heightValid &= online;
+            if (activeKind == HeightKind::ReturnToBottom)
+                autonomousReturn.update(input.timestampMs, enabled, false, request, feedback, diagnostics.bottomContact);
+            else
+                autonomousHeight.update(input.timestampMs, enabled, false, request, feedback);
+        }
         control.stop();
-        const auto heightState = [&] {
-            if (activeKind == HeightKind::Breakaway) return breakawayHeightState();
-            return activeKind == HeightKind::LowerToBottom ? autonomousLower.state() : autonomousHeight.state();
-        };
-        diagnostics.autonomousHeight = heightState();
+        diagnostics.autonomousHeight = autonomousLiftState();
         if (diagnostics.autonomousHeight.active()) control.setVoltage(diagnostics.autonomousHeight.commandMv);
         diagnostics.control = control.state();
         // A mode/generation change between sampling and output must command zero.
         if (!heightEnabled(activeKind) || activeHeightEpoch != heightEpoch.load()) {
-            autonomousHeight.cancel(); autonomousLower.cancel(); control.stop();
+            autonomousHeight.cancel(); autonomousReturn.cancel(); control.stop();
             breakaway.cancel();
-            diagnostics.autonomousHeight = heightState();
+            diagnostics.autonomousHeight = autonomousLiftState();
             diagnostics.control = control.state();
         }
     } else {
@@ -301,51 +231,34 @@ void sample() {
                         !gated.positive && !gated.negative && !homeRequest && !homeWasActive &&
                         !returnHome.state().active() && connected[halfMotorIndex];
     }
-    const auto selectedColor = AUTON_ALLIANCE_RED.load() ? toggle_color::Color::Red : toggle_color::Color::Blue;
-    const int toggleMv = colorToggle.update(toggleOptical.has_value() && toggleAllowed,
-        selectedColor, toggleReading.healthy, toggleReading.fresh, toggleReading.color, toggleReading.nearby);
-    diagnostics.toggleObserved = toggleReading.color;
-    diagnostics.toggleHueDeg = toggleReading.hue;
-    diagnostics.toggleSaturation = toggleReading.saturation;
-    diagnostics.toggleProximity = toggleReading.proximity;
-    diagnostics.togglePhase = colorToggle.phase();
-    if (toggleMv && diagnostics.control.commandMv[0] == 0 && diagnostics.control.commandMv[1] == 0 &&
-        diagnostics.control.commandMv[halfMotorIndex] == 0) {
+    // P20 is shared. Toggle contributes only when the lift is not driving;
+    // the cascade sampler applies reversals and remains the only motor writer.
+    auto toggle = activeToggle->update(toggleAllowed, request || wasActive, connected[halfMotorIndex]);
+    activeToggle->validateOutput(toggle);
+    const bool useToggle = toggle.voltageMv &&
+        diagnostics.control.commandMv[0] == 0 && diagnostics.control.commandMv[1] == 0 &&
+        diagnostics.control.commandMv[halfMotorIndex] == 0;
+    if (useToggle) {
         diagnostics.control.enabled = true;
         diagnostics.control.commandMv[halfMotorIndex] =
-            diagnostics.control.reversed[halfMotorIndex] ? -toggleMv : toggleMv;
+            diagnostics.control.reversed[halfMotorIndex] ? -toggle.voltageMv : toggle.voltageMv;
+    }
+    apply(diagnostics.control);
+    if (toggle.autonToken) {
+        const bool accepted = commandWriteOk[halfMotorIndex];
+        if (!accepted && useToggle) {
+            diagnostics.control.commandMv[halfMotorIndex] = 0;
+            apply(diagnostics.control); // Attempt to brake after a failed powered write.
+        }
+        activeToggle->acknowledgeOutput(toggle, accepted);
     }
     const auto& output = diagnostics.control;
     const int liftMv = output.reversed[halfMotorIndex] ? -output.commandMv[halfMotorIndex]
                                                      : output.commandMv[halfMotorIndex];
-    apply(diagnostics.control);
-    // Retry publication on later ticks even if a completed move could not take
-    // this lock. No old request may publish an open over a newer height request.
+    // Publish completion only after the sampler wrote the stop command.
     if (heightRequestMutex.take(0)) {
-        if (activeHeightEpoch == requestedHeightEpoch.load() && activeHeightEpoch == heightEpoch.load()) {
-            const auto phase = diagnostics.autonomousHeight.phase;
-            if (activeKind == HeightKind::LowerToBottom && releaseStatus.load() == ReleaseStatus::Pending) {
-                auto next = ReleaseStatus::Pending;
-                if (!autonomousEnabled() || phase == cascade_home::Phase::Cancelled)
-                    next = ReleaseStatus::Cancelled;
-                else if (phase == cascade_home::Phase::SensorFault || !heightFeedbackHealthy.load())
-                    next = ReleaseStatus::SensorFault;
-                else if (phase == cascade_home::Phase::TimedOut)
-                    next = ReleaseStatus::TimedOut;
-                else if (!manualClaw.automaticReleaseCurrent(activeReleaseTicket))
-                    next = ReleaseStatus::Superseded;
-                else if (diagnostics.encoder.heightIn < activeReleaseHeight) {
-                    if (manualClaw.openAutomaticRelease(activeReleaseTicket)) next = ReleaseStatus::OpenCommanded;
-                    else next = autonomousEnabled() ? ReleaseStatus::Superseded : ReleaseStatus::Cancelled;
-                }
-                if (next == ReleaseStatus::Pending && !diagnostics.autonomousHeight.active())
-                    next = ReleaseStatus::NotReached;
-                releaseStatus.finish(activeHeightEpoch, next);
-                if (next != ReleaseStatus::Pending && next != ReleaseStatus::OpenCommanded)
-                    manualClaw.cancelAutomaticRelease(activeReleaseTicket);
-            }
-            heightPhase.store(phase); // after zero on completion/fault
-        }
+        if (activeHeightEpoch == requestedHeightEpoch.load() && activeHeightEpoch == heightEpoch.load())
+            heightPhase.store(diagnostics.autonomousHeight.phase);
         heightRequestMutex.give();
     }
     homeActive.store(returnHome.state().active());
@@ -418,11 +331,18 @@ void sampleTask() {
 
 } // namespace
 
-void initialize() {
+void initialize(robot::subsystems::ActiveToggle& toggle) {
     static bool initialized = false;
     if (initialized) return;
     initialized = true;
-    if constexpr (toggleOpticalPort != 0) toggleOptical.emplace(toggleOpticalPort);
+    activeToggle = &toggle;
+    toggle.initialize({
+        [] { return heightEpoch.load(); },
+        [] {
+            return requestedHeightEpoch.load() == heightEpoch.load() &&
+                   (heightPending.load() || heightPhase.load() == cascade_home::Phase::Running);
+        },
+    });
     for (auto& motor : motors) motor.set_brake_mode(pros::MotorBrake::hold);
     stop();
     estimator.initializeAtBottom(); // start fully down; sampler resets P6 once before referencing
@@ -441,12 +361,11 @@ void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnH
 bool returnHomeActive() { return homeActive.load(); }
 
 namespace {
-bool startHeightRequest(double floorHeightIn, uint32_t timeoutMs, int raiseMv,
-                        int minVoltageMv, int maxVoltageMv,
-                        HeightKind kind = HeightKind::FixedVoltage, float releaseHeight = 0) {
+bool startHeightRequest(double floorHeightIn, uint32_t timeoutMs, int minVoltageMv, int maxVoltageMv,
+                        HeightKind kind = HeightKind::RaisePid) {
     const auto timeoutLimit = kind == HeightKind::Breakaway ? cascade_breakaway::timeoutMs : 10000;
     if (!heightEnabled(kind) || !std::isfinite(floorHeightIn) || !std::isfinite(static_cast<float>(floorHeightIn)) ||
-        timeoutMs == 0 || timeoutMs > timeoutLimit || raiseMv < 0 || raiseMv > 12000 ||
+        timeoutMs == 0 || timeoutMs > timeoutLimit ||
         minVoltageMv < 0 || minVoltageMv > maxVoltageMv || maxVoltageMv > 12000) {
         heightStartRejected.store(true);
         return false;
@@ -465,39 +384,21 @@ bool startHeightRequest(double floorHeightIn, uint32_t timeoutMs, int raiseMv,
     }
     heightStartRejected.store(false);
     const unsigned token = previous + 1;
-    manualClaw.cancelAutomaticRelease(requestedReleaseTicket.exchange(0));
-    releaseStatus.finish(previous, ReleaseStatus::Superseded);
-    const auto releaseTicket = kind == HeightKind::LowerToBottom ? manualClaw.armAutomaticRelease() : 0;
-    if (kind == HeightKind::LowerToBottom && releaseTicket == 0) {
-        heightPending.store(false);
-        heightPhase.store(cascade_home::Phase::Cancelled);
-        releaseStatus.store(token, ReleaseStatus::Cancelled);
-        heightStartRejected.store(true);
-        heightRequestMutex.give();
-        return false;
-    }
     requestedHeight.store(static_cast<float>(floorHeightIn)); requestedTimeout.store(timeoutMs);
-    requestedRaiseMv.store(raiseMv);
     requestedMinVoltageMv.store(minVoltageMv); requestedMaxVoltageMv.store(maxVoltageMv);
     requestedStarted.store(pros::millis());
     requestedHeightEpoch.store(token);
     requestedKind.store(kind);
-    requestedReleaseHeight.store(releaseHeight);
-    requestedReleaseTicket.store(releaseTicket);
-    releaseStatus.store(token, kind == HeightKind::LowerToBottom ? ReleaseStatus::Pending : ReleaseStatus::None);
     heightPhase.store(cascade_home::Phase::Running);
     heightPending.store(true);
     heightRequestMutex.give();
-    if (heightEnabled(kind) && heightEpoch.load() == token) return true;
-    manualClaw.cancelAutomaticRelease(releaseTicket);
-    releaseStatus.finish(token, ReleaseStatus::Cancelled);
-    return false;
+    return heightEnabled(kind) && heightEpoch.load() == token;
 }
 } // namespace
 
 bool runBreakawayTest() {
     if (!startHeightRequest(bottomHeightIn + cascade_breakaway::riseIn, cascade_breakaway::timeoutMs,
-                            0, 0, cascade_breakaway::ceilingMv, HeightKind::Breakaway)) return false;
+                            0, cascade_breakaway::ceilingMv, HeightKind::Breakaway)) return false;
     const auto token = requestedHeightEpoch.load();
     const auto start = requestedStarted.load();
     // Let the sampler log a sensor fault itself. The match height wait
@@ -514,71 +415,26 @@ bool runBreakawayTest() {
     return false;
 }
 
-bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs, int raiseMv) {
-    return startHeightRequest(floorHeightIn, timeoutMs, raiseMv, 0, 12000);
-}
-
-bool startMoveToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptions options) {
+bool moveToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptions options) {
     if (!std::isfinite(options.minVoltage) || !std::isfinite(options.maxVoltage) ||
         options.minVoltage < 0 || options.minVoltage > options.maxVoltage || options.maxVoltage > 12) {
         heightStartRejected.store(true);
         return false;
     }
     // Validate volts before converting; publish one owned millivolt snapshot.
-    return startHeightRequest(floorHeightIn, timeoutMs, 0,
+    return startHeightRequest(floorHeightIn, timeoutMs,
                              int(std::lround(options.minVoltage * 1000)),
                              int(std::lround(options.maxVoltage * 1000)));
 }
 
-bool startRaiseFullSpeed(double floorHeightIn, uint32_t timeoutMs) {
-    return startMoveToHeight(floorHeightIn, timeoutMs, 12000);
-}
-
-bool startLowerToBottom(uint32_t timeoutMs, LowerToBottomOptions options) {
-    // Do not let float conversion round a strict '< height' release upward.
-    float threshold = static_cast<float>(options.openClawBelowIn);
-    if (double(threshold) > options.openClawBelowIn)
-        threshold = std::nextafter(threshold, -INFINITY);
-    if (!std::isfinite(options.openClawBelowIn) || !std::isfinite(threshold) ||
-        threshold <= scoringLowerConfig.targetHeightIn + scoringLowerConfig.toleranceIn) {
-        heightStartRejected.store(true);
-        return false; // Invalid options leave the existing request intact.
-    }
-    return startHeightRequest(scoringLowerConfig.targetHeightIn, timeoutMs, 0, 0, 12000,
-                              HeightKind::LowerToBottom, threshold);
-}
-
-ReleaseStatus clawReleaseStatus() { return releaseStatus.load(); }
-
-bool waitForClawRelease() {
-    if (!heightRequestMutex.take(10)) return false;
-    const unsigned token = requestedHeightEpoch.load();
-    const auto ticket = requestedReleaseTicket.load();
-    const auto started = requestedStarted.load(), timeout = requestedTimeout.load();
-    heightRequestMutex.give();
-    while (autonomousEnabled() && heightEpoch.load() == token && ticket != 0) {
-        const auto phase = releaseStatus.load();
-        if (phase == ReleaseStatus::OpenCommanded && manualClaw.automaticReleaseApplied(ticket)) return true;
-        if (phase == ReleaseStatus::OpenCommanded && !manualClaw.automaticReleaseQueued(ticket)) return false;
-        if (phase != ReleaseStatus::Pending && phase != ReleaseStatus::OpenCommanded) return false;
-        if (uint32_t(pros::millis() - started) > timeout + 100) {
-            auto expected = token;
-            if (heightEpoch.compare_exchange_strong(expected, token + 1)) {
-                manualClaw.cancelAutomaticRelease(ticket);
-                releaseStatus.finish(token, ReleaseStatus::TimedOut);
-                heightPhase.store(cascade_home::Phase::TimedOut);
-            }
-            return false;
-        }
-        pros::delay(10);
-    }
-    return false;
+bool returnToBottom(uint32_t timeoutMs) {
+    return startHeightRequest(bottomHeightIn, timeoutMs, 0, 12000, HeightKind::ReturnToBottom);
 }
 
 bool heightMotionHealthy() {
     const auto phase = heightPhase.load();
     return autonomousEnabled() && requestedHeightEpoch.load() == heightEpoch.load() &&
-           heightFeedbackHealthy.load() && uint32_t(pros::millis() - heightFeedbackAt.load()) <= scoringLowerConfig.maxFeedbackAgeMs &&
+           heightFeedbackHealthy.load() && uint32_t(pros::millis() - heightFeedbackAt.load()) <= autonomousRaiseConfig.maxFeedbackAgeMs &&
            (heightPending.load() || phase == cascade_home::Phase::Running || phase == cascade_home::Phase::Completed) &&
            // Do not let a stalled sampler's pending/running job appear healthy indefinitely.
            (phase == cascade_home::Phase::Completed ||
@@ -593,23 +449,14 @@ bool waitForHeight() {
                            heightPhase.load() == cascade_home::Phase::Completed;
     if (!completed) {
         auto expected = token;
-        if (heightEpoch.compare_exchange_strong(expected, token + 1)) {
-            manualClaw.cancelAutomaticRelease(requestedReleaseTicket.load());
-            releaseStatus.finish(token, ReleaseStatus::Cancelled);
-        }
+        heightEpoch.compare_exchange_strong(expected, token + 1);
     }
     return completed;
 }
 
-bool moveToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptions options) {
-    return startMoveToHeight(floorHeightIn, timeoutMs, options) && waitForHeight();
-}
-
 void stop() {
-    manualClaw.cancelAutomaticRelease();
-    const unsigned token = heightEpoch.fetch_add(1);
+    heightEpoch.fetch_add(1);
     heightPending.store(false);
-    releaseStatus.finish(token, ReleaseStatus::Cancelled);
     manualEnabled.store(false); homeRequested.store(false); homeActive.store(false);
     heightPhase.store(cascade_home::Phase::Cancelled);
     // The persistent sampler is the sole lift-output owner and consumes this
@@ -620,23 +467,8 @@ Diagnostics status() {
     mutex.take(TIMEOUT_MAX);
     auto value = diagnostics;
     value.autonomousStartRejected = heightStartRejected.load();
-    value.release = releaseStatus.load();
     mutex.give();
     return value;
-}
-
-const char* releaseStatusName(ReleaseStatus status) {
-    switch (status) {
-        case ReleaseStatus::None: return "NONE";
-        case ReleaseStatus::Pending: return "WAIT HEIGHT";
-        case ReleaseStatus::OpenCommanded: return "OPEN COMMANDED";
-        case ReleaseStatus::Superseded: return "SUPERSEDED";
-        case ReleaseStatus::Cancelled: return "CANCELLED";
-        case ReleaseStatus::TimedOut: return "TIMEOUT";
-        case ReleaseStatus::SensorFault: return "SENSOR FAULT";
-        case ReleaseStatus::NotReached: return "NOT REACHED";
-    }
-    return "UNKNOWN";
 }
 
 const char* referenceName(cascade_estimation::ReferenceStatus reference) {

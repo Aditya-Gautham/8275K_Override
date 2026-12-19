@@ -66,16 +66,17 @@ class DriveBringupTests(unittest.TestCase):
         self.assertIn(Path("src/main.cpp"), sources)
         self.assertIn(Path("src/autons.cpp"), sources)
         self.assertIn(Path("src/subsystems/cascade.cpp"), sources)
-        self.assertIn(Path("src/subsystems/claw.cpp"), sources)
+        self.assertNotIn(Path("src/subsystems/claw.cpp"), sources)
         self.assertIn(Path("src/subsystems/ratchet_claw.cpp"), sources)
-        self.assertIn(Path("src/subsystems/toggle_pistons.cpp"), sources)
+        self.assertIn(Path("src/subsystems/active_toggle.cpp"), sources)
+        self.assertIn(Path("src/robot/superstructure.cpp"), sources)
+        self.assertNotIn(Path("src/subsystems/toggle_pistons.cpp"), sources)
         self.assertIn(Path("src/cascade/estimator.cpp"), sources)
         self.assertIn(Path("src/lemlib/chassis/opcontrol.cpp"), sources)
         self.assertIn(Path("src/lemlib/driveCurve.cpp"), sources)
         allowed = {Path(p) for p in (
-            "src/main.cpp", "src/autons.cpp", "src/subsystems/cascade.cpp", "src/subsystems/claw.cpp",
-            "src/subsystems/ratchet_claw.cpp",
-            "src/subsystems/toggle_pistons.cpp",
+            "src/main.cpp", "src/autons.cpp", "src/subsystems/cascade.cpp",
+            "src/subsystems/ratchet_claw.cpp", "src/subsystems/active_toggle.cpp", "src/robot/superstructure.cpp",
             "src/cascade/estimator.cpp",
             "src/robot/distance_odom.cpp", "src/robot/wall_localizer.cpp",
             "src/robot/screen_ui.cpp", "src/robot/telemetry.cpp",
@@ -125,8 +126,10 @@ class DriveBringupTests(unittest.TestCase):
         self.assertIn("cascade_bringup::updateDriverInputs", symbols)
         self.assertIn("cascade_capture::append", symbols)
         self.assertIn("robot::subsystems::RatchetClaw::updateDriverInput", symbols)
-        self.assertTrue("robot::subsystems::TogglePistons::deploy" in symbols)
-        self.assertFalse("robot::subsystems::TogglePistons::updateDriverInput" in symbols) # R2 is claw-only.
+        self.assertIn("robot::subsystems::ActiveToggle::update", symbols)
+        self.assertNotIn("robot::subsystems::TogglePistons::", symbols)
+        self.assertNotIn("robot::subsystems::Claw::", symbols)
+        self.assertNotIn("SwitchClearController", symbols)
         self.assertIn("cascade_estimation::Estimator::update", symbols)
         self.assertIn("robot::navigationReady", symbols)
         self.assertIn("ui::start", symbols)
@@ -150,13 +153,12 @@ class DriveBringupTests(unittest.TestCase):
 
     def test_claw_mode_integration(self):
         source = (ROOT / "src/main.cpp").read_text()
-        self.assertEqual(source.count(
-            "robot::subsystems::Claw manualClaw({.enabled = cfg::PNEUMATIC_CLAW_ENABLED});"), 1)
-        config = (ROOT / "include/robot/config.hpp").read_text()
-        self.assertIn("inline constexpr bool PNEUMATIC_CLAW_ENABLED = false;", config)
-        self.assertEqual(source.count("manualClaw.initialize()"), 1)
-        self.assertRegex(source, r"robot::subsystems::RatchetClaw\s+ratchetClaw\s*;")
-        self.assertEqual(source.count("ratchetClaw.initialize()"), 1)
+        self.assertNotIn("manualClaw", source)
+        self.assertNotIn("manualClaw", (ROOT / "src/subsystems/cascade.cpp").read_text())
+        self.assertEqual(source.count("superstructure.initialize()"), 1)
+        superstructure = (ROOT / "src/robot/superstructure.cpp").read_text()
+        self.assertIn("cascade_bringup::initialize(activeToggle_);", superstructure)
+        self.assertIn("claw_.initialize();", superstructure)
         driver = source[source.index("void opcontrol() {"):]
         self.assertIn("ratchetClaw.beginDriverControl", driver)
         self.assertLess(driver.index("ratchetClaw.beginDriverControl"), driver.index("while (driverEnabled())"))
@@ -174,13 +176,14 @@ class DriveBringupTests(unittest.TestCase):
         self.assertIn("runAutonomousRoutine(ui::selectedAutonIndex())", callbacks)
         route = source[source.index("void runAutonomousRoutine(int index) {"):
                        source.index("void testAutonTask(void*) {")]
-        self.assertEqual(route.count("manualClaw."), 1)
-        self.assertIn("manualClaw.beginAutonomousControl()", route) # release ownership, not valve state
+        self.assertNotIn("manualClaw.", route)
         self.assertLess(route.index("if (!robot::autonomousEnabled()) return;"),
-                        route.index("manualClaw.beginAutonomousControl()"))
+                        route.index("runRoutine(index)"))
         all_stop = source[source.index("void stopAll()"):source.index("bool driverEnabled()")]
         self.assertNotIn("manualClaw", all_stop)
-        self.assertIn("ratchetClaw.stop()", all_stop)
+        self.assertIn("superstructure.stop()", all_stop)
+        self.assertIn("cascade_bringup::stop()", superstructure)
+        self.assertIn("claw_.stop()", superstructure)
 
     def test_ratchet_claw(self):
         with tempfile.TemporaryDirectory(prefix="8275k-ratchet-test-") as directory:
@@ -226,13 +229,15 @@ class DriveBringupTests(unittest.TestCase):
         self.assertIn("home.update(controllerOnline, homeButton)", driver)
         self.assertIn("driver_controls::lift(driverEnabled() && controllerOnline, l1, l2)", driver)
         self.assertIn("cascade_bringup::updateDriverInputs(lift, homePressed);", driver)
+        self.assertNotIn("clawReachedWall", driver)
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         self.assertIn("returnHome.cancel()", adapter)
         self.assertIn("gated.positive || gated.negative", adapter)
         self.assertIn("control.setVoltage(returnHome.state().commandMv)", adapter)
         self.assertIn("cascade_home::SwitchReturnController returnHome(switchReturnConfig)", adapter)
         self.assertIn("bottomSwitch.get_value()", adapter)
-        self.assertIn("cascade_home::Controller autonomousHeight(autonomousHeightConfig)", adapter)
+        self.assertIn("cascade_home::PidController autonomousHeight(autonomousRaiseConfig)", adapter)
+        self.assertIn("cascade_home::SwitchReturnController autonomousReturn(switchReturnConfig)", adapter)
 
     def test_cascade_home_pid(self):
         with tempfile.TemporaryDirectory(prefix="8275k-home-pid-test-") as directory:
@@ -263,9 +268,7 @@ class DriveBringupTests(unittest.TestCase):
                             "-I", str(ROOT / "include"), str(ROOT / "tests/cascade_two_stage_tests.cpp"),
                             "-o", str(executable)], cwd=ROOT, check=True)
             subprocess.run([str(executable)], check=True)
-        adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
         ui = (ROOT / "src/robot/screen_ui.cpp").read_text()
-        self.assertIn("cascade_home::PidController autonomousLower(scoringLowerConfig)", adapter)
         self.assertIn("cascade_home::phaseName(lift.returnHome.phase)", ui)
 
     def test_navigation_and_hardware_configuration(self):

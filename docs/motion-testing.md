@@ -40,7 +40,7 @@ Its body is ordinary calls; timeout/fault reports do not abort the script:
 
 ```cpp
 chassis.setPose(-6.75, -63.75, 180);
-cascade_bringup::startMoveToHeight(10.0); // Report-only; don't wait.
+cascade_bringup::moveToHeight(10.0); // Report-only; don't wait.
 chassis.moveToPoint(-6.75, -60, 1500, {.forwards = false, .minSpeed = 40});
 chassis.turnToHeading(145.4915, 1500, {.maxSpeed = 127, .pidSelector = 0});
 chassis.moveToPoint(-15, -48, 2500, {.forwards = false, .maxSpeed = 127});
@@ -358,7 +358,7 @@ the first time it is within the armed distance the action runs on the motion
 worker and the hook clears. It also clears when the motion ends and at the
 start of every routine, so an un-fired hook never carries over. Only the most
 recent `whenWithin` counts, and the action must be a capture-less lambda or a
-plain function that returns quickly (claw, `startMoveToHeight`), never a
+plain function that returns quickly (claw, `moveToHeight`), never a
 blocking motion. Covered by `tests/motion_control_tests.cpp`.
 
 ## Timed actions during a motion (`motiontest::after`)
@@ -413,7 +413,7 @@ void fourPinStack() {
     motiontest::asyncMotions(true);
     chassis.moveToPoint(22, -1, 750, {.forwards = false, .minSpeed = 15}); // returns at once
     pros::delay(150);                 // runs while the robot drives
-    cascade_bringup::stop(); cascade_bringup::startMoveToHeight(5.5);
+    cascade_bringup::stop(); cascade_bringup::moveToHeight(5.5);
     pros::delay(450);
     manualClaw.open();                // 600 ms after the move started
     chassis.moveToPoint(11, -8, 1500, {...}); // waits for the first move to finish, then starts

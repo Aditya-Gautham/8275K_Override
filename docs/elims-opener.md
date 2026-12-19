@@ -152,7 +152,7 @@ The existing Elims selector slot (index 5) is reused; no new case is added. No
 `reverseToClawPose` helper was introduced. In the routine the lift step is explicit:
 
 ```cpp
-cascade_bringup::startMoveToHeight(10.0); // nonblocking; failure is reported, not a drive gate
+cascade_bringup::moveToHeight(10.0); // nonblocking; failure is reported, not a drive gate
 // Run reverse approach with TimeoutPolicy::Continue, then open while still
 // enabled-autonomous. No lift-success wait or cross-subsystem health dependency.
 ```

@@ -13,7 +13,6 @@
 #include "pros/rtos.h"
 #include "robot/cascade_capture.hpp"
 #include "robot/toggle_view.hpp"
-#include "subsystems/claw.hpp"
 
 #define PROS_ERR (std::numeric_limits<std::int32_t>::max())
 #define PROS_ERR_F (std::numeric_limits<double>::infinity())
@@ -121,18 +120,17 @@ namespace cascade_capture {
 void initialize() {}
 void append(const Sample& sample) { fixture::lastSample = sample; }
 }
-robot::subsystems::Claw manualClaw;
 
+#include "active_toggle_under_test.inc"
 #include "cascade_adapter_under_test.inc"
 
 namespace {
 using namespace cascade_bringup;
 using cascade_home::Phase;
-using robot::subsystems::ClawPosition;
+robot::subsystems::ActiveToggle testToggle;
 
 void pump() {
     cascade_bringup::sample();
-    manualClaw.serviceOutput();
 }
 void tick(std::uint32_t elapsed = 10) {
     pros::c::nowMs += elapsed;
@@ -157,16 +155,13 @@ void at(double height, std::uint32_t elapsed = 10) {
 }
 void boot(double height = 20) {
     pros::c::nowMs = 1000;
-    manualClaw.initialize();
-    manualClaw.beginAutonomousControl();
-    initialize();
+    initialize(testToggle);
     tick(); // The adapter resets P6 first, then references its next sample.
     assert(status().encoder.referenceValid);
     at(height, 50); // Stay below the real estimator's discontinuity limit.
     assert(status().encoder.heightValid);
     assert(std::fabs(status().encoder.heightIn - height) < 0.001);
     assert(fixture::rotationResets == 1);
-    manualClaw.serviceOutput();
     pros::adi::valveWrites.clear();
     for (auto& motor : cascade_bringup::motors) motor.outputs.clear();
 }
@@ -195,462 +190,145 @@ void assertStopped() {
 void assertBrake(pros::MotorBrake mode) {
     for (const auto& motor : motors) assert(motor.mode == mode && motor.modeAtOutput == mode);
 }
-unsigned openWrites() {
-    unsigned count = 0;
-    for (const auto& write : pros::adi::valveWrites)
-        if (write.port == 'H' && write.value) ++count;
-    return count;
-}
-void start(double threshold = 15, std::uint32_t timeout = 3000) {
-    assert(startLowerToBottom(timeout, {.openClawBelowIn = threshold}));
-    assert(clawReleaseStatus() == ReleaseStatus::Pending);
-    assert(heightMotionHealthy());
-    tick();
-}
-void assertNoFutureRelease(double height = 10) {
-    const auto count = openWrites();
-    at(height, 50);
-    tick();
-    assert(openWrites() == count);
-}
-
-void profile() {
+void pidRaise() {
     boot();
-    assert(scoringLowerConfig.coarseVoltageMv == 6000);
-    assert(scoringLowerConfig.quickDistanceIn == 5);
-    assert(scoringLowerConfig.quickMinVoltageMv == 2000);
-    const std::array original{pros::MotorBrake::brake, pros::MotorBrake::coast,
-                              pros::MotorBrake::hold};
-    for (unsigned i = 0; i < 3; ++i) cascade_bringup::motors[i].mode = original[i];
-    start();
-    assertCommand(-6000);
-    assertBrake(pros::MotorBrake::coast);
-    const auto brakeWrites = cascade_bringup::motors[0].modeWrites;
-    at(17);
-    assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
-    at(14); // Skip across the threshold without ever sampling equality.
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
-    assert(manualClaw.position() == ClawPosition::Open);
-    assert(status().autonomousHeight.active());
-    assert(std::fabs(status().autonomousTargetIn - bottomHeightIn) < 0.0001);
-    assertCommand(-6000); // Release did not end or slow the bottom return.
-    const auto delayCount = fixture::delays;
-    assert(waitForClawRelease() && fixture::delays == delayCount);
-    at(17);
-    at(14);
-    assert(openWrites() == 1); // Repeated crossings cannot re-fire.
-    manualClaw.close();
-    manualClaw.serviceOutput();
-    at(10);
-    assert(manualClaw.position() == ClawPosition::Closed && openWrites() == 1);
-    at(8);
-    for (unsigned i = 0; i < 35; ++i) tick(); // Let QUICK's velocity damping settle.
-    assert(status().autonomousHeight.commandMv < 0);
-    assert(std::abs(status().autonomousHeight.commandMv) < 4000);
-    assert(cascade_bringup::motors[0].modeWrites == brakeWrites);
-    at(bottomHeightIn + 0.2);
-    assert(status().autonomousHeight.phase == Phase::Completed);
-    assert(waitForHeight());
-    assertStopped();
-    for (unsigned i = 0; i < 3; ++i) {
-        assert(cascade_bringup::motors[i].mode == original[i]);
-        assert(cascade_bringup::motors[i].modeAtOutput == original[i]);
-    }
-    assertNoFutureRelease();
-    assertStopped();
-    assert(fixture::rotationResets == 1);
-}
-
-void strictThreshold() {
-    boot(20);
-    // Include a representable sensor height that would round upward if an
-    // adapter silently narrowed this double option to a float. Equality must
-    // remain non-triggering for the actual caller-supplied threshold.
-    for (unsigned i = 1; i < 100 &&
-         double(float(status().encoder.heightIn)) <= status().encoder.heightIn; ++i)
-        at(20 + i * 0.001);
-    const double exactlyMeasuredHeight = status().encoder.heightIn;
-    assert(double(float(exactlyMeasuredHeight)) > exactlyMeasuredHeight);
-    start(exactlyMeasuredHeight);
-    assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
+    assert(moveToHeight(22));
     tick();
-    assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
-    at(19.9);
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
-}
-
-void alreadyBelow() {
-    boot(12);
-    start();
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
-    assert(status().autonomousHeight.active());
-    assertCommand(-6000);
-}
-
-void bottom(double height) {
-    boot(height);
-    start(10);
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
-    assert(status().autonomousHeight.phase == Phase::Completed);
-    assert(waitForHeight());
+    assertCommand(2400); // Old kP = 1200 mV/in, not a fixed drive voltage.
+    at(21.2, 20);
+    const int slowed = status().autonomousHeight.commandMv;
+    assert(slowed >= 0 && slowed < 2400); // Damping cannot reverse the lift.
+    assertMotorCommand(slowed);
+    at(21.8);
     assertStopped();
-    assertBrake(pros::MotorBrake::hold);
-    for (const auto& motor : cascade_bringup::motors)
-        for (const int voltage : motor.outputs) assert(voltage == 0);
-    assertNoFutureRelease(bottomHeightIn);
-}
-
-void quickProfile() {
-    boot(bottomHeightIn + 4.2);
-    start(12);
-    assert(std::abs(status().autonomousHeight.commandMv + 3360) <= 1);
-    assertBrake(pros::MotorBrake::coast);
-    assert(status().autonomousHeight.active());
-}
-
-void quickFloor() {
-    boot(bottomHeightIn + 0.7);
-    start(10);
-    assertCommand(-2000); // 0.7-inch error would otherwise command only ~560 mV.
-    at(bottomHeightIn + 0.4);
-    assert(status().autonomousHeight.phase == Phase::Completed);
-    assertStopped();
+    assert(waitForHeight() && status().autonomousHeight.phase == Phase::Completed);
     assertBrake(pros::MotorBrake::hold);
 }
 
-void finalSample() {
-    boot(8);
-    start(bottomHeightIn + 0.7);
-    assert(clawReleaseStatus() == ReleaseStatus::Pending);
-    at(bottomHeightIn + 0.2); // Cross both the release threshold and stop band.
-    assert(status().autonomousHeight.phase == Phase::Completed);
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
-    assert(waitForClawRelease() && waitForHeight());
-    assertStopped();
-    assertBrake(pros::MotorBrake::hold);
-}
-
-void validation() {
-    // A delayed old tick cannot publish an outcome into a new request's state.
-    detail::ReleaseRecord outcomes;
-    outcomes.store(100, ReleaseStatus::Pending);
-    outcomes.store(101, ReleaseStatus::Pending);
-    assert(!outcomes.finish(100, ReleaseStatus::Superseded));
-    assert(outcomes.load() == ReleaseStatus::Pending);
-    assert(outcomes.finish(101, ReleaseStatus::OpenCommanded));
-    assert(!outcomes.finish(101, ReleaseStatus::Cancelled));
-    assert(outcomes.load() == ReleaseStatus::OpenCommanded);
+void raiseOptions() {
     boot();
-    const auto nan = std::numeric_limits<double>::quiet_NaN();
-    const auto inf = std::numeric_limits<double>::infinity();
-    for (const double threshold : {nan, inf, -inf, -1.0, bottomHeightIn, bottomHeightIn + scoringLowerConfig.toleranceIn})
-        assert(!startLowerToBottom(3000, {.openClawBelowIn = threshold}));
-    assert(!startLowerToBottom(3000, {}));
-    assert(!startLowerToBottom(0, {.openClawBelowIn = 15}));
-    assert(!startLowerToBottom(10001, {.openClawBelowIn = 15}));
-    fixture::autonomous = false;
-    assert(!startLowerToBottom(3000, {.openClawBelowIn = 15}));
-    fixture::autonomous = true;
-    start();
-    const auto accepted = requestedHeightEpoch.load();
-    assert(!startLowerToBottom(3000, {.openClawBelowIn = 3}));
-    assert(!startMoveToHeight(std::numeric_limits<double>::quiet_NaN()));
-    assert(requestedHeightEpoch.load() == accepted);
-    assert(heightMotionHealthy()); // Rejection cannot poison the accepted request.
-    at(17);
-    assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
-    at(14);
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
-}
-
-void directClose() {
-    boot();
-    start();
-    manualClaw.close(); // Even closing an already-closed claw is an explicit override.
-    manualClaw.serviceOutput();
-    at(14, 20);
-    assert(clawReleaseStatus() == ReleaseStatus::Superseded);
-    assert(!waitForClawRelease());
-    assert(status().autonomousHeight.active());
-    assertCommand(-6000);
-    assert(manualClaw.position() == ClawPosition::Closed && openWrites() == 0);
-    at(8, 20);
-    at(bottomHeightIn + 0.2);
-    assert(status().autonomousHeight.phase == Phase::Completed);
-    assert(waitForHeight());
-    assertNoFutureRelease();
-}
-
-void cancel() {
-    boot();
-    start();
-    stop();
-    at(14, 20);
-    assert(clawReleaseStatus() == ReleaseStatus::Cancelled);
-    assert(!waitForClawRelease() && !waitForHeight());
-    assertStopped();
-    assertBrake(pros::MotorBrake::hold);
-    assert(openWrites() == 0);
-    assert(startMoveToHeight(10));
-    tick();
-    assertCommand(-1800);
-    at(10);
-    assert(openWrites() == 0); // An ordinary later request cannot inherit the trigger.
-}
-
-void cancelRestart(bool active = false) {
-    boot();
-    assert(startLowerToBottom(3000, {.openClawBelowIn = 15}));
-    if (active) tick();
-    const unsigned first = requestedHeightEpoch.load();
-    stop(); // The replacement is accepted before cancellation reaches the sampler.
-    assert(startLowerToBottom(3000, {.openClawBelowIn = 9}));
-    assert(requestedHeightEpoch.load() != first);
-    at(14, 20);
-    assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
-    assertCommand(-6000);
-    at(10);
-    at(8.5);
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
-    at(bottomHeightIn + 0.2);
-    assert(waitForHeight());
-    const unsigned second = requestedHeightEpoch.load();
-    assert(startLowerToBottom(3000, {.openClawBelowIn = 10}));
-    assert(requestedHeightEpoch.load() != second); // Every accepted request has its own identity.
-    tick();
-    assert(waitForClawRelease());
-}
-
-void queuedStop() {
-    boot(10);
-    assert(startLowerToBottom(3000, {.openClawBelowIn = 15}));
-    pros::c::nowMs += 10;
-    cascade_bringup::sample(); // Publish the open intent, but do not pump the valve yet.
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded);
-    assert(openWrites() == 0);
-    stop(); // The consumed command is still cancellable until the sole writer applies it.
-    manualClaw.serviceOutput();
-    assert(manualClaw.position() == ClawPosition::Closed && openWrites() == 0);
-    tick();
-    assertStopped();
-    assertBrake(pros::MotorBrake::hold);
-    assertNoFutureRelease(8);
-}
-
-void acknowledgedRelease(bool replace) {
-    boot(10);
-    assert(startLowerToBottom(3000, {.openClawBelowIn = 15}));
-    pros::c::nowMs += 10;
-    cascade_bringup::sample(); // Publish the release without pumping the valve writer.
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 0);
-    fixture::delayHook = [] { manualClaw.serviceOutput(); };
-    assert(waitForClawRelease());
-    fixture::delayHook = {};
-    assert(openWrites() == 1); // Success cannot mean an unapplied, still-cancellable intent.
-    if (!replace) stop();
-    assert(startMoveToHeight(20)); // Immediate scoring follow-up must not undo release.
-    tick();
-    assert(openWrites() == 1 && manualClaw.position() == ClawPosition::Open);
-    assertCommand(8400);
-    manualClaw.close(); manualClaw.serviceOutput();
-    assertNoFutureRelease(14);
-    assert(manualClaw.position() == ClawPosition::Closed);
-}
-
-void replace(bool pending) {
-    boot();
-    assert(startLowerToBottom(3000, {.openClawBelowIn = 15}));
-    if (!pending) tick();
-    const unsigned oldToken = requestedHeightEpoch.load();
-    // Latest valid requests replace both pending and running drops, atomically.
-    assert(startLowerToBottom(2000, {.openClawBelowIn = 9}));
-    assert(requestedHeightEpoch.load() != oldToken);
-    at(14, 20);
-    assert(clawReleaseStatus() == ReleaseStatus::Pending && openWrites() == 0);
-    assertCommand(-6000);
-    at(8.5, 30);
-    assert(clawReleaseStatus() == ReleaseStatus::OpenCommanded && openWrites() == 1);
-    assert(status().autonomousHeight.active());
-
-    manualClaw.close(); manualClaw.serviceOutput();
-    assert(startLowerToBottom(3000, {.openClawBelowIn = 8}));
-    tick();
-    assert(startMoveToHeight(12)); // Ordinary motion must remove the armed event.
-    at(7.5);
-    assert(clawReleaseStatus() == ReleaseStatus::None);
-    assert(openWrites() == 1 && manualClaw.position() == ClawPosition::Closed);
-    assertCommand(8400);
-}
-
-void replacedWaiter() {
-    boot(); start();
-    const unsigned oldToken = requestedHeightEpoch.load();
-    fixture::delayHook = [] {
-        fixture::delayHook = {};
-        assert(startLowerToBottom(2000, {.openClawBelowIn = 9}));
-    };
-    assert(!waitForClawRelease());
-    assert(requestedHeightEpoch.load() != oldToken);
-    assert(heightMotionHealthy() && clawReleaseStatus() == ReleaseStatus::Pending);
-    at(14, 20);
-    assertCommand(-6000);
-    assert(openWrites() == 0);
-    at(8.5, 30);
-    assert(waitForClawRelease() && openWrites() == 1);
-}
-
-void timeout() {
-    boot();
-    start(15, 30);
-    tick();
-    at(17);
-    at(14, 10); // Threshold crossing on the timeout tick must not release.
-    assert(status().autonomousHeight.phase == Phase::TimedOut);
-    assert(clawReleaseStatus() == ReleaseStatus::TimedOut);
-    assert(!waitForClawRelease());
-    assertStopped();
-    assertBrake(pros::MotorBrake::hold);
-    assert(openWrites() == 0);
-    assertNoFutureRelease();
-}
-
-void sensorFault(std::string_view type) {
-    boot();
-    start();
-    if (type == "disconnect") fixture::rotationConnected = false;
-    else if (type == "invalid_read") fixture::rotationValid = false;
-    else setHeight(100); // A physically impossible encoder discontinuity.
-    tick();
-    assert(status().autonomousHeight.phase == Phase::SensorFault);
-    assert(clawReleaseStatus() == ReleaseStatus::SensorFault);
-    assert(!waitForClawRelease());
-    assertStopped();
-    assertBrake(pros::MotorBrake::hold);
-    assert(openWrites() == 0);
-    fixture::rotationConnected = fixture::rotationValid = true;
-    assertNoFutureRelease();
-    assert(!status().encoder.referenceValid); // No automatic re-zero after reference loss.
-}
-
-void disabled() {
-    boot();
-    start();
-    fixture::autonomous = false;
-    at(14, 20);
-    assert(clawReleaseStatus() == ReleaseStatus::Cancelled);
-    assert(!waitForClawRelease());
-    assertStopped();
-    assertBrake(pros::MotorBrake::hold);
-    assert(openWrites() == 0);
-    fixture::autonomous = true;
-    assertNoFutureRelease();
-    assertStopped();
-}
-
-void driverB() {
-    boot();
-    start();
-    fixture::autonomous = false;
-    fixture::driver = true;
-    manualClaw.beginDriverControl(false);
-    assert(manualClaw.updateDriverInput(true, true));
-    manualClaw.serviceOutput();
-    assert(manualClaw.position() == ClawPosition::Open && openWrites() == 1);
-    at(14, 20);
-    assert(clawReleaseStatus() != ReleaseStatus::Pending);
-    assert(clawReleaseStatus() != ReleaseStatus::OpenCommanded);
-    assertStopped();
-    assert(!manualClaw.updateDriverInput(true, true));
-    assert(!manualClaw.updateDriverInput(true, false));
-    assert(manualClaw.updateDriverInput(true, true));
-    manualClaw.serviceOutput();
-    assert(manualClaw.position() == ClawPosition::Closed);
-    assertNoFutureRelease();
-    assert(manualClaw.position() == ClawPosition::Closed && openWrites() == 1);
-}
-
-void waits() {
-    boot();
-    start();
-    std::vector<double> heights{19, 17, 14};
-    unsigned index = 0;
-    fixture::delayHook = [&] {
-        assert(index < heights.size());
-        setHeight(heights[index++]);
-        pump();
-    };
-    assert(waitForClawRelease());
-    assert(index == heights.size());
-    assert(status().autonomousHeight.active() && openWrites() == 1);
-    heights = {12, 8, bottomHeightIn + 0.2};
-    index = 0;
-    assert(waitForHeight());
-    assert(index == heights.size());
-    assert(status().autonomousHeight.phase == Phase::Completed);
-    assertStopped();
-    fixture::delayHook = {};
-}
-
-void stalledSampler() {
-    boot();
-    start();
-    assert(!waitForClawRelease()); // Clock advances, but no sensor/output task ticks.
-    assert(fixture::delays > 0 && fixture::delays <= 311);
-    assertNoFutureRelease(14);
-    assert(clawReleaseStatus() != ReleaseStatus::Pending);
-    assert(clawReleaseStatus() != ReleaseStatus::OpenCommanded);
-    assert(openWrites() == 0);
-    assertStopped();
-}
-
-void legacyVoltage() {
-    boot();
-    assert(startMoveToHeight(10));
-    tick();
-    assertCommand(-1800);
-    assertBrake(pros::MotorBrake::hold);
-    stop(); tick();
-    assert(startMoveToHeight(25));
-    tick();
-    assertCommand(8400);
-    stop(); tick();
-    assert(startRaiseFullSpeed(25));
-    tick();
-    assertCommand(12000);
-    stop(); tick();
-    assert(startMoveToHeight(10, 1500, {.minVoltage = 2, .maxVoltage = 6}));
-    tick();
-    assertCommand(-2000);
-    stop(); tick();
-    assert(startMoveToHeight(25, 1500, {.minVoltage = 2, .maxVoltage = 6}));
+    assert(moveToHeight(30, 1500, {.minVoltage = 2, .maxVoltage = 6}));
     tick();
     assertCommand(6000);
-    stop(); tick();
-    assert(startMoveToHeight(25, 1500, 9000));
+    assert(!moveToHeight(30, 1500, {.minVoltage = 6, .maxVoltage = 2}));
+    assert(!returnToBottom(0)); // Invalid requests preserve the accepted raise.
+    tick();
+    assertCommand(6000);
+    assert(moveToHeight(21, 1500, {.minVoltage = 2, .maxVoltage = 6}));
+    tick();
+    assertCommand(2000);
+    assert(moveToHeight(30, 1500, {.maxVoltage = 9}));
     tick();
     assertCommand(9000);
-    stop(); tick();
-    assert(startMoveToHeight(10));
+    assert(moveToHeight(21, 1500, {.maxVoltage = 9})); // A ceiling doesn't force constant voltage.
     tick();
-    assertCommand(-1800);
-    assertBrake(pros::MotorBrake::hold);
-    assert(clawReleaseStatus() == ReleaseStatus::None && openWrites() == 0);
+    assertCommand(1200);
+    assert(moveToHeight(31));
+    tick();
+    assertCommand(12000);
+    assert(moveToHeight(21, 1500, {.maxVoltage = 0}));
+    tick();
+    assertCommand(0);
+    assert(status().autonomousHeight.active());
 }
 
-void legacyBelowFloor() {
-    boot(bottomHeightIn);
-    assert(startMoveToHeight(bottomHeightIn - 1));
+void rejectLowerTarget() {
+    boot();
+    assert(moveToHeight(15));
+    tick();
+    assert(status().autonomousHeight.phase == Phase::WrongDirection);
+    assertStopped();
+    assert(!waitForHeight());
+    assert(moveToHeight(3)); // Targets below bottom are still clamped, never driven down.
     tick();
     assert(status().autonomousTargetIn == bottomHeightIn);
-    assert(status().autonomousHeight.phase == Phase::Completed);
+    assert(status().autonomousHeight.phase == Phase::WrongDirection);
     assertStopped();
+}
+
+void autonomousBottom(std::string_view scenario) {
+    const bool seated = scenario == "auton_bottom_seated";
+    boot(seated ? bottomHeightIn : 20);
+    if (scenario == "auton_bottom_reject_driver") {
+        fixture::autonomous = false;
+        fixture::driver = true;
+        assert(!returnToBottom());
+        tick();
+        assertStopped();
+        return;
+    }
+    if (seated) {
+        fixture::bottomInput = 1;
+        assert(returnToBottom());
+        tick();
+        assertStopped();
+        assert(waitForHeight());
+        return;
+    }
+    if (scenario == "auton_bottom_wait") {
+        unsigned samples = 0;
+        fixture::delayHook = [&] {
+            ++samples;
+            if (samples >= 2 && samples <= 8) setHeight(20 - 2.0 * (samples - 1));
+            if (samples == 8) fixture::bottomInput = 1;
+            pump();
+        };
+        assert(returnToBottom() && waitForHeight());
+        assert(samples == 28 && status().autonomousHeight.phase == Phase::Completed);
+        assertStopped();
+        return;
+    }
+    assert(returnToBottom(scenario == "auton_bottom_timeout" ? 100 : 5000));
+    tick();
+    assert(status().autonomousReturningToBottom);
+    assertCommand(-11000);
+    assertBrake(pros::MotorBrake::hold);
+    if (scenario == "auton_bottom_timeout") {
+        tick(99);
+        assertCommand(-11000);
+        tick(1);
+        assert(status().autonomousHeight.phase == Phase::TimedOut);
+    } else if (scenario == "auton_bottom_switch_fault") {
+        fixture::bottomInput = PROS_ERR;
+        tick();
+        assert(status().autonomousHeight.phase == Phase::BottomSwitchFault);
+    } else if (scenario == "auton_bottom_motor_fault") {
+        fixture::missingMotorPort = motorPorts[0];
+        tick();
+        assert(status().autonomousHeight.phase == Phase::SensorFault);
+    } else if (scenario == "auton_bottom_disable") {
+        fixture::autonomous = false;
+        tick();
+        assert(status().autonomousHeight.phase == Phase::Cancelled);
+    } else if (scenario == "auton_bottom_replacement") {
+        assert(moveToHeight(27));
+        tick();
+        assertCommand(8400);
+        assert(!status().autonomousReturningToBottom);
+        stop();
+        tick();
+    } else {
+        at(14, 50);
+        at(8, 50);
+        fixture::bottomInput = 1;
+        at(bottomHeightIn, 50);
+        assertCommand(-8000);
+        fixture::bottomInput = 0; // Switch bounce cannot extend the seat pulse.
+        tick(199);
+        assertCommand(-8000);
+        tick(1);
+        assert(status().autonomousHeight.phase == Phase::Completed);
+        assert(waitForHeight());
+        assertBrake(pros::MotorBrake::hold);
+    }
+    assertStopped();
+    assert(pros::adi::valveWrites.empty());
 }
 
 void driverHomeButton() {
     boot(15);
     fixture::autonomous = false;
     fixture::driver = true;
-    manualClaw.beginDriverControl(false);
     updateDriverInputs({true, false, false}, true);
     tick();
     assert(returnHomeActive());
@@ -696,7 +374,7 @@ void driverHomeButton() {
     assert(fixture::lastSample.bottomContact == cascade_home::BottomContact::Pressed);
     assertStopped();
     assertBrake(pros::MotorBrake::hold);
-    assert(openWrites() == 0);
+    assert(pros::adi::valveWrites.empty());
     fixture::bottomInput = 0; // Bounce/release cannot restart a latched stop.
     at(8);
     assertStopped(); // Rebound after completion does not restart the motion.
@@ -866,21 +544,21 @@ void driverColorToggle() {
     auto feed = [](int samples = 1) {
         while (samples-- > 0) { updateDriverInputs({true, false, false}); tick(); }
     };
-    assert(toggleOptical && fixture::opticalPort == 7);
+    assert(fixture::opticalPort == 7);
     fixture::opticalInstalled = true;
     fixture::opticalHue = 26.;
     fixture::opticalSaturation = .24; // Faint orange-yellow can start a seek.
     AUTON_ALLIANCE_RED.store(false);
     fixture::opticalProximity = 150;
     feed(8);
-    assert(status().toggleObserved == Color::Yellow); // Still visible for alignment.
+    assert(testToggle.status().observed == Color::Yellow); // Still visible for alignment.
     assertStopped(); // Exactly 150 cannot start a seek.
     fixture::opticalProximity = 151;
     feed(8);
     assert(status().bottomContact == cascade_home::BottomContact::Open);
-    assert(status().togglePhase == TogglePhase::Seeking && status().toggleObserved == Color::Yellow);
-    assert(status().toggleHueDeg == 26. && status().toggleSaturation == .24);
-    assert(status().toggleProximity == 151);
+    assert(testToggle.status().phase == TogglePhase::Seeking && testToggle.status().observed == Color::Yellow);
+    assert(testToggle.status().hueDeg == 26. && testToggle.status().saturation == .24);
+    assert(testToggle.status().proximity == 151);
     const std::array<int, 3> p20Only {0, 0, 12000};
     assert(status().control.commandMv == p20Only); // Starts with H open and the lift above bottom.
     fixture::bottomInput = 1;
@@ -892,36 +570,36 @@ void driverColorToggle() {
     fixture::opticalHue = 359.; // Wrong alliance (red wraps across 0).
     fixture::opticalSaturation = .9;
     feed(250); // Keep seeking beyond the former 1.8 s cutoff.
-    assert(status().togglePhase == TogglePhase::Seeking);
+    assert(testToggle.status().phase == TogglePhase::Seeking);
     assert(status().control.commandMv == p20Only);
     fixture::opticalProximity = 150;
     feed(3); // One 30 ms optical polling interval, no grace period.
-    assert(status().toggleProximity == 150);
+    assert(testToggle.status().proximity == 150);
     assertStopped();
     fixture::opticalProximity = 151;
     feed(8);
-    assert(status().togglePhase == TogglePhase::Seeking);
+    assert(testToggle.status().phase == TogglePhase::Seeking);
     fixture::opticalHue = 220.;
     feed(4);
-    assert(status().togglePhase == TogglePhase::Matched);
+    assert(testToggle.status().phase == TogglePhase::Matched);
     assertStopped();
     feed(7);
     assertStopped(); // Blue already selected: do not keep rotating.
     AUTON_ALLIANCE_RED.store(true);
     feed(8);
-    assert(status().togglePhase == TogglePhase::Seeking);
+    assert(testToggle.status().phase == TogglePhase::Seeking);
     updateDriverInputs({true, true, false});
     tick();
     assertMotorCommand(12000); // L1 preempts the selector.
     feed(8);
-    assert(status().togglePhase == TogglePhase::Seeking);
+    assert(testToggle.status().phase == TogglePhase::Seeking);
     fixture::opticalInstalled = false;
     feed();
     assertStopped(); // Disconnection cuts output independently of the next poll.
-    assert(!std::isfinite(status().toggleHueDeg) && status().toggleProximity == -1);
+    assert(!std::isfinite(testToggle.status().hueDeg) && testToggle.status().proximity == -1);
     fixture::opticalInstalled = true;
     feed(10);
-    assert(status().togglePhase == TogglePhase::Seeking);
+    assert(testToggle.status().phase == TogglePhase::Seeking);
     fixture::driver = false;
     fixture::autonomous = true;
     feed(10);
@@ -971,38 +649,138 @@ void colorClassification() {
     assert(c.update(true, Color::Red, true, true, Color::Red, true) == 0);
     assert(c.phase() == toggle_color::Phase::Matched);
 }
+
+void autonomousToggle(std::string_view scenario) {
+    const bool alreadyMatched = scenario == "auton_toggle_already_matched";
+    const bool wantsRed = scenario == "auton_toggle_red";
+    fixture::opticalInstalled = true;
+    fixture::opticalHue = alreadyMatched ? 220. : 55.;
+    AUTON_ALLIANCE_RED.store(wantsRed);
+    boot();
+
+    using enum robot::subsystems::ActiveToggle::Result;
+    if (scenario == "auton_toggle_invalid") {
+        assert(testToggle.alignToAlliance(0) == InvalidTimeout);
+        assert(testToggle.alignToAlliance(10001) == InvalidTimeout);
+        fixture::autonomous = false;
+        assert(testToggle.alignToAlliance() == Cancelled);
+        fixture::autonomous = true;
+        fixture::driver = true;
+        assert(testToggle.alignToAlliance() == Cancelled);
+        assertStopped();
+        return;
+    }
+    if (scenario == "auton_toggle_lift_busy") {
+        assert(moveToHeight(25));
+        assert(testToggle.alignToAlliance() == Busy); // Even pending lift requests reserve P20.
+        tick();
+        assertCommand(6000); // 5 in * 1200 mV/in.
+        assert(testToggle.alignToAlliance() == Busy);
+        assertCommand(6000);
+        return;
+    }
+    if (scenario == "auton_toggle_lift_takeover") {
+        bool liftStarted = false;
+        fixture::delayHook = [&] {
+            if (motors[halfMotorIndex].voltage != 0) {
+                assertHalfMotorDown();
+                assert(moveToHeight(25));
+                liftStarted = true;
+            }
+            pump();
+        };
+        assert(testToggle.alignToAlliance(300) == Cancelled);
+        assert(liftStarted);
+        assertCommand(6000); // P20 now follows the lift, not the old optical request.
+        fixture::delayHook = {};
+        stop();
+        tick();
+        assertStopped();
+        return;
+    }
+    if (scenario == "auton_toggle_stalled") {
+        const auto started = pros::millis();
+        assert(testToggle.alignToAlliance(100) == SamplerFault);
+        assert(pros::millis() - started == 200);
+        tick(30); // A delayed sampler may not run an expired request.
+        assertStopped();
+        return;
+    }
+    if (scenario == "auton_toggle_timeout") fixture::opticalProximity = 150;
+    const auto started = pros::millis();
+    bool powered = false, confirmationSeen = false;
+    fixture::delayHook = [&] {
+        const auto elapsed = pros::millis() - started;
+        // Change the live flag mid-run; the requested target must stay latched.
+        if (elapsed == 10) AUTON_ALLIANCE_RED.store(!wantsRed);
+        if (elapsed == 90) {
+            if (scenario == "auton_toggle_disconnect") fixture::opticalInstalled = false;
+            else if (scenario == "auton_toggle_bad_feedback") fixture::opticalHue = PROS_ERR_F;
+            else if (scenario == "auton_toggle_motor_fault") fixture::missingMotorPort = motorPorts[halfMotorIndex];
+            else if (scenario == "auton_toggle_disabled") fixture::autonomous = false;
+            else if (scenario == "auton_toggle_cancel") stop();
+            else if (scenario != "auton_toggle_timeout") fixture::opticalHue = wantsRed ? 359. : 220.;
+        }
+        pump();
+        assert(motors[0].voltage == 0 && motors[1].voltage == 0);
+        if (motors[halfMotorIndex].voltage != 0) {
+            powered = true;
+            assertHalfMotorDown();
+        }
+        if (elapsed >= 10 && fixture::opticalHue == (wantsRed ? 359. : 220.)) {
+            const auto observed = testToggle.status().observed;
+            if (observed == (wantsRed ? toggle_color::Color::Red : toggle_color::Color::Blue)) {
+                assertStopped();
+                if (!confirmationSeen) {
+                    assert(testToggle.status().phase != toggle_color::Phase::Matched); // One fresh read is not enough.
+                    confirmationSeen = true;
+                }
+            }
+        }
+    };
+    const auto result = testToggle.alignToAlliance(300);
+    fixture::delayHook = {};
+    if (scenario == "auton_toggle_timeout") {
+        assert(result == TimedOut && !powered);
+        assert(pros::millis() - started == 300);
+    } else if (scenario == "auton_toggle_disconnect" || scenario == "auton_toggle_bad_feedback") {
+        assert(result == SensorFault && powered);
+    } else if (scenario == "auton_toggle_motor_fault") {
+        assert(result == MotorFault && powered);
+    } else if (scenario == "auton_toggle_disabled" || scenario == "auton_toggle_cancel") {
+        assert(result == Cancelled && powered);
+    } else {
+        assert(result == Matched && confirmationSeen && powered != alreadyMatched);
+        assert(testToggle.status().phase == toggle_color::Phase::Matched);
+    }
+    assertStopped();
+    fixture::autonomous = true;
+    fixture::opticalInstalled = true;
+    fixture::opticalHue = 55.;
+    fixture::opticalProximity = 151;
+    fixture::missingMotorPort = 0;
+    for (int i = 0; i < 10; ++i) tick(); // No automatic re-arm in auton after any exit.
+    assertStopped();
+    if (wantsRed) {
+        AUTON_ALLIANCE_RED.store(false);
+        fixture::opticalHue = 220.;
+        const auto restarted = pros::millis();
+        fixture::delayHook = [] { pump(); assertStopped(); };
+        assert(testToggle.alignToAlliance(200) == Matched);
+        // The prior match cannot satisfy a second invocation.
+        assert(pros::millis() - restarted >= robot::subsystems::active_toggle_config::sampleMs);
+        fixture::delayHook = {};
+    }
+}
 }
 
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string_view scenario = argv[1];
-    if (scenario == "profile") profile();
-    else if (scenario == "strict_threshold") strictThreshold();
-    else if (scenario == "already_below") alreadyBelow();
-    else if (scenario == "at_bottom") bottom(bottomHeightIn);
-    else if (scenario == "below_bottom") bottom(bottomHeightIn - 0.8);
-    else if (scenario == "quick_profile") quickProfile();
-    else if (scenario == "quick_floor") quickFloor();
-    else if (scenario == "final_sample") finalSample();
-    else if (scenario == "validation") validation();
-    else if (scenario == "direct_close") directClose();
-    else if (scenario == "cancel") cancel();
-    else if (scenario == "cancel_restart") cancelRestart();
-    else if (scenario == "cancel_restart_active") cancelRestart(true);
-    else if (scenario == "queued_stop") queuedStop();
-    else if (scenario == "ack_then_stop") acknowledgedRelease(false);
-    else if (scenario == "ack_then_replace") acknowledgedRelease(true);
-    else if (scenario == "replace_pending") replace(true);
-    else if (scenario == "replace_running") replace(false);
-    else if (scenario == "replaced_waiter") replacedWaiter();
-    else if (scenario == "timeout") timeout();
-    else if (scenario == "disconnect" || scenario == "invalid_read" || scenario == "discontinuity") sensorFault(scenario);
-    else if (scenario == "disabled") disabled();
-    else if (scenario == "driver_b") driverB();
-    else if (scenario == "waits") waits();
-    else if (scenario == "stalled_sampler") stalledSampler();
-    else if (scenario == "legacy_voltage") legacyVoltage();
-    else if (scenario == "legacy_below_floor") legacyBelowFloor();
+    if (scenario == "pid_raise") pidRaise();
+    else if (scenario == "raise_options") raiseOptions();
+    else if (scenario == "reject_lower_target") rejectLowerTarget();
+    else if (scenario.starts_with("auton_bottom_")) autonomousBottom(scenario);
     else if (scenario == "driver_b_home") driverHomeButton();
     else if (scenario == "driver_b_home_rotation_fault") driverHomeFault(true);
     else if (scenario == "driver_b_home_motor_fault") driverHomeFault(false);
@@ -1011,8 +789,9 @@ int main(int argc, char** argv) {
     else if (scenario == "driver_motor_group") driverMotorGroup();
     else if (scenario == "driver_bottom_manual") driverBottomManual();
     else if (scenario == "driver_color_toggle") driverColorToggle();
+    else if (scenario.starts_with("auton_toggle_")) autonomousToggle(scenario);
     else if (scenario == "color_classification") colorClassification();
     else assert(false && "Unknown scenario");
-    std::printf("Cascade sampler + actual estimator/claw: %s: PASS\n", argv[1]);
+    std::printf("Cascade sampler + estimator: %s: PASS\n", argv[1]);
 }
 

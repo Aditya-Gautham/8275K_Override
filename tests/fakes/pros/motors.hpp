@@ -20,6 +20,7 @@ inline std::vector<Construction> constructions;
 inline std::vector<MotorWrite> commands;
 inline std::vector<BrakeWrite> brakeWrites;
 inline bool installed = true;
+inline std::int32_t currentMa = 0;
 inline std::int32_t voltage() { return commands.empty() ? 0 : commands.back().voltage; }
 inline std::int32_t velocity() { return commands.empty() ? 0 : commands.back().rpm; }
 }
@@ -48,6 +49,7 @@ class Motor {
         return 1;
     }
     bool is_installed() const { return motor_test::installed; }
+    std::int32_t get_current_draw() const { return motor_test::currentMa; }
   private:
     std::int8_t port_;
 };

@@ -20,8 +20,7 @@
 #include "robot/wall_localizer.hpp"
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
-#include "subsystems/claw.hpp"
-#include "subsystems/ratchet_claw.hpp"
+#include "robot/superstructure.hpp"
 #include "robot/motion_runner.hpp"
 #include "robot/motion_results_view.hpp"
 #include "robot/distance_reset_notice.hpp"
@@ -533,7 +532,7 @@ const char* toggleColorLabel(toggle_color::Color color) {
 }
 
 const char* togglePhaseLabel(toggle_color::Phase phase) {
-    if (cascade_bringup::toggleOpticalPort == 0) return "NO OPTICAL PORT";
+    if (robot::subsystems::active_toggle_config::opticalPort == 0) return "NO OPTICAL PORT";
     using toggle_color::Phase;
     switch (phase) {
         case Phase::Idle: return "IDLE";
@@ -546,7 +545,8 @@ const char* togglePhaseLabel(toggle_color::Phase phase) {
 }
 
 void drawToggle() {
-    const auto lift = cascade_bringup::status();
+    namespace config = robot::subsystems::active_toggle_config;
+    const auto toggle = superstructure.activeToggle().status();
     constexpr int wheelX = 14, wheelY = 48, rightX = 198;
     static toggle_view::Wheel wheel;
     static bool wheelReady = false;
@@ -556,28 +556,28 @@ void drawToggle() {
     }
     pros::screen::copy_area(wheelX, wheelY, wheelX + toggle_view::wheelSize - 1,
                            wheelY + toggle_view::wheelSize - 1, wheel.data(), toggle_view::wheelSize);
-    const auto dot = toggle_view::marker(lift.toggleHueDeg, lift.toggleSaturation);
+    const auto dot = toggle_view::marker(toggle.hueDeg, toggle.saturation);
     if (dot.x >= 0) {
         pen(COL_BG);
         pros::screen::fill_circle(wheelX + dot.x, wheelY + dot.y, 6);
         pen(COL_TEXT);
         pros::screen::draw_circle(wheelX + dot.x, wheelY + dot.y, 5);
-        pen(toggle_view::rgb(lift.toggleHueDeg, lift.toggleSaturation));
+        pen(toggle_view::rgb(toggle.hueDeg, toggle.saturation));
         pros::screen::fill_circle(wheelX + dot.x, wheelY + dot.y, 3);
     }
 
-    label(rightX, 44, COL_TEXT, "TOGGLE | OPTICAL P%d", cascade_bringup::toggleOpticalPort);
-    pen(toggle_view::rgb(lift.toggleHueDeg, lift.toggleSaturation));
+    label(rightX, 44, COL_TEXT, "TOGGLE | OPTICAL P%d", config::opticalPort);
+    pen(toggle_view::rgb(toggle.hueDeg, toggle.saturation));
     pros::screen::fill_rect(rightX, 68, rightX + 47, 93);
     pen(COL_DIM);
     pros::screen::draw_rect(rightX, 68, rightX + 47, 93);
-    label(rightX + 58, 74, COL_TEXT, "%s", dot.x >= 0 ? toggleColorLabel(lift.toggleObserved) : "NO READING");
+    label(rightX + 58, 74, COL_TEXT, "%s", dot.x >= 0 ? toggleColorLabel(toggle.observed) : "NO READING");
     if (dot.x >= 0) {
-        label(rightX, 108, COL_TEXT, "Hue: %.1f deg", lift.toggleHueDeg);
-        label(rightX, 129, COL_TEXT, "Saturation: %.0f%%", 100 * lift.toggleSaturation);
-        const bool near = lift.toggleProximity >= cascade_bringup::toggleColorConfig.minimumSeekProximity;
+        label(rightX, 108, COL_TEXT, "Hue: %.1f deg", toggle.hueDeg);
+        label(rightX, 129, COL_TEXT, "Saturation: %.0f%%", 100 * toggle.saturation);
+        const bool near = toggle.proximity >= config::color.minimumSeekProximity;
         label(rightX, 150, near ? COL_TEXT : COL_WARN, "Proximity: %d/255 (%s)",
-              lift.toggleProximity, near ? "NEAR" : "OUT OF RANGE");
+              toggle.proximity, near ? "NEAR" : "OUT OF RANGE");
     } else {
         label(rightX, 108, COL_DIM, "Hue: --");
         label(rightX, 129, COL_DIM, "Saturation: --");
@@ -585,17 +585,26 @@ void drawToggle() {
     }
     const bool red = allianceRed.load();
     label(rightX, 179, red ? COL_RED : COL_BLUE, "Target: %s", red ? "RED" : "BLUE");
-    label(rightX + 122, 179, COL_TEXT, "%s", togglePhaseLabel(lift.togglePhase));
+    label(rightX + 122, 179, COL_TEXT, "%s", togglePhaseLabel(toggle.phase));
     label(rightX, 207, COL_DIM, "Target is set on SELECT");
 }
 
 // Read-only calibration panel; the cascade adapter is the only motor owner.
 void drawCascade() {
+    auto& ratchetClaw = superstructure.claw();
+    const auto toggle = superstructure.activeToggle().status();
     const auto lift = cascade_bringup::status();
-    label(8, 40, ratchetClaw.connected() ? COL_TEXT : COL_WARN,
-          "Claw P3: intake %s | %s",
-          ratchetClaw.intaking() ? "ON" : "OFF",
-          ratchetClaw.connected() ? "connected" : "missing");
+    const bool clawConnected = ratchetClaw.connected();
+    using IntakeLimit = robot::subsystems::RatchetClaw::IntakeLimit;
+    const auto limit = ratchetClaw.intakeLimit();
+    const char* clawState = ratchetClaw.opening() ? "OPENING" :
+                            limit == IntakeLimit::CurrentWall ? "RETAIN" :
+                            ratchetClaw.intaking() ? "INTAKE" :
+                            limit == IntakeLimit::CurrentUnavailable ? "HOLD (NO CURRENT)" : "HOLD";
+    const int intakeMa = ratchetClaw.intakeCurrentMa();
+    if (!clawConnected) label(8, 40, COL_WARN, "Claw P3: MISSING");
+    else if (intakeMa >= 0) label(8, 40, COL_TEXT, "Claw P3: %s | %d mA", clawState, intakeMa);
+    else label(8, 40, limit == IntakeLimit::CurrentUnavailable ? COL_WARN : COL_TEXT, "Claw P3: %s", clawState);
     for (unsigned i = 0; i < 3; ++i) {
         const auto color = lift.motorConnected[i] ? COL_GOOD : COL_BAD;
         const auto link = lift.motorConnected[i] ? "connected" : "missing";
@@ -623,12 +632,14 @@ void drawCascade() {
     const char* bottom = lift.bottomContact == BottomContact::Pressed ? "PRESSED" :
                          lift.bottomContact == BottomContact::Open ? "OPEN" : "READ ERROR";
     char hue[8] = "--";
-    if (std::isfinite(lift.toggleHueDeg)) snprintf(hue, sizeof(hue), "%.0f", lift.toggleHueDeg);
+    if (std::isfinite(toggle.hueDeg)) snprintf(hue, sizeof(hue), "%.0f", toggle.hueDeg);
     label(8, 207, lift.bottomContact == BottomContact::Unavailable ? COL_WARN : COL_TEXT,
-          "H: %s | %s>%s %s (h%s)", bottom, toggleColorLabel(lift.toggleObserved), allianceRed ? "RED" : "BLUE",
-          togglePhaseLabel(lift.togglePhase), hue);
+          "H: %s | %s>%s %s (h%s)", bottom, toggleColorLabel(toggle.observed), allianceRed ? "RED" : "BLUE",
+          togglePhaseLabel(toggle.phase), hue);
     if (robot::autonomousEnabled() && lift.autonomousStartRejected)
         label(8, 223, COL_BAD, "Auton lift: START REJECTED (drive independent)");
+    else if (robot::autonomousEnabled() && lift.autonomousReturningToBottom)
+        label(8, 223, COL_TEXT, "Auton bottom return: %s", cascade_home::phaseName(lift.autonomousHeight.phase));
     else if (robot::autonomousEnabled() && lift.autonomousHeight.phase != cascade_home::Phase::Idle)
         label(8, 223, COL_TEXT, "Auton lift %.1f in: %s", lift.autonomousTargetIn,
               lift.autonomousHeight.active() ? "POSITIONING" : cascade_home::phaseName(lift.autonomousHeight.phase));

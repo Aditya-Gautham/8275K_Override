@@ -200,27 +200,25 @@ void finishRun() {
 void cancelMotion() { motionWorker.cancel(); }
 }
 namespace cascade_bringup {
-static bool start(double target,unsigned timeout,int overrideMv,int minMv,int maxMv) {
-    if(!std::isfinite(target)||timeout==0||timeout>10000||overrideMv<0||overrideMv>12000||minMv<0||minMv>maxMv||maxMv>12000) {
+static bool start(double target,unsigned timeout,int minMv,int maxMv) {
+    if(!std::isfinite(target)||timeout==0||timeout>10000||minMv<0||minMv>maxMv||maxMv>12000) {
         sim::event("warning","Cascade request REJECTED (invalid); existing request retained","REJECTED"); return false;
     }
     if(sim::liftPending||sim::liftState().active())
         sim::event("lift-replace","Previous cascade target replaced by latest height command","REPLACED");
     sim::finishRelease(ReleaseStatus::Superseded);
     ++sim::liftEpoch;sim::loweringToBottom=false;sim::scoringLift.cancel();sim::release=ReleaseStatus::None;
-    auto c=autonomousHeightConfig; c.targetHeightIn=target; c.timeoutMs=timeout; if(overrideMv>0)c.raiseMv=overrideMv;
+    auto c=autonomousHeightConfig; c.targetHeightIn=target; c.timeoutMs=timeout;
     c.minVoltageMv=minMv;c.maxVoltageMv=maxMv;
     sim::targetHeight=target;sim::lift=cascade_home::Controller(c); sim::liftPending=true;sim::liftLine=sim::line;
     sim::event("lift-start","Height target "+std::to_string(target)+" in","RUNNING"); return true;
 }
-bool startMoveToHeight(double h,uint32_t t,int mv) {return start(h,t,mv,0,12000);}
-bool startMoveToHeight(double h,uint32_t t,HeightMoveOptions o) {
+bool moveToHeight(double h,uint32_t t,HeightMoveOptions o) {
     if(!std::isfinite(o.minVoltage)||!std::isfinite(o.maxVoltage)||o.minVoltage<0||o.minVoltage>o.maxVoltage||o.maxVoltage>12) {
         sim::event("warning","Invalid per-move cascade voltage limits","REJECTED");return false;
     }
-    return start(h,t,0,std::lround(o.minVoltage*1000),std::lround(o.maxVoltage*1000));
+    return start(h,t,std::lround(o.minVoltage*1000),std::lround(o.maxVoltage*1000));
 }
-bool startRaiseFullSpeed(double h,uint32_t t) {return startMoveToHeight(h,t,12000);}
 bool startLowerToBottom(uint32_t timeout,LowerToBottomOptions options) {
     float threshold=static_cast<float>(options.openClawBelowIn);
     if(double(threshold)>options.openClawBelowIn)threshold=std::nextafter(threshold,-INFINITY);
@@ -261,8 +259,7 @@ bool waitForClawRelease() {
 void stop() {++sim::liftEpoch;sim::finishRelease(ReleaseStatus::Cancelled);sim::liftPending=false;sim::lift.cancel();sim::scoringLift.cancel();sim::event("lift-stop","Stop cascade request","CANCELLED");}
 bool heightMotionHealthy() {return sim::liftPending||sim::liftState().active()||sim::liftState().phase==cascade_home::Phase::Completed;}
 bool waitForHeight() {const unsigned epoch=sim::liftEpoch;while(epoch==sim::liftEpoch&&(sim::liftPending||sim::liftState().active()))sim::advance(10);return epoch==sim::liftEpoch&&sim::liftState().phase==cascade_home::Phase::Completed;}
-bool moveToHeight(double h,uint32_t t,HeightMoveOptions o) {return startMoveToHeight(h,t,o)&&waitForHeight();}
-Diagnostics status() { Diagnostics d;d.encoder=sim::feedback();d.autonomousHeight=sim::liftState();d.autonomousTargetIn=sim::targetHeight;d.autonomousLowerToBottom=sim::loweringToBottom;d.release=sim::release;d.releaseHeightIn=sim::loweringToBottom?sim::releaseHeight:cascade_estimation::unavailable;return d; }
+Diagnostics status() { Diagnostics d;d.encoder=sim::feedback();d.autonomousHeight=sim::liftState();d.autonomousTargetIn=sim::targetHeight;d.autonomousReturningToBottom=sim::loweringToBottom;return d; }
 }
 namespace motiontest {
 bool directScriptCall() {return !sim::AsyncMotion::onWorker()&&(!sim::executingMotion||sim::motionWorker.active());}

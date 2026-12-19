@@ -21,9 +21,9 @@ EXTRA_CXXFLAGS=
 # Team application + rebuilt hardware. Deferred experiments and legacy lift
 # owners remain excluded. Only the dedicated adapter commands cascade motors.
 EXCLUDE_SRCDIRS+=$(filter-out $(SRCDIR)/main.cpp $(SRCDIR)/autons.cpp $(SRCDIR)/robot $(SRCDIR)/lemlib $(SRCDIR)/subsystems $(SRCDIR)/cascade,$(wildcard $(SRCDIR)/*))
-EXCLUDE_SRCDIRS+=$(filter-out $(SRCDIR)/subsystems/cascade.cpp $(SRCDIR)/subsystems/claw.cpp $(SRCDIR)/subsystems/ratchet_claw.cpp $(SRCDIR)/subsystems/toggle_pistons.cpp,$(wildcard $(SRCDIR)/subsystems/*))
+EXCLUDE_SRCDIRS+=$(filter-out $(SRCDIR)/subsystems/cascade.cpp $(SRCDIR)/subsystems/ratchet_claw.cpp $(SRCDIR)/subsystems/active_toggle.cpp,$(wildcard $(SRCDIR)/subsystems/*))
 EXCLUDE_SRCDIRS+=$(filter-out $(SRCDIR)/cascade/estimator.cpp,$(wildcard $(SRCDIR)/cascade/*))
-EXCLUDE_SRCDIRS+=$(filter-out $(SRCDIR)/robot/distance_odom.cpp $(SRCDIR)/robot/wall_localizer.cpp $(SRCDIR)/robot/screen_ui.cpp $(SRCDIR)/robot/telemetry.cpp $(SRCDIR)/robot/motion_runner.cpp $(SRCDIR)/robot/motion_log.cpp $(SRCDIR)/robot/cascade_capture.cpp,$(wildcard $(SRCDIR)/robot/*))
+EXCLUDE_SRCDIRS+=$(filter-out $(SRCDIR)/robot/distance_odom.cpp $(SRCDIR)/robot/wall_localizer.cpp $(SRCDIR)/robot/screen_ui.cpp $(SRCDIR)/robot/telemetry.cpp $(SRCDIR)/robot/motion_runner.cpp $(SRCDIR)/robot/motion_log.cpp $(SRCDIR)/robot/cascade_capture.cpp $(SRCDIR)/robot/superstructure.cpp,$(wildcard $(SRCDIR)/robot/*))
 
 # Set to 1 to enable hot/cold linking
 USE_PACKAGE:=1
