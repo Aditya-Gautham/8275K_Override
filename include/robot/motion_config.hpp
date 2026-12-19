@@ -11,9 +11,9 @@ struct Gains {
     float slew;
 };
 // Default translation: team gains and endpoint bands from the pid baseline.
-inline constexpr Gains linear{4.1f, 0, 4, 0, 1, 100, 3, 300, 15};
+inline constexpr Gains linear{4.4f, 0, 4, 0, 1, 100, 3, 300, 15};
 inline constexpr Gains angular{1.22f, 0, 5, 5, 1, 100, 3, 200, 20};
-inline constexpr Gains heading{1, 0, 30, 0, 1, 100, 2, 500, 0};
+inline constexpr Gains heading{0.35, 0, 30, 0, 1, 100, 2, 500, 0};
 inline constexpr Gains linearCurve{4, 0, 4, 0, 1, 100, 3, 300, 15};
 inline constexpr Gains angularShort{1.55f, 0, 5, 5, 1, 100, 3, 200, 20};
 inline constexpr Gains angular135{1.13f, 0, 5, 5, 1, 100, 3, 200, 20};

@@ -400,7 +400,7 @@ void fourPinStack() {
 void soloAWP() {
     motiontest::asyncMotions(true); // moves return at once; delays/claw/lift after a move run DURING it
     chassis.setPose(0, 0, 0);
-    chassis.turnToHeading(135, 5000, {.pidSelector = 2});
+    chassis.moveToPose(0, 48, 0, 5000, {.horizontalDrift = 8, .lead = 0.1});
     /*startPose(7.8, -14.5, 215);
     distanceOdom.syncToPods();
     cascade_bringup::startMoveToHeight(8.5);
