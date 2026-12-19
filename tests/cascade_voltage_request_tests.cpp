@@ -20,7 +20,7 @@ std::atomic<float> requestedHeight{0};
 std::atomic<uint32_t> requestedTimeout{0}, requestedStarted{0};
 std::atomic<int> requestedMinVoltageMv{0}, requestedMaxVoltageMv{12000};
 std::atomic<cascade_home::Phase> heightPhase{cascade_home::Phase::Idle};
-enum class HeightKind { RaisePid, ReturnToBottom, Breakaway };
+enum class HeightKind { RaisePid, ReturnToBottom, Breakaway, LowerPid };
 std::atomic<HeightKind> requestedKind{HeightKind::RaisePid};
 struct RequestMutex {
     bool available = true, held = false;
@@ -61,6 +61,19 @@ int main() {
     assert(returnToBottom());
     assert(requestedKind == HeightKind::ReturnToBottom && requestedHeight == bottomHeightIn);
     assert(requestedTimeout == switchReturnConfig.timeoutMs);
+    endRequest();
+    // lowerToHeight: its own kind on the same publish path, same defaults and limit checks.
+    assert(lowerToHeight(9.5));
+    assert(requestedKind == HeightKind::LowerPid && requestedHeight == 9.5f && requestedTimeout == 10000);
+    assert(requestedMinVoltageMv == 0 && requestedMaxVoltageMv == 12000);
+    endRequest();
+    assert(lowerToHeight(9, 1200, {.minVoltage = 1, .maxVoltage = 5}));
+    assert(requestedKind == HeightKind::LowerPid && requestedTimeout == 1200);
+    assert(requestedMinVoltageMv == 1000 && requestedMaxVoltageMv == 5000);
+    endRequest();
+    assert(!lowerToHeight(9, 1200, {.minVoltage = 6, .maxVoltage = 5})); // invalid limits are rejected
+    assert(moveToHeight(12) && requestedKind == HeightKind::RaisePid); // the next raise is a raise again
+    assert(requestedMinVoltageMv == 0 && requestedMaxVoltageMv == 12000);
     endRequest();
 
     HeightMoveOptions options{.minVoltage = 2, .maxVoltage = 6};

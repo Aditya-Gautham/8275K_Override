@@ -32,7 +32,7 @@ cascade_home::PidController autonomousHeight(autonomousRaiseConfig);
 cascade_home::SwitchReturnController autonomousReturn(switchReturnConfig);
 // Estimated ceiling inside the characterized mid-travel band, not a physical end stop.
 cascade_breakaway::Controller breakaway(bottomHeightIn, 37.5, breakawayTransferConfig);
-enum class HeightKind { RaisePid, ReturnToBottom, Breakaway };
+enum class HeightKind { RaisePid, ReturnToBottom, Breakaway, LowerPid };
 std::atomic<HeightKind> requestedKind{HeightKind::RaisePid};
 HeightKind activeKind = HeightKind::RaisePid; // sampler-owned
 // One autonomous-callback producer, one persistent sampler consumer. Callbacks
@@ -151,6 +151,8 @@ void sample() {
             activeKind = requestedKind.load();
             breakaway.cancel(); // A new request takes sole lift ownership on this tick.
             auto config = autonomousRaiseConfig;
+            // lowerToHeight(): same controller and request path, downward-only gains.
+            if (activeKind == HeightKind::LowerPid) config = autonomousLowerConfig;
             config.targetHeightIn = std::max(bottomHeightIn, double(requestedHeight.load()));
             config.timeoutMs = requestedTimeout.load();
             config.maxVoltageMv = requestedMaxVoltageMv.load();
@@ -429,6 +431,17 @@ bool moveToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptions op
 
 bool returnToBottom(uint32_t timeoutMs) {
     return startHeightRequest(bottomHeightIn, timeoutMs, 0, 12000, HeightKind::ReturnToBottom);
+}
+
+bool lowerToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptions options) {
+    if (!std::isfinite(options.minVoltage) || !std::isfinite(options.maxVoltage) ||
+        options.minVoltage < 0 || options.minVoltage > options.maxVoltage || options.maxVoltage > 12) {
+        heightStartRejected.store(true);
+        return false;
+    }
+    return startHeightRequest(floorHeightIn, timeoutMs,
+                             int(std::lround(options.minVoltage * 1000)),
+                             int(std::lround(options.maxVoltage * 1000)), HeightKind::LowerPid);
 }
 
 bool heightMotionHealthy() {

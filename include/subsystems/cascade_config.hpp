@@ -92,6 +92,12 @@ inline constexpr auto autonomousRaiseConfig = [] {
     config.ascentOnly = true;
     return config;
 }();
+// Downward-only autonomous move to a height above the bottom (lowerToHeight):
+// the last tested descent PID as it is. It never drives up, so a target at or
+// above the lift completes at once instead of raising.
+inline constexpr cascade_home::PidConfig autonomousLowerConfig = driverReturnPidBaseline;
+static_assert(autonomousLowerConfig.descentOnly && !autonomousLowerConfig.ascentOnly,
+              "lowerToHeight must never command the lift upward");
 // Keep the characterization routine's upward transfer tuning independent of driver homing.
 inline constexpr cascade_home::PidConfig breakawayTransferConfig {
     .toleranceIn = 0.35,
