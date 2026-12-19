@@ -84,9 +84,10 @@ inline constexpr cascade_home::PidConfig driverReturnPidBaseline {
     .timeoutMs = 5000,
     .descentOnly = true,
 };
-// Reuse the last tested Y PID gains, but only allow upward output in auton.
+// Upward PID tuning: the 20-inch test stopped at 19 inches with P = 2000 mV/in.
 inline constexpr auto autonomousRaiseConfig = [] {
     auto config = driverReturnPidBaseline;
+    config.kP = 2500;
     config.descentOnly = false;
     config.ascentOnly = true;
     return config;

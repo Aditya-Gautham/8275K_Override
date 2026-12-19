@@ -191,15 +191,15 @@ void assertBrake(pros::MotorBrake mode) {
     for (const auto& motor : motors) assert(motor.mode == mode && motor.modeAtOutput == mode);
 }
 void pidRaise() {
-    boot();
-    assert(moveToHeight(22));
+    boot(19);
+    assert(moveToHeight(20));
     tick();
-    assertCommand(2400); // Old kP = 1200 mV/in, not a fixed drive voltage.
-    at(21.2, 20);
+    assertCommand(2500); // 1-in error at 2500 mV/in, with zero starting velocity.
+    at(19.2, 20);
     const int slowed = status().autonomousHeight.commandMv;
-    assert(slowed >= 0 && slowed < 2400); // Damping cannot reverse the lift.
+    assert(slowed >= 0 && slowed < 2500); // Damping cannot reverse the lift.
     assertMotorCommand(slowed);
-    at(21.8);
+    at(19.8);
     assertStopped();
     assert(waitForHeight() && status().autonomousHeight.phase == Phase::Completed);
     assertBrake(pros::MotorBrake::hold);
@@ -214,7 +214,7 @@ void raiseOptions() {
     assert(!returnToBottom(0)); // Invalid requests preserve the accepted raise.
     tick();
     assertCommand(6000);
-    assert(moveToHeight(21, 1500, {.minVoltage = 2, .maxVoltage = 6}));
+    assert(moveToHeight(20.75, 1500, {.minVoltage = 2, .maxVoltage = 6}));
     tick();
     assertCommand(2000);
     assert(moveToHeight(30, 1500, {.maxVoltage = 9}));
@@ -222,7 +222,7 @@ void raiseOptions() {
     assertCommand(9000);
     assert(moveToHeight(21, 1500, {.maxVoltage = 9})); // A ceiling doesn't force constant voltage.
     tick();
-    assertCommand(1200);
+    assertCommand(2500);
     assert(moveToHeight(31));
     tick();
     assertCommand(12000);
@@ -303,7 +303,7 @@ void autonomousBottom(std::string_view scenario) {
     } else if (scenario == "auton_bottom_replacement") {
         assert(moveToHeight(27));
         tick();
-        assertCommand(8400);
+        assertCommand(12000);
         assert(!status().autonomousReturningToBottom);
         stop();
         tick();
@@ -674,9 +674,9 @@ void autonomousToggle(std::string_view scenario) {
         assert(moveToHeight(25));
         assert(testToggle.alignToAlliance() == Busy); // Even pending lift requests reserve P20.
         tick();
-        assertCommand(6000); // 5 in * 1200 mV/in.
+        assertCommand(12000); // 5 in * 2500 mV/in, capped at 12 V.
         assert(testToggle.alignToAlliance() == Busy);
-        assertCommand(6000);
+        assertCommand(12000);
         return;
     }
     if (scenario == "auton_toggle_lift_takeover") {
@@ -691,7 +691,7 @@ void autonomousToggle(std::string_view scenario) {
         };
         assert(testToggle.alignToAlliance(300) == Cancelled);
         assert(liftStarted);
-        assertCommand(6000); // P20 now follows the lift, not the old optical request.
+        assertCommand(12000); // P20 now follows the lift, not the old optical request.
         fixture::delayHook = {};
         stop();
         tick();

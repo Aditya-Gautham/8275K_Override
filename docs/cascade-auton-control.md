@@ -10,8 +10,8 @@ cascade_bringup::waitForHeight();          // Wait for completion when required.
 cascade_bringup::returnToBottom();        // Nonblocking; can overlap with drive.
 ```
 
-- The raise uses the previous Y PID gains (P = 1200 mV/in, I = 0, D = 120
-  mV per in/s), a 0.35-inch tolerance, and the existing per-move voltage
+- The raise uses P = 2500 mV/in, I = 0, D = 120
+  mV per in/s, a 0.35-inch tolerance, and the existing per-move voltage
   options. It never commands down. If asked to go to a height below the lift
   and outside tolerance, it stops and reports `TARGET BELOW LIFT`.
 - Bottom return uses the same switch controller as B: 11 V down until H is
