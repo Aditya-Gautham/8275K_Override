@@ -202,93 +202,15 @@ void swingBenchmark() {
     ui::reportAutonPose(finalPose.x, finalPose.y, finalPose.theta);
 }
 
-void fourPinStack() {
-    motiontest::asyncMotions(true); // Queue drive moves so route delays and lift requests can overlap them.
-    startPose(7.8, -14.5, 215);
-    distanceOdom.syncToPods();
-    cascade_bringup::moveToHeight(8.5);
-    pros::delay(300);
-    chassis.moveToPoint(22, -2, 850, {.forwards = false, .minSpeed = 15});
-    pros::delay(500);
-    cascade_bringup::stop();
-    pros::delay(200);
-    // score preload
-    // move away, lower for the first pin-cone pickup
-    chassis.moveToPoint(11, -8, 1500, {.minSpeed = 45, .earlyExitRange = 2});
-    cascade_bringup::stop();
-    pros::delay(100);
-    cascade_bringup::moveToHeight(2.75);
-    // backward to the first pin cone combo, swing onto it, grab
-    chassis.turnToPoint(14.5, -11.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(14.5, -11.5, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
-    chassis.swingToHeading(0, DriveSide::LEFT, 750, {.minSpeed = 70, .earlyExitRange = 5});
-    chassis.waitUntilDone();
-    cascade_bringup::stop();
-    pros::delay(100);
-    cascade_bringup::moveToHeight(16, 10000, {.minVoltage = 8});
-    pros::delay(400);
-    //chassis.moveToPoint(17, -8, 1500, {.maxSpeed = 60, .minSpeed = 5, .earlyExitRange = 1, .pidSelector = 1});
-    chassis.moveToPoint(10, -5, 1500, {.minSpeed = 55, .earlyExitRange = 4, .pidSelector = 1});
-    // backward to the first goal again, score the combo
-    chassis.turnToPoint(20, 0, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
-    cascade_bringup::stop();
-    cascade_bringup::moveToHeight(12.5);
-    chassis.moveToPoint(20, 0, 600, {.forwards = false, .minSpeed = 30});
-    cascade_bringup::stop();
-    pros::delay(300);
-    cascade_bringup::moveToHeight(7);
-    pros::delay(300);
-    pros::delay(200);
-    cascade_bringup::stop();
-    chassis.moveToPoint(10, 0, 1500, {.minSpeed = 35, .earlyExitRange = 1});
-    chassis.turnToPoint(18.5, 19.25, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 1, .pidSelector = 1});
-    cascade_bringup::moveToHeight(2.5);
-    chassis.moveToPoint(18.5, 19.25, 2000, {.forwards = false, .maxSpeed = 45, .minSpeed = 10, .earlyExitRange = 1});
-    chassis.waitUntil(21);
-    cascade_bringup::stop();
-    chassis.moveToPoint(24, 24.5, 2000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
-    //chassis.moveToPoint(23, 23, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 1});
-    pros::delay(150);
-    cascade_bringup::moveToHeight(18);
-    chassis.turnToPoint(24.5, 3, 1500, {.forwards = false, .maxSpeed = 60, .minSpeed = 20, .earlyExitRange = 1});
-    chassis.moveToPoint(24.5, 3, 1150, {.forwards = false, .minSpeed = 30});
-    cascade_bringup::stop();
-    pros::delay(700);
-    cascade_bringup::moveToHeight(13);
-    pros::delay(300);
-    pros::delay(250);
-    cascade_bringup::stop();
-    chassis.moveToPoint(24, 14, 1200, {.minSpeed = 30, .earlyExitRange = 2});
-    chassis.turnToPoint(41, 4.5, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 1, .pidSelector = 1});
-    cascade_bringup::moveToHeight(2.5);
-    chassis.moveToPoint(41, 4.5, 2000, {.forwards = false, .maxSpeed = 45, .minSpeed = 10, .earlyExitRange = 1});
-    chassis.waitUntil(21.5);
-    cascade_bringup::stop();
-    chassis.moveToPoint(47.75, 0, 2000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
-    //chassis.moveToPoint(46.5, -0.5, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 1});
-    pros::delay(200);
-    cascade_bringup::moveToHeight(24);
-    chassis.turnToPoint(27, -0.5, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 2});
-    chassis.moveToPoint(27, -0.5, 1200, {.forwards = false, .minSpeed = 30});
-    pros::delay(600);
-    cascade_bringup::stop();
-    cascade_bringup::moveToHeight(18);
-    pros::delay(200);
-    pros::delay(200);
-}
-
-// Solo AWP start gate. The robot only drives once the colour sensor has
-// confirmed the toggle shows our alliance colour (RED/BLUE on the SELECT tab).
+// Start gate shared by Four Pin and Solo AWP. The robot only drives once the
+// colour sensor has confirmed the toggle shows our alliance colour (RED/BLUE on
+// the SELECT tab).
 // true  = no match (timeout, sensor or motor fault) means the route does not start.
 // false = wait for the toggle, then run the route whatever the result.
 constexpr bool SOLO_AWP_REQUIRE_TOGGLE = true;
 constexpr uint32_t SOLO_AWP_TOGGLE_TIMEOUT_MS = 2500; // alignToAlliance allows up to 10000
 
-// Rebuilt-robot calls used here:
-//   claw.intake() / claw.outtake()     ratchet claw: pull in / let go (replaces manualClaw close / open)
-//   cascade_bringup::moveToHeight(h)   lift UP to h; it never drives down, and the lift's bottom is 6.0 in
-//   cascade_bringup::returnToBottom()  the only way to lower: all the way down for a pickup
-void soloAWP() {
+void fourPinStack() {
     motiontest::asyncMotions(true); // moves return at once; delays/claw/lift after a move run DURING it
     startPose(5.5, -15, 180);
     distanceOdom.syncToPods();
@@ -299,7 +221,7 @@ void soloAWP() {
     // the first lift request, and nothing drives until it reports a match.
     const auto toggled = superstructure.activeToggle().alignToAlliance(SOLO_AWP_TOGGLE_TIMEOUT_MS);
     if (toggled != robot::subsystems::ActiveToggle::Result::Matched) {
-        std::printf("SOLO AWP: toggle not matched (result %d)%s\n", int(toggled),
+        std::printf("FOUR PIN: toggle not matched (result %d)%s\n", int(toggled),
                     SOLO_AWP_REQUIRE_TOGGLE ? ", route not started" : ", continuing");
         if (SOLO_AWP_REQUIRE_TOGGLE) { claw.stop(); return; }
     }
@@ -321,26 +243,124 @@ void soloAWP() {
     cascade_bringup::returnToBottom();
     claw.intakeOverride(); // jaws pulling in before it reaches the pin
     // backward to the first pin cone combo, swing onto it, grab
-    chassis.turnToPoint(14.75, -11.25, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(14.75, -11.25, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
-    chassis.swingToHeading(0, DriveSide::LEFT, 700, {.minSpeed = 90, .earlyExitRange = 5});
+    chassis.turnToPoint(15, -11.25, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(15, -11.25, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
+    chassis.swingToHeading(0, DriveSide::LEFT, 650, {.minSpeed = 90, .earlyExitRange = 5});
     chassis.waitUntilDone();
     claw.intakeOverride(); // grab at a full 12 V, no drop to 3 V
     cascade_bringup::stop();
+    pros::delay(50);
+    cascade_bringup::moveToHeight(18.5);
+    //chassis.turnToPoint(12, -8, 1500, {.minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(10, -5, 1500, {.minSpeed = 55, .earlyExitRange = 4, .pidSelector = 1});
+    // backward to the first goal again, score the combo
+    chassis.turnToPoint(20, 0, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
+    chassis.moveToPoint(20, 0, 700, {.forwards = false, .minSpeed = 35});
+    cascade_bringup::stop();
+    pros::delay(300);
+    cascade_bringup::returnToBottom();
+    pros::delay(200);
+    claw.outtake(); // goal 1: release the combos
+    pros::delay(200);
+    cascade_bringup::stop();
+    chassis.moveToPoint(10, 0, 1500, {.minSpeed = 25, .earlyExitRange = 2});
+    pros::delay(50);
+    claw.stop();
+    chassis.turnToPoint(23, 23, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 1, .pidSelector = 1});
+    //chassis.moveToPoint(18.5, 19.25, 2000, {.forwards = false, .maxSpeed = 45, .minSpeed = 10, .earlyExitRange = 1});
+    chassis.moveToPoint(23, 23, 2000, {.forwards = false, .minSpeed = 25, .earlyExitRange = 1});
+    chassis.waitUntil(21);
+    claw.intakeOverride(); // jaws pulling in before it reaches the pin
+    cascade_bringup::stop();
+    //chassis.moveToPoint(23, 23, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 1});
     pros::delay(100);
+    cascade_bringup::moveToHeight(24);
+    //chassis.turnToPoint(24.5, 3, 1500, {.forwards = false, .maxSpeed = 60, .minSpeed = 20, .earlyExitRange = 1});
+    chassis.moveToPoint(24.5, 3, 1350, {.forwards = false, .minSpeed = 40, .pidSelector = 1});
+    cascade_bringup::stop();
+    pros::delay(900);
+    cascade_bringup::lowerToHeight(19);
+    pros::delay(300);
+    claw.outtake(); // goal 1: release the combos
+    pros::delay(250);
+    cascade_bringup::stop();
+    chassis.moveToPoint(24, 14, 1200, {.minSpeed = 30, .earlyExitRange = 2});
+    chassis.turnToPoint(41, 4.5, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 1, .pidSelector = 1});
+    cascade_bringup::returnToBottom();
+    chassis.moveToPoint(41, 4.5, 2000, {.forwards = false, .maxSpeed = 45, .minSpeed = 10, .earlyExitRange = 1});
+    chassis.waitUntil(21.5);
+    cascade_bringup::stop();
+    chassis.moveToPoint(47.75, 0, 2000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
+    //chassis.moveToPoint(46.5, -0.5, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 1});
+    pros::delay(200);
+    cascade_bringup::moveToHeight(30);
+    chassis.turnToPoint(27, -0.5, 1500, {.forwards = false, .minSpeed = 10, .earlyExitRange = 3, .pidSelector = 2});
+    chassis.moveToPoint(27, -0.5, 1200, {.forwards = false, .minSpeed = 30});
+    pros::delay(600);
+    cascade_bringup::stop();
+    cascade_bringup::lowerToHeight(24);
+    pros::delay(200);
+    claw.outtake(); // goal 1: release the combos
+    pros::delay(200);
+}
+
+// Rebuilt-robot calls used here:
+//   claw.intake() / claw.outtake()     ratchet claw: pull in / let go (replaces manualClaw close / open)
+//   cascade_bringup::moveToHeight(h)   lift UP to h; it never drives down, and the lift's bottom is 6.0 in
+//   cascade_bringup::returnToBottom()  the only way to lower: all the way down for a pickup
+void soloAWP() {
+   motiontest::asyncMotions(true); // moves return at once; delays/claw/lift after a move run DURING it
+    startPose(5.5, -15, 180);
+    distanceOdom.syncToPods();
+    auto& claw = superstructure.claw();
+    //claw.intake(); // intaking from the very first instant: grips the preload
+
+    // Toggle first. It shares a motor with the lift, so it must finish before
+    // the first lift request, and nothing drives until it reports a match.
+    const auto toggled = superstructure.activeToggle().alignToAlliance(SOLO_AWP_TOGGLE_TIMEOUT_MS);
+    if (toggled != robot::subsystems::ActiveToggle::Result::Matched) {
+        std::printf("SOLO AWP: toggle not matched (result %d)%s\n", int(toggled),
+                    SOLO_AWP_REQUIRE_TOGGLE ? ", route not started" : ", continuing");
+        if (SOLO_AWP_REQUIRE_TOGGLE) { claw.stop(); return; }
+    }
+    if (!motiontest::allowed()) return;
+
+    // back into the first goal, raise, let go of the preload
+   /* chassis.moveToPoint(22, -1, 1200, {.forwards = false, .minSpeed = 45, .pidSelector = 1});
+    cascade_bringup::moveToHeight(14);
+    pros::delay(900);
+    cascade_bringup::stop();
+    cascade_bringup::lowerToHeight(9.5); // lower target: moveToHeight only raises, so the lift holds 8.5
+    pros::delay(250);
+    claw.outtake(); // goal 1: release the preload
+    pros::delay(150);
+    // move away, drop the lift for the first pin-cone pickup
+    chassis.moveToPoint(11, -8, 1500, {.minSpeed = 45, .earlyExitRange = 2});
+    cascade_bringup::stop();
+    pros::delay(100);
+    cascade_bringup::returnToBottom();
+    claw.intakeOverride(); // jaws pulling in before it reaches the pin
+    // backward to the first pin cone combo, swing onto it, grab
+    chassis.turnToPoint(15, -11.25, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(15, -11.25, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
+    chassis.swingToHeading(0, DriveSide::LEFT, 650, {.minSpeed = 90, .earlyExitRange = 5});
+    chassis.waitUntilDone();
+    claw.intakeOverride(); // grab at a full 12 V, no drop to 3 V
+    cascade_bringup::stop();
+    pros::delay(50);
     cascade_bringup::moveToHeight(17.5);
     //chassis.turnToPoint(12, -8, 1500, {.minSpeed = 20, .earlyExitRange = 3});
     chassis.moveToPoint(35, -10, 1500, {.minSpeed = 55, .earlyExitRange = 4, .pidSelector = 1});
     // backward to the first goal again, score the combo
     chassis.turnToPoint(26, -2, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
-    chassis.moveToPoint(26, -2, 950, {.forwards = false, .minSpeed = 40});
+    chassis.moveToPoint(26, -2, 850, {.forwards = false, .minSpeed = 45});
     //chassis.moveToPoint(21, -1, 1500, {.forwards = false, .maxSpeed = 80, .minSpeed = 35, .earlyExitRange = 2, .pidSelector = 1});
-    pros::delay(550);
+    pros::delay(500);
     cascade_bringup::stop();
     cascade_bringup::lowerToHeight(11); // lower target: holds 12.5
     pros::delay(200);
     claw.outtake(); // goal 1 again: score the combo
-    pros::delay(200);
+    pros::delay(150);
     cascade_bringup::stop();
     // cross to the other side, drop the lift for the second pickup
     //chassis.turnToPoint(-12, -7, 1500, {.minSpeed = 25, .earlyExitRange = 2});
@@ -349,13 +369,13 @@ void soloAWP() {
     cascade_bringup::returnToBottom(); // was height 2.75
     // backward to the second pin cone combo, swing onto it, grab
     chassis.turnToPoint(45, 0, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(45, 0, 1400, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
-    pros::delay(300);
+    chassis.moveToPoint(45, 0, 1400, {.forwards = false, .minSpeed = 30, .earlyExitRange = 1});
+    pros::delay(250);
     claw.intakeOverride(); // grab the combo at a full 12 V
-    chassis.moveToPoint(26, 1.5, 1750, {.forwards = false, .minSpeed = 25, .pidSelector = 1});
+    chassis.moveToPoint(26, 1.5, 1550, {.forwards = false, .minSpeed = 40, .pidSelector = 1});
     cascade_bringup::stop();
     cascade_bringup::moveToHeight(23); // raise for the goal
-    pros::delay(1400);
+    pros::delay(1200);
     cascade_bringup::stop();
     cascade_bringup::returnToBottom();  // raise for the goal
     pros::delay(200);
@@ -371,19 +391,19 @@ void soloAWP() {
     chassis.moveToPoint(23, 22.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
     chassis.waitUntil(22);
     claw.intakeOverride(); // grab the last pin at a full 12 V
+    //chassis.turnToPoint(42, 69, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
+    chassis.moveToPoint(42, 69, 1850, {.forwards = false, .minSpeed = 40, .pidSelector = 1});
     pros::delay(150);
     cascade_bringup::stop();
     cascade_bringup::moveToHeight(20); // raise for the goal
-    chassis.turnToPoint(42, 69, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
-    chassis.moveToPoint(42, 69, 1850, {.forwards = false, .minSpeed = 40});
-    pros::delay(1400);
+    pros::delay(1500);
     cascade_bringup::returnToBottom(); // lift comes down during the drive: same state the first toggle ran in
     pros::delay(200);
     claw.outtake(); // goal 3: score the last pin
     pros::delay(150);
     chassis.moveToPoint(43, 52, 1300, {.minSpeed = 60, .earlyExitRange = 4, .pidSelector = 1});
     cascade_bringup::returnToBottom(); // lift comes down during the drive: same state the first toggle ran in
-    chassis.moveToPoint(68, 52, 1400, {.minSpeed = 50, .pidSelector = 1});
+    chassis.moveToPoint(68, 52, 1400, {.minSpeed = 70, .pidSelector = 1});
     pros::delay(400);
     claw.stop(); // the pin is released; do not hold the jaws open at 12 V for the rest of the run
 
@@ -403,7 +423,7 @@ void soloAWP() {
     std::printf("SOLO AWP: second toggle %s (result %d)\n",
                 toggledEnd == robot::subsystems::ActiveToggle::Result::Matched ? "matched" : "NOT matched", int(toggledEnd));
 
-    /*
+    
     chassis.moveToPoint(-8, 0, 1500, {.minSpeed = 45, .earlyExitRange = 3, .pidSelector = 1});
     cascade_bringup::stop();
     cascade_bringup::moveToHeight(20); // raise for the goal
