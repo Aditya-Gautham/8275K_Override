@@ -293,7 +293,7 @@ void soloAWP() {
     startPose(5.5, -15, 180);
     distanceOdom.syncToPods();
     auto& claw = superstructure.claw();
-    claw.intake(); // intaking from the very first instant: grips the preload
+    //claw.intake(); // intaking from the very first instant: grips the preload
 
     // Toggle first. It shares a motor with the lift, so it must finish before
     // the first lift request, and nothing drives until it reports a match.
@@ -306,7 +306,7 @@ void soloAWP() {
     if (!motiontest::allowed()) return;
 
     // back into the first goal, raise, let go of the preload
-    chassis.moveToPoint(22, -1, 1200, {.forwards = false, .minSpeed = 40, .pidSelector = 1});
+    chassis.moveToPoint(22, -1, 1200, {.forwards = false, .minSpeed = 45, .pidSelector = 1});
     cascade_bringup::moveToHeight(13);
     pros::delay(900);
     cascade_bringup::stop();
@@ -361,8 +361,8 @@ void soloAWP() {
     chassis.moveToPoint(-8, 0, 1500, {.minSpeed = 45, .earlyExitRange = 3, .pidSelector = 1});
     // backward to the second goal, score the combo
     chassis.turnToPoint(-19, 0, 1500, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2, .pidSelector = 1});
-    chassis.moveToPoint(-19, 0, 800, {.forwards = false, .minSpeed = 40, .earlyExitRange = 2});
-    pros::delay(450);
+    chassis.moveToPoint(-19, 0, 900, {.forwards = false, .minSpeed = 45, .earlyExitRange = 2});
+    pros::delay(550);
     cascade_bringup::stop();
     cascade_bringup::lowerToHeight(13); // lower target: holds 16
     // wallReset(); // Distance reset temporarily disabled.
@@ -370,25 +370,26 @@ void soloAWP() {
     claw.outtake(); // goal 2: score the combo
     pros::delay(150);
     cascade_bringup::stop();
-    chassis.moveToPoint(-7, -3, 1500, {.minSpeed = 70, .earlyExitRange = 2});
+    chassis.moveToPoint(-7, -3, 1500, {.minSpeed = 40, .earlyExitRange = 2});
     cascade_bringup::returnToBottom(); // was height 3
     chassis.turnToPoint(23.5, 25.5, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
     claw.stop();
     //chassis.moveToPoint(11, 19, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
-    chassis.moveToPoint(23.5, 25.5, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
-    chassis.waitUntil(28.5);
+    chassis.moveToPoint(23.5, 25.5, 1500, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
+    chassis.waitUntil(28);
     claw.intake(); // grab the last pin
     pros::delay(150);
     cascade_bringup::stop();
     cascade_bringup::moveToHeight(20);
     //chassis.turnToPoint(-20, 21, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 2});
-    chassis.moveToPoint(47, 71, 1400, {.forwards = false, .minSpeed = 25, .pidSelector = 1});
-    pros::delay(1200);
+    chassis.moveToPoint(45, 71, 1150, {.forwards = false, .minSpeed = 35, .pidSelector = 1});
+    pros::delay(950);
     cascade_bringup::stop();
-    cascade_bringup::lowerToHeight(19); // lower target: holds 18
+    cascade_bringup::lowerToHeight(14); // lower target: holds 18
     pros::delay(200);
     claw.outtake();
-    chassis.moveToPoint(64, 62, 1400, {.minSpeed = 40, .pidSelector = 1});
+    chassis.moveToPoint(44, 63, 1300, {.minSpeed = 60, .earlyExitRange = 4, .pidSelector = 1});
+    chassis.moveToPoint(65, 62, 1400, {.minSpeed = 60, .pidSelector = 1});
     if (toggled != robot::subsystems::ActiveToggle::Result::Matched) {
         std::printf("SOLO AWP: toggle not matched (result %d)%s\n", int(toggled),
                     SOLO_AWP_REQUIRE_TOGGLE ? ", route not started" : ", continuing");
