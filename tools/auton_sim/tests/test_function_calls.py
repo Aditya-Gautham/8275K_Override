@@ -85,21 +85,21 @@ class FunctionCallTests(unittest.TestCase):
         self.assertEqual(trace['motions'], [])
         self.assertFalse(any(e['type'] == 'claw' for e in trace['events']))
 
-    def test_current_skills_executes_real_four_pin_prefix_on_same_pose(self):
+    def test_current_skills_uses_alliance_goal_start_and_switch_return(self):
         source = ROOT / 'src/autons.cpp'
         options = {'preset': 'skills'}  # The normal launcher must work without an override.
-        opener = execute(source, 'fourPinStack', options, trace_only=True)
         combined = execute(source, 'progSkills', options, trace_only=True)
-        self.assertTrue(opener['complete'])
         self.assertTrue(combined['complete'])
         self.assertEqual(combined['settings']['robotCollisions'], 'off')
-        count = len(opener['motions'])
-        self.assertGreater(count, 0)
-        self.assertGreater(len(combined['motions']), count)
-        self.assertEqual(combined['motions'][:count], opener['motions'])
+        first = combined['frames'][0]
+        self.assertEqual((first['x'], first['y'], first['heading']), (33.5, 0, 90))
+        self.assertEqual(combined['motions'][0]['target'][:2], [58.5, 0])
         self.assertEqual(len([e for e in combined['events'] if e['type'] == 'pose']), 1)
         self.assertFalse(any(e['type'] == 'pose-reset' for e in combined['events']))
-        self.assertGreaterEqual(combined['motions'][count]['start'], opener['motions'][-1]['end'])
+        returns = [e for e in combined['events'] if e['type'] == 'lift-start' and 'simulated switch' in e['text']]
+        self.assertEqual(len(returns), 6)
+        opened = {e['t'] for e in combined['events'] if e['type'] == 'claw' and e['state'] == 'OPEN'}
+        self.assertTrue(all(e['t'] in opened for e in returns))
         # Source navigation remains inside each called function, not on the
         # top-level call line. No copied/flattened path can silently go stale.
         lines = combined['source'].splitlines()

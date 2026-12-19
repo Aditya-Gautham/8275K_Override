@@ -20,11 +20,12 @@ export function configureGoalStacks(field,settings) {
 }
 
 export function goalStackLayout(goal,level,objects) {
-  const order=goal.comboOrder==='cup-pin'?['cup','pin']:['pin','cup'];
+  // The matchloader supplies its own order, independent of destination.
+  const order=objects.some(o=>o.sourceLoaderId)||goal.comboOrder==='cup-pin'?['cup','pin']:['pin','cup'];
   const ordered=objects.slice().sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
   // Preserve the existing illustrative nesting/pitch; only the bottom pin's
   // seating follows the modeled chamfer. This is not a contact-fit solver.
   const base=level===0&&ordered[0]?.kind==='cup' ? goal.height+dimensions.cupHeight/2 :
     seatedPinCenter(goal)+level*dimensions.pinHeight;
-  return ordered.map((object,index)=>({object,z:base+index*dimensions.cupHeight/2}));
+  return ordered.map((object,index)=>({object,z:base+index*dimensions.comboPitch}));
 }

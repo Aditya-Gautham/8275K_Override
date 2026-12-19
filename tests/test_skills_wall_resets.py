@@ -16,17 +16,10 @@ class SkillsWallResetTests(unittest.TestCase):
         active_routines = re.sub(r"/\*.*?\*/|//[^\n]*", "", routines, flags=re.S)
         active = re.sub(r"/\*.*?\*/|//[^\n]*", "", skills, flags=re.S)
         self.assertNotIn("wallReset(", active_routines)
-        self.assertNotIn("chassis.setPose(", skills)
+        self.assertEqual(active.count("chassis.setPose("), 1) # Start seed, not a mid-run reset.
+        self.assertIn("chassis.setPose(33.5, 0, 90);", active)
         self.assertEqual(active.count("startPose("), 0)
-        self.assertIn("if (!runFourPinSkillsOpener()) return;", active)
-        call = "wallReset(MATCHLOADER_WALL_SENSORS, true)"
-        commented = re.findall(
-            r"^\s*//\s*if \(motiontest::stopped\(\)\) " + re.escape(call) + r";",
-            skills, flags=re.M)
-        self.assertEqual(len(commented), 7)
-        # Disabling the reset does not remove the existing settle or permission checks.
-        self.assertEqual(skills.count("if (!waitAuton(200)) return;"), 7)
-        self.assertEqual(skills.count("if (!motiontest::allowed()) return;"), 7)
+        self.assertNotIn("wallReset(", active)
 
     def test_mask_frame_and_axis_guards_are_preserved(self):
         source = (ROOT / "src/autons.cpp").read_text()

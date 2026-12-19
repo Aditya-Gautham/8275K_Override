@@ -106,19 +106,16 @@ int main() {
             ], check=True)
             subprocess.run([str(exe)], check=True)
 
-    def test_skills_starts_with_handoff_not_nominal_pose_reset(self):
+    def test_skills_skips_opener_but_optional_handoff_is_preserved(self):
         source = (ROOT / "src/autons.cpp").read_text()
         skills = function(source, "void progSkills()")
         body = skills.split("{", 1)[1].lstrip()
-        self.assertTrue(body.startswith("if (!runFourPinSkillsOpener()) return;"))
+        self.assertTrue(body.startswith("chassis.setPose(33.5, 0, 90);"))
         self.assertNotIn("startPose(", skills)
-        self.assertNotIn("setPose(", skills)
+        self.assertEqual(skills.count("setPose("), 1)
         self.assertNotIn("syncToPods(", skills)
         self.assertNotIn("asyncMotions(true)", skills)
-        # The handoff must precede Skills driving; the route author controls
-        # claw/lift timing, including whether to open the claw at this boundary.
-        self.assertLess(skills.index("runFourPinSkillsOpener()"),
-                        skills.index("chassis.moveToPoint("))
+        self.assertNotIn("runFourPinSkillsOpener(", skills)
         # The helper is a route function, not another run submission/callback.
         helper = function(source, "bool runFourPinSkillsOpener()")
         for forbidden in ("runRoutine(", "runAuton(", "startPose(", "setPose(",

@@ -21,19 +21,25 @@ class PursuitTests(unittest.TestCase):
         self.assertEqual([m['kind'] for m in r['motions'][:2]], ['TURN','PATH'])
         turn,path = r['motions'][:2]
         self.assertEqual(turn['exit'],'SMALL_SETTLE')
-        self.assertAlmostEqual(turn['target'][2], math.degrees(math.atan2(.446,.895)),places=3)
+        self.assertEqual(turn['target'][2], 45)
         self.assertEqual(path['exit'],'EARLY_EXIT')
         self.assertTrue(path['forwards'])
-        self.assertEqual(path['lookaheadIn'],6)
+        self.assertEqual(path['lookaheadIn'],15)
         self.assertEqual(path['timeoutMs'],4000)
-        self.assertEqual(path['target'][:2],[0,-60.5])
-        self.assertEqual(path['pathPointCount'],100)
+        points = (runner.ROOT/'static/pure_pursuit_benchmark.txt').read_text().split('endData')[0].strip().splitlines()
+        # Stop at the first zero-speed sample. Jerry appends a duplicate
+        # stop and a lookahead-only ghost point beyond the physical endpoint.
+        samples = [[float(v) for v in line.split(',')] for line in points]
+        target = next(row[:2] for row in samples if row[2] == 0)
+        self.assertEqual(target, [-2, -62.5])
+        self.assertEqual(path['target'][:2],target)
+        self.assertEqual(path['pathPointCount'],len(points))
         self.assertEqual(r['settings']['routeOffsetY'],0)
         self.assertFalse(r['settings']['matchloaderDock'])
         start,end = r['frames'][0],r['frames'][-1]
         self.assertEqual([start[k] for k in ('x','y','heading')],[-53,-60.5,90])
         path_end = next(f for f in r['frames'] if f['t'] == path['end'])
-        self.assertLess(math.hypot(path_end['x'],path_end['y']+60.5),1)
+        self.assertLess(math.hypot(path_end['x']-target[0],path_end['y']-target[1]),1)
         self.assertEqual((end['left'],end['right']),(0,0))
         active = [f for f in r['frames'] if path['start'] < f['t'] < path['end']]
         self.assertTrue(all(f['left']+f['right'] >= -.001 for f in active))

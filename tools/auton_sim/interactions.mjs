@@ -1,24 +1,43 @@
-// Assisted route illustration, NOT a reach/contact model or competition scorer.
+import {dimensions} from './field.mjs';
+// Assisted route illustration, NOT a contact solver or competition scorer.
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const finitePoint=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z);
 const byDistance=(point,position)=> (a,b)=>distance(position(a),point)-distance(position(b),point)||a.id.localeCompare(b.id);
 
-export function nearestPickup(objects,position,grip,unavailable=new Set()) {
-  const available=objects.filter(o=>!unavailable.has(o.id));
-  const pins=available.filter(o=>o.kind==='pin'),cups=available.filter(o=>o.kind==='cup');
-  const pairs=[];
-  for(const pin of pins) {
-    // Explicit cluster membership avoids pairing unrelated pieces across the field.
-    const candidates=cups.filter(c=>pin.comboGroup ? c.comboGroup===pin.comboGroup :
-      !c.comboGroup && distance(position(pin),position(c))<=6.5);
-    candidates.sort(byDistance(position(pin),position));
-    if(candidates.length) pairs.push({id:pin.id,pin,cup:candidates[0]});
+// Only a complete, still-nested upright assembly (or an unpaired upright
+// pin such as the sandbox fixture) is eligible. Never recruit a side cup or
+// one of the loose, horizontal cross pins to complete a missing piece.
+export function nearestPickup(objects,position,grip,unavailable=new Set(),settings={}) {
+  if(!finitePoint(grip))return null;
+  const radius=settings.captureRadius??2,halfHeight=settings.captureHalfHeight??2;
+  const available=objects.filter(o=>!unavailable.has(o.id)&&!o.preScored&&!o.sourceLoaderId&&!o.tilt);
+  const cups=new Map(available.filter(o=>o.kind==='cup'&&o.comboGroup).map(o=>[o.comboGroup,o]));
+  const candidates=[];
+  for(const pin of available) {
+    if(pin.kind!=='pin')continue;
+    const cup=cups.get(pin.comboGroup);
+    if(pin.comboGroup&&!cup)continue;
+    const base=position(cup??pin);
+    if(!finitePoint(base)||Math.abs(base.z-grip.z)>halfHeight)continue;
+    const distanceIn=distance(base,grip);
+    // The assisted radius reaches the rim, not the center of a point mass.
+    if(distanceIn>radius+dimensions.cupEndDiameter/2)continue;
+    if(cup){
+      const top=position(pin);
+      if(!finitePoint(top)||distance(base,top)>dimensions.cupWaistDiameter/2||
+         Math.abs(top.z-base.z-dimensions.comboPitch)>.75)continue;
+      // A jaw centered on an empty neighbor cannot reach through it to
+      // acquire the middle pair, even if both rims are in the window.
+      if(available.some(o=>{
+        if(o.besideGroup!==cup.comboGroup)return false;
+        const side=position(o);
+        return finitePoint(side)&&Math.abs(side.z-grip.z)<=halfHeight&&distance(side,grip)<distanceIn;
+      }))continue;
+    }
+    candidates.push({objects:cup?[cup,pin]:[pin],distanceIn});
   }
-  pairs.sort(byDistance(grip,p=>position(p.pin)));
-  const selected=pairs[0];
-  if(selected)return {objects:[selected.pin,selected.cup],distanceIn:distance(position(selected.pin),grip)};
-  // Single pins remain usable (e.g. preload/sandbox); never fabricate a cup.
-  pins.sort(byDistance(grip,position));
-  return pins.length ? {objects:[pins[0]],distanceIn:distance(position(pins[0]),grip)} : null;
+  candidates.sort((a,b)=>a.distanceIn-b.distanceIn||a.objects[0].id.localeCompare(b.objects[0].id));
+  return candidates[0]??null;
 }
 
 export function nearestGoal(goals,point,radius=Infinity) {
@@ -50,12 +69,47 @@ export function cupKnockoverSequences(trace) {
   return sequences;
 }
 
-// Unlimited operator supply is an explicit rehearsal assumption. Only a nearby
-// loader can supply a combo; this does not replace field pickups elsewhere.
-export function matchloadCombo(loader,serial,d,suppliedAtMs=0){
-  const group=`MATCHLOAD-${loader.id}-${serial}`,pinZ=d.loaderExitHeight+d.pinHeight/2;
-  return ['pin','cup'].map((kind,i)=>({id:`${group}-${kind.toUpperCase()}`,kind,
-    x:loader.x,y:loader.y,z:pinZ+i*d.cupHeight/2,color:kind==='pin'?loader.color:'neutral',
-    heading:0,tilt:0,comboGroup:group,sourceLoaderId:loader.id,humanFed:true,suppliedAtMs,
-    evidence:'Simulated off-field human feed; instant replenishment and combo seating assumed'}));
+// IDs are allocated when the run is prepared, never on the close event.
+// First matchload of the run is a single pin. Later loads are cup-first.
+export function matchloadCombo(loader,serial,d){
+  const group=`MATCHLOAD-${loader.id}-${serial}`;
+  const order=serial===1?['pin']:['cup','pin'];
+  return order.map((kind,i)=>({id:`${group}-${kind.toUpperCase()}`,kind,
+    x:loader.x,y:loader.y,z:d.pinHeight/2+i*d.comboPitch,color:kind==='pin'?loader.color:'neutral',
+    heading:0,tilt:0,comboGroup:group,sourceLoaderId:loader.id,humanFed:true,
+    evidence:'Staged matchload; operator timing and seating are illustrative'}));
+}
+
+// Schedule at most one feed per open-to-close visit to a reachable loader.
+// The next unit enters the chute only after the departing grip is clear.
+export function loaderInventory(field,frames,commands,grasp,settings,initiallyClosed){
+  const visits=[];
+  const radius=settings.captureRadius??2,halfHeight=settings.captureHalfHeight??2;
+  let cursor=0,closed=initiallyClosed;
+  for(let i=0;i<frames.length;i++){
+    const f=frames[i];
+    const record=next=>{
+      if(next===closed)return;
+      closed=next;
+      if(!closed)return;
+      const grip=grasp(f);
+      if(Math.abs(grip.z-field.dimensions.pinHeight/2)>halfHeight)return;
+      const near=nearestGoal(field.loaders,grip,radius);
+      if(!near)return;
+      const previous=visits.at(-1);
+      let start=0;
+      if(previous){
+        start=previous.index+1;
+        while(start<i&&distance(grasp(frames[start]),previous.loader)<=radius+field.dimensions.pinFlangeDiameter)start++;
+        if(start>=i)return; // Re-closing over the same stock is not a new feed.
+      }
+      const objects=matchloadCombo(near.goal,visits.length+1,field.dimensions);
+      visits.push({loader:near.goal,index:i,objects,start,
+        readyAt:previous?Math.min(f.t,frames[start].t+300):frames[0].t});
+    };
+    if(commands.length){
+      while(cursor<commands.length&&commands[cursor].t<=f.t)record(commands[cursor++].state==='CLOSED');
+    }else record(f.clawClosed);
+  }
+  return visits;
 }

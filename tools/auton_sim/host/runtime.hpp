@@ -30,13 +30,21 @@ void initialize(double driveScale, double liftUp, double liftDown, unsigned limi
                 bool dockingEnabled=false, double dockX=58.8, double dockY=-11.3);
 void finishRun();
 void cancelMotion();
-void enableCollisionPhysics();
+void enableCollisionPhysics(double startDx, double startDy);
 void frame();
 void delay(unsigned ms);
 [[noreturn]] void unsupported(const char* name);
 struct Claw {
     bool closed=true;
     void open(); void close(); void toggle() { closed ? open() : close(); }
+    // Robot commands are nonblocking. Playback models grasp/release intent,
+    // not motor current, ratchet backlash, or position confirmation.
+    bool intake() { close(); return true; }
+    bool outtake() { open(); return true; }
+    void stop() { event("claw-stop", "Stopped claw motor command; jaw state unchanged"); }
+};
+struct Superstructure {
+    Claw& claw();
 };
 struct Toggles {
     bool deployed=false;
@@ -45,6 +53,7 @@ struct Toggles {
 struct DistanceOdom { void syncToPods() { event("sync", "Odometry synchronization (ideal sensors)"); } };
 }
 extern sim::Claw manualClaw;
+extern sim::Superstructure superstructure;
 extern sim::Toggles togglePistons;
 extern sim::DistanceOdom distanceOdom;
 namespace ui {

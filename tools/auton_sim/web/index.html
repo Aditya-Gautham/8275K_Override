@@ -2,70 +2,207 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>8275K · Auton rehearsal</title>
+  <title>8275K · Auton Studio</title>
   <link rel="stylesheet" href="/web/style.css?v=recording-1">
+  <link rel="stylesheet" href="/web/studio.css">
+  <link rel="stylesheet" href="/web/driver.css">
   <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/","@dimforge/rapier3d-compat/":"/node_modules/@dimforge/rapier3d-compat/"}}</script>
 </head>
 <body>
 <header>
-  <div class="brand">8275K <span>Auton rehearsal</span></div>
+  <div class="brand"><i aria-hidden="true"></i>8275K <span>Auton Studio</span></div>
+  <button id="backField" class="quiet" data-icon="route" aria-controls="playback" title="Autonomous simulation" hidden>Auton</button>
+  <div class="driverMode" data-icon="keyboard"><strong id="driverSource">Keyboard</strong> <span>Simulation only</span></div>
   <div class="runControls">
-    <label for="routine">Routine</label><select id="routine"></select>
-    <label class="rotationToggle" title="Rotate field fixtures 90° counterclockwise, not the robot coordinates. Apply with Rebuild & simulate."><input id="rotateField90" type="checkbox"> Rotate field 90°</label>
-    <label for="preset">Field</label><select id="preset"><option value="match">Match</option><option value="skills">Skills</option><option value="sandbox">Sandbox</option></select>
-    <button id="simulate" class="primary">Rebuild & simulate</button>
+    <div class="pickers">
+      <label class="picker" data-icon="route"><select id="routine" aria-label="Routine" title="Autonomous routine"></select></label>
+      <label class="rotationToggle" title="Rotate the field 90° counterclockwise" data-icon="rotate"><input id="rotateField90" type="checkbox" aria-label="Rotate field 90 degrees"></label>
+      <label class="picker" data-icon="field"><select id="preset" aria-label="Field" title="Field preset"><option value="match">Match</option><option value="skills">Skills</option><option value="sandbox">Sandbox</option></select></label>
+    </div>
+    <button id="simulate" class="primary" data-icon="refresh" disabled>Simulate</button>
+    <button id="quickPreview" class="quiet" title="Run saved code without field collisions or piece physics" hidden>Quick Preview</button>
+    <span id="savedSource" aria-live="polite" class="pill" hidden></span>
+    <span id="pending" title="Unapplied edits · Simulate to rebuild" hidden>Unapplied</span>
   </div>
-</header>
-<div class="workspaceBar">
-  <nav class="workspaces" role="tablist" aria-label="Workspace">
-    <button id="tab-playback" data-workspace="playback" role="tab" aria-controls="playback" aria-selected="true">Playback</button>
-    <button id="tab-real" data-workspace="real" role="tab" aria-controls="real" aria-selected="false" tabindex="-1">Real Playback</button>
-    <button id="tab-recording" data-workspace="recording" role="tab" aria-controls="recording" aria-selected="false" tabindex="-1">Recording</button>
-    <button id="tab-metrics" data-workspace="metrics" role="tab" aria-controls="metrics" aria-selected="false" tabindex="-1">Advanced Metrics</button>
-    <button id="tab-configuration" data-workspace="configuration" role="tab" aria-controls="configuration" aria-selected="false" tabindex="-1">Robot Configuration</button>
+  <nav class="workspaces" aria-label="Studio tools">
+    <button id="tab-playback" data-workspace="playback" aria-controls="playback" aria-pressed="true" hidden>Auton</button>
+    <button id="tab-metrics" data-workspace="metrics" aria-controls="metrics" aria-pressed="false" data-icon="graph" title="Motion graphs"><span>Graphs</span></button>
+    <button id="tab-real" data-workspace="real" aria-controls="real" aria-pressed="false" data-icon="film" title="Compare with robot video"><span>Video</span></button>
+    <button id="tab-recording" data-workspace="recording" aria-controls="recording" aria-pressed="false" data-icon="record" title="Record the simulation"><span>Record</span></button>
+    <button id="tab-driver" data-workspace="driver" aria-controls="driver" aria-pressed="false" data-icon="driver" title="Drive the simulated robot" disabled><span>Driver</span></button>
+    <button id="tab-configuration" data-workspace="configuration" aria-controls="configuration" aria-pressed="false" data-icon="settings" title="Robot configuration" aria-label="Robot configuration"></button>
   </nav>
-  <span id="buildStatus" role="status">Loading local run…</span><span id="pending" hidden>Unapplied changes</span>
-</div>
+</header>
+<div id="buildStatus" role="status">Loading routines…</div>
 <main>
-  <section id="playback" class="workspace" role="tabpanel" aria-labelledby="tab-playback">
-    <section id="viewport" aria-label="3D field and simulated robot">
-      <div class="viewbar"><div class="buttonGroup" aria-label="Camera presets"><button data-view="iso">3D</button><button data-view="top">Top</button><button data-view="side">Side</button></div><button id="fit">Fit field</button><button id="focus">Focus selected</button><label><input type="checkbox" id="trail" checked> Path</label><label title="Hide distant objects around the selection"><input type="checkbox" id="localView">Isolate area</label><label class="fovControl">FOV <input id="cameraFov" type="range" min="15" max="100" step="1" value="40" aria-label="Camera field of view in degrees"><output id="fovValue">40°</output></label></div>
-      <div class="modelBadge">Robot CAD · drivetrain/aligner contact model · <span id="fieldBasis">dimension-based field</span></div>
-      <div id="poseHud">—</div>
-      <div id="legend">Red = recorded blocking contact (response on) · orange = nonblocking overlap / rear grip · cyan = odometry origin</div>
-      <details id="cameraHelp"><summary>Camera & keyboard controls</summary><p>Right-drag to orbit · middle-drag or Ctrl + right-drag to pan · scroll to zoom. Click an object to inspect it.<br>Space: play/pause · ← / →: one frame · F: fit field.</p></details>
-    </section>
-    <aside>
-      <div class="tabs" role="tablist" aria-label="Playback details">
-        <button id="tab-inspect" data-tab="inspect" role="tab" aria-controls="inspect" aria-selected="true">Overview</button>
-        <button id="tab-source" data-tab="source" role="tab" aria-controls="source" aria-selected="false" tabindex="-1">Route & code</button>
-        <button id="tab-warnings" data-tab="warnings" role="tab" aria-controls="warnings" aria-selected="false" tabindex="-1">Warnings <span id="warningCount" class="badge"></span></button>
+  <section id="playback" class="workspace" aria-label="Simulation">
+    <div id="autonStart" hidden>
+      <div>
+        <h1 data-icon="route">Autonomous simulation</h1>
+        <p id="autonHint">Choose a routine to run on the simulated field.</p>
+        <div id="autonPicker"></div>
       </div>
-      <section id="inspect" class="panel" role="tabpanel" aria-labelledby="tab-inspect">
-        <h2 class="eyebrow">Robot now <span class="muted">simulated</span></h2>
-        <div class="statGrid">
-          <div class="stat"><span>Carriage top</span><strong id="heightNow">—</strong><small id="heightTarget">Target —</small></div>
-          <div class="stat"><span>Claw command</span><strong id="clawNow">—</strong><small id="heldNow">—</small></div>
+    </div>
+    <section id="viewport" aria-label="3D field and simulated robot">
+      <div class="viewbar">
+        <div class="buttonGroup" aria-label="Camera presets">
+          <button data-view="iso" data-icon="cube" aria-pressed="true">3D</button>
+          <button data-view="top">Top</button>
+          <button data-view="route" title="Fit the full robot trajectory">Route</button>
+          <button data-view="side">Side</button>
+          <button data-view="robot" title="Follow the robot and its moving carriage">Robot</button>
         </div>
-        <dl id="robotNow"></dl>
-        <div class="collisionPanel"><label><input type="checkbox" id="collisionWireframe"> Collision wireframe</label><p id="collisionNow" role="status">Loading CAD contact status…</p><small>Fixed field: recorded blocking contacts follow the timeline. Off: overlap preview only. Aligner + drivetrain, not whole-robot clearance.</small></div>
-        <div class="sectionHeading"><h2>Inspect an object</h2><button id="inspectFocus" class="textButton">Zoom to it</button></div>
-        <label class="sr-only" for="selection">Selection</label><select id="selection"></select>
-        <h3 id="selectionTitle">Robot center</h3><dl id="selectionValues"></dl>
-        <details class="explanation"><summary>Geometry & reference</summary><p id="selectionEvidence"></p></details>
-        <details class="explanation"><summary>Mechanism details</summary><dl id="mechanismValues"></dl></details>
-        <div class="hint">Speed and acceleration graphs are in <button id="metricsShortcut" class="inlineButton">Advanced Metrics</button>.</div>
-        <details class="explanation"><summary>Export this run</summary><div class="exportActions"><button id="exportRun">Playback JSON</button><button id="exportInventory">Field inventory</button></div></details>
+        <div class="buttonGroup cameraTools">
+          <button id="fit" data-icon="fit" title="Fit field (F)" aria-label="Fit field"></button>
+          <button id="focus" data-icon="focus" title="Focus on selection" aria-label="Focus on selection"></button>
+          <label class="pathSwitch" data-icon="trail" title="Show path"><input type="checkbox" id="trail" aria-label="Show path" checked></label>
+          <details class="popover" id="cameraMenu">
+            <summary data-icon="sliders" aria-label="View options" title="View options"></summary>
+            <div class="flyout">
+              <label class="fovControl">Field of view <output id="fovValue">40°</output><input id="cameraFov" type="range" min="15" max="100" step="1" value="40" aria-label="Camera field of view in degrees"></label>
+              <label><input type="checkbox" id="localView"> Isolate selection</label>
+              <label><input type="checkbox" id="mechanismGuides"> Grip &amp; height guides</label>
+              <label id="frontViewOption" hidden>Robot view
+                <select id="robotView" aria-label="Robot view">
+                  <option value="claw">Claw</option><option value="front">Front</option><option value="profile">Side profile</option>
+                </select>
+              </label>
+              <div class="modelBadge"><span id="fieldBasis">VEX dimensions</span></div>
+            </div>
+          </details>
+        </div>
+      </div>
+      <div id="poseHud">—</div>
+      <div id="legend"><span>Route</span><span>Traveled</span><span>Contact</span></div>
+      <details id="cameraHelp" class="popover"><summary data-icon="help" title="Controls & shortcuts" aria-label="Controls and shortcuts"></summary><div class="flyout"><p>Right-drag to orbit · scroll to zoom<br>Middle-drag or Ctrl + right-drag to pan<br>Click an object to inspect it.</p><p><kbd>Space</kbd> Play / pause<br><kbd>←</kbd> <kbd>→</kbd> Step one frame<br><kbd>F</kbd> Fit field · <kbd>I</kbd> Inspector</p><small id="timeLimit"></small><small id="buildDetails"></small></div></details>
+    </section>
+    <button id="openInspector" data-icon="panel" title="Show inspector (I)" aria-label="Show inspector" aria-controls="inspector" aria-expanded="true" hidden></button>
+    <aside id="inspector" aria-label="Run inspector">
+      <div class="inspectorHead">
+        <button id="overviewBack" data-icon="back" aria-label="Back to overview" hidden></button>
+        <h2 id="detailTitle">Telemetry</h2>
+        <button id="hideInspector" data-icon="panel" title="Hide inspector (I)" aria-label="Hide inspector" aria-controls="inspector"></button>
+      </div>
+      <section id="inspect" class="panel" aria-label="Telemetry">
+        <div class="posePanel">
+          <div class="headingDial"><svg viewBox="0 0 88 88" aria-hidden="true">
+            <circle cx="44" cy="44" r="41" stroke="#39464d" fill="#151d23"/>
+            <circle cx="44" cy="44" r="35" fill="none" stroke="#83989f" stroke-width="4" stroke-dasharray="1 5.109"/>
+            <path d="M44 2v8M44 78v8M2 44h8M78 44h8" stroke="#d3edef" stroke-width="2"/>
+            <path id="nose" d="M44 16L56 61L44 54L32 61Z" fill="#4be3c6"/>
+            <circle cx="44" cy="44" r="3.5" fill="#15282d"/>
+          </svg></div>
+          <div class="poseValues"><span>Heading</span><strong id="headingRead">—</strong></div>
+        </div>
+        <div id="xyRead"><span>X <b id="xRead">—</b> in</span><span>Y <b id="yRead">—</b> in</span></div>
+        <button class="speedChart" id="metricsShortcut" title="Open motion graphs" aria-label="Open motion graphs" aria-describedby="velocityRead"><span>Drive speed <strong id="velocityRead">—</strong></span>
+        <svg viewBox="0 0 300 46" preserveAspectRatio="none" aria-label="Simulated drive speed over time">
+          <defs><linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#26d9c6" stop-opacity=".34"/><stop offset="1" stop-color="#26d9c6" stop-opacity=".01"/></linearGradient></defs>
+          <path id="speedFill" fill="url(#fade)"/><path id="speedTrace" fill="none" stroke="#3fd8c8" stroke-width="1.5"/>
+          <path id="speedCursor" d="M0 0V46" stroke="#fff" stroke-width="2"/>
+        </svg></button>
+        <div class="liftSummary">
+          <div data-icon="lift"><span>Lift</span><strong id="heightNow">—</strong></div>
+          <div data-icon="claw"><span>Claw</span><strong id="clawNow">—</strong></div>
+        </div>
+        <div class="reviewLinks">
+          <button data-panel="source" data-icon="code">Commands <span id="motionCount"></span></button>
+          <button data-panel="collisions" data-icon="contact">Collisions <span id="contactCount"></span></button>
+          <button data-panel="warnings" data-icon="warning">Issues <span id="warningCount"></span></button>
+        </div>
+        <div class="extras">
+          <button data-panel="object" data-icon="cube" title="Inspect object" aria-label="Inspect">Inspect</button>
+          <details class="popover"><summary data-icon="export">Export</summary><div class="flyout"><button id="exportRun">Playback JSON</button><button id="exportInventory">Field inventory</button></div></details>
+        </div>
       </section>
-      <section id="source" class="panel" role="tabpanel" aria-labelledby="tab-source" hidden>
-        <details id="codeDetails" class="explanation"><summary>C++ source · click a line to jump</summary><p id="sourceName"></p><pre id="code"></pre></details>
-        <h2>Command timeline</h2><p>Click an event to jump to it. Lift and drive commands may overlap.</p><div id="events"></div>
+      <section id="object" class="panel" aria-label="Inspect" hidden>
+        <div class="sectionHeading"><label for="selection">Selection</label><button id="inspectFocus" class="textButton">Focus</button></div>
+        <select id="selection"></select>
+        <details class="explanation" id="objectDetails" open><summary id="selectionTitle">Robot center</summary><dl id="selectionValues"></dl></details>
+        <details class="explanation"><summary>Mechanisms</summary><p><span id="heightTarget"></span> · <span id="heldNow"></span></p><dl id="mechanismValues"></dl></details>
+        <details class="explanation"><summary>Drive &amp; scoring</summary><dl id="robotNow"></dl></details>
+        <details class="explanation"><summary>Geometry &amp; reference</summary><p id="selectionEvidence"></p></details>
       </section>
-      <section id="warnings" class="panel" role="tabpanel" aria-labelledby="tab-warnings" hidden><h2>Timeouts</h2><p>Click a timeout to jump to that moment in playback.</p><div id="warningsList"></div></section>
+      <section id="collisions" class="panel" aria-label="Collisions" hidden>
+        <div class="sectionHeading"><label><input type="checkbox" id="collisionWireframe"> Wireframe</label><button id="collisionSettings" class="textButton" data-icon="settings">Settings</button></div>
+        <div class="contactStatus">
+          <p id="collisionNow">Loading CAD contacts…</p><small id="collisionNote">Drivetrain and rear aligner · recorded blocking contacts</small>
+          <p id="mechanismNow"></p>
+          <button class="textButton" id="scanRig" hidden>Scan mechanism overlaps</button>
+          <div id="rigEvents" hidden></div>
+          <div id="startFit" hidden></div>
+        </div>
+        <button id="nextContact" data-icon="next">Next contact</button>
+        <div id="impactList"></div>
+      </section>
+      <section id="source" class="panel" aria-label="Commands" hidden>
+        <details id="codeDetails" class="explanation"><summary>C++ source</summary><p id="sourceName"></p><pre id="code"></pre></details>
+        <div id="events"></div>
+      </section>
+      <section id="warnings" class="panel" aria-label="Issues" hidden><div id="warningsList"></div></section>
     </aside>
   </section>
-  <section id="real" class="workspace page" role="tabpanel" aria-labelledby="tab-real" hidden>
-    <div class="pageHeading"><div><h1>Real Playback</h1><p>1. Choose your robot video. 2. Select a move. 3. Pause and mark its Start and End.</p><small id="realBaseline">Waiting for simulator move list…</small></div><strong id="realProgress">0 labeled</strong></div>
+  <section id="driver" class="workspace" aria-labelledby="tab-driver" hidden>
+    <div id="driverStage">
+      <div id="driverScene" aria-label="Robot practice space"></div>
+      <div class="viewbar">
+        <div id="driverViews" class="buttonGroup" role="group" aria-label="Driver camera">
+          <button data-driver-view="orbit" data-icon="cube" aria-pressed="true">3D</button>
+          <button data-driver-view="side" aria-pressed="false">Side</button>
+          <button data-driver-view="top" aria-pressed="false">Top</button>
+        </div>
+        <span id="driverFlat" hidden>2D view · 3D unavailable</span>
+        <button id="padSetup" data-icon="driver" aria-controls="padPanel" aria-expanded="false"><span id="padLabel">V5 controller</span></button>
+        <button id="driverReset" data-icon="restart" aria-keyshortcuts="R" title="Reset robot and camera (R)">Reset <kbd>R</kbd></button>
+      </div>
+      <section id="padPanel" aria-label="V5 controller setup" hidden>
+        <div class="padTitle"><strong>Controller setup</strong><span id="padStep"></span></div>
+        <p>Keep the real Brain powered off while practicing.</p>
+        <select id="padList" aria-label="USB gamepad" hidden></select>
+        <div id="padPrompt" role="status">Connect the V5 by USB, then tap and release a button.</div>
+        <div class="padActions">
+          <button id="padKeyboard">Use keyboard</button>
+          <button id="padMap" class="primary" hidden>Map controls</button>
+          <button id="padUse" class="primary" hidden>Use controller</button>
+        </div>
+      </section>
+      <div id="driverLoading" role="status">Loading robot…</div>
+      <div class="driverHint" id="driverHint">Drag to orbit · Scroll to zoom · Hold Shift for slow drive</div>
+    </div>
+    <div class="driverDock" role="group" aria-label="Keyboard and on-screen controls">
+      <div class="driverDrive">
+        <div class="wasd">
+          <button data-key="KeyW" aria-label="Drive forward" aria-keyshortcuts="W">W</button>
+          <button data-key="KeyA" aria-label="Turn left" aria-keyshortcuts="A">A</button>
+          <button data-key="KeyS" aria-label="Drive backward" aria-keyshortcuts="S">S</button>
+          <button data-key="KeyD" aria-label="Turn right" aria-keyshortcuts="D">D</button>
+        </div>
+        <div class="driverSpeed"><strong id="driverSpeed">0.0 in/s</strong><span id="driverHeading">0°</span></div>
+      </div>
+      <div class="driverSet">
+        <div class="driverLabel">Lift <span id="driverHeight">6.0 in</span></div>
+        <div class="driverKeys">
+          <button data-key="ArrowUp" aria-label="Raise lift" aria-keyshortcuts="ArrowUp" title="Raise · L1">↑</button>
+          <button data-key="ArrowDown" aria-label="Lower lift" aria-keyshortcuts="ArrowDown" title="Lower · L2, half motor only at bottom">↓</button>
+          <button data-key="KeyB" aria-keyshortcuts="B" title="Return to bottom · B"><kbd>B</kbd> Home</button>
+        </div>
+      </div>
+      <div class="driverSet">
+        <div class="driverLabel">Claw <span id="driverClaw">Open</span></div>
+        <div class="driverKeys">
+          <button data-key="KeyC" aria-keyshortcuts="C" title="Close claw (C)"><kbd>C</kbd> Close</button>
+          <button data-key="KeyO" aria-keyshortcuts="O" title="Open claw (O)"><kbd>O</kbd> Open</button>
+        </div>
+      </div>
+      <div class="driverSet">
+        <div class="driverLabel">Toggles <span id="driverArms">Up</span></div>
+        <div class="driverKeys"><button data-key="KeyT" aria-keyshortcuts="T" aria-pressed="false" title="Preview the front toggle shafts"><kbd>T</kbd> <span id="driverArmAction">Deploy</span></button></div>
+      </div>
+      <button id="driverStop" aria-keyshortcuts="Space" title="Stop all simulated motors (Space)"><span data-icon="stop">Stop</span><kbd>Space</kbd></button>
+    </div>
+  </section>
+  <section id="real" class="workspace page" aria-labelledby="tab-real" hidden>
+    <div class="pageHeading"><div><h1>Real Playback</h1><p>Select a video and mark the start and end of each move.</p><small id="realBaseline">Waiting for simulator move list…</small></div><strong id="realProgress">0 labeled</strong></div>
     <div id="realRunNotice" class="realNotice" hidden>The simulator changed. These labels still belong to the saved run below. Download them before choosing “Use current sim / new trial.”</div>
     <div class="realToolbar"><button id="realChoose" class="primary" disabled>Choose robot video</button><span id="realVideoName">No video selected</span><button id="realNew" disabled>Use current sim / new trial</button></div>
     <input id="realFile" type="file" accept="video/*,.mov,.mp4,.webm" hidden aria-label="Choose robot video">
@@ -90,9 +227,9 @@
     </div>
     <div class="realTableWrap"><table class="realTable"><caption>Motion timings · Δ = real minus simulated · positive means the real move took longer</caption><thead><tr><th scope="col">Move · select to label</th><th scope="col">Label status</th><th scope="col">Sim</th><th scope="col">Real</th><th scope="col">Δ time</th><th scope="col">Configured timeout · sim exit</th></tr></thead><tbody id="realRows"></tbody></table></div>
     <div class="realToolbar"><button id="realExport" disabled>Download labels JSON</button><button id="realCsv" disabled>Download comparison CSV</button><button id="realImport">Import labels JSON</button><span id="realSaveState">Labels stay in this browser; videos are not stored.</span></div>
-    <p class="realCaution">Visible motion time is not firmware execution time: settling, waiting, and coasting can differ. Record several successful trials and leave margin before reducing timeouts. This tool never changes robot code or recommends a timeout automatically. Download labels and share them with the video for review.</p>
+    <details class="explanation"><summary>Timing assumptions</summary><p class="realCaution">Visible motion time is not firmware execution time: settling, waiting, and coasting can differ. Record several successful trials and leave margin before reducing timeouts. This tool never changes robot code or recommends a timeout automatically. Download labels and share them with the video for review.</p></details>
   </section>
-  <section id="recording" class="workspace" role="tabpanel" aria-labelledby="tab-recording" hidden>
+  <section id="recording" class="workspace" aria-labelledby="tab-recording" hidden>
     <!-- The existing viewport moves here; camera, orbit target and FOV are never reset. -->
     <aside><div class="panel">
       <h1>Record a video</h1>
@@ -101,16 +238,18 @@
       <p id="recordStatus" role="status">Loading run…</p>
       <div class="statGrid"><div class="stat"><span>Recorded time</span><strong id="recordElapsed">0.0 s</strong></div><div class="stat"><span>Encoded data</span><strong id="recordSize">0.00 MB</strong></div></div>
       <p id="recordPlan">720p · up to 30 fps · silent video</p>
+      <details class="explanation"><summary>Capture &amp; file limits</summary>
       <p class="hint">Only the 3D view is recorded, not menus or your desktop. The entire camera view is fitted inside 1280 × 720 without cropping or stretching. Black bars may appear.</p>
-      <p class="hint">Playback speed is used for recording. Pause is included in the video. Recording stops at the route end, when you leave this tab, or when the browser goes into the background.</p>
+      <p class="hint">Playback speed is used for recording. Pause is included in the video. Recording stops at the route end, when you leave Record, or when the browser goes into the background.</p>
       <p class="hint">Downloads are strictly below 20 MB (20,000,000 bytes). Compression adapts to run length; a size cutoff may end long clips early. The finalized file is checked before downloading.</p>
+      </details>
       <h2>Latest recording</h2>
       <video id="recordPreview" controls playsinline preload="metadata" hidden aria-label="Recorded simulation video"></video>
       <p class="hint">Saved locally as WebM, or MP4 if your browser uses it. Download before closing or refreshing this page.</p>
     </div></aside>
   </section>
-  <section id="metrics" class="workspace page" role="tabpanel" aria-labelledby="tab-metrics" hidden>
-    <div class="pageHeading"><div><h1>Advanced Metrics</h1><p>Simulated motion, not measured robot performance. Scrub below or click any graph to inspect a moment.</p></div><span id="metricsTime" class="timeBadge">0.000 s</span></div>
+  <section id="metrics" class="workspace page" aria-labelledby="tab-metrics" hidden>
+    <div class="pageHeading"><div><h1>Advanced Metrics</h1><p>Click a graph to seek in the simulation.</p></div><span id="metricsTime" class="timeBadge">0.000 s</span></div>
     <div class="metricSummary"><div class="stat"><span>Speed now</span><strong id="speedNow">—</strong></div><div class="stat"><span>Angular velocity now</span><strong id="angularNow">—</strong></div><div class="stat"><span>Acceleration now</span><strong id="accelNow">—</strong></div><div class="stat"><span>Peak speed / run</span><strong id="peakSpeed">—</strong></div></div>
     <div class="chartGrid">
       <article class="chartCard"><h2>Robot speed <small>in/s</small></h2><p>Magnitude of X/Y velocity · 100 ms rolling estimate</p><canvas id="speedChart" role="img" aria-label="Simulated robot speed versus time"></canvas></article>
@@ -122,24 +261,26 @@
     </div>
     <details class="explanation"><summary>How these numbers are calculated</summary><p>Velocities use position differences across a trailing 100 ms window and actual recorded timestamps. Acceleration is the magnitude of the change in those X/Y velocities per second. Continuous heading avoids a false jump at 360°. The first 100 ms, invalid data, and gaps greater than 20 ms are left blank; acceleration needs one additional sample. Smoothing does not change playback, PID gains, or robot code. Height is the ideal estimator input, not a measured sensor trace. All graph X axes are elapsed seconds.</p></details>
   </section>
-  <section id="configuration" class="workspace page" role="tabpanel" aria-labelledby="tab-configuration" hidden>
+  <section id="configuration" class="workspace page" aria-labelledby="tab-configuration" hidden>
     <div class="pageHeading"><div><h1>Robot Configuration</h1><p>Local simulation only. Edits never change robot calibration or source files; rebuild to apply them.</p></div><span class="pill">No robot connection</span></div>
     <form id="configForm">
       <div class="configLayout">
         <div>
           <section class="configCard"><h2>Robot geometry <span class="pill">Read-only</span></h2><p>Current source configuration and agreed visualization dimensions. Not proof of physical calibration.</p><dl id="modelDetails"></dl></section>
-          <section class="configCard"><h2>Model boundaries</h2><ul><li>The colored robot is a fixed STEP assembly. Fixed-field response uses 302 drivetrain/concave-aligner proxies on a planar dynamic body; upper mechanisms are excluded. Contacts are logged and constrain motion. Toggles and loose objects never block the robot. Collision Off retains the old overlap preview and optional guided docking stop. Robot restitution is zero, friction is 0.55, and mass/inertia are uncalibrated geometry-based assumptions. No tipping, climbing, traction, or impact-force prediction.</li><li>Odometry origin is 1 inch from the CAD origin away from the aligner, with no sideways offset. The CAD +X/intake end is treated as forward. Floor is set by the six drive-wheel bottoms.</li><li>Odometry is ideal. Sensor noise, drift, string slack and wheel slip are not modeled.</li><li>Objects have gravity and contacts. Field clusters, grip behavior, friction and masses are provisional.</li><li>The height reference is the <strong>top of the moving carriage</strong>, not the claw or pin tip. The separate ruler follows height; the CAD assembly does not articulate.</li></ul><p>Check route intent and sequence order here. Validate timing, reach, clearance, and accuracy on the robot.</p></section>
+          <section class="configCard"><details class="explanation"><summary>Model boundaries</summary><ul><li>The robot combines imported CAD with photo-based mechanisms. Fixed-field response uses 302 drivetrain/concave-aligner proxies on a planar dynamic body; moving mechanisms have an independent, nonblocking overlap preview. Contacts are logged and constrain motion. The robot can push loose pieces. Neither pieces nor toggles block the robot. Collision Off retains the old overlap preview and optional guided docking stop. Robot restitution is zero, friction is 0.55, and mass/inertia are uncalibrated geometry-based assumptions. No tipping, climbing, traction, or impact-force prediction.</li><li>Odometry origin is 1 inch from the CAD origin away from the aligner, with no sideways offset. The CAD +X/intake end is treated as forward. Floor is set by the six drive-wheel bottoms.</li><li>Odometry is ideal. Sensor noise, drift, string slack and wheel slip are not modeled.</li><li>Objects have gravity and contacts. Field clusters, grip behavior, friction and masses are provisional.</li><li>The height reference is the <strong>top of the moving carriage</strong>, not the claw or pin tip. The rails and carriage follow lift height. Jaw opening, toggle deployment and linkage travel are illustrative.</li></ul><p>Check route intent and sequence order here. Validate timing, reach, clearance, and accuracy on the robot.</p></details></section>
         </div>
         <div>
-          <section class="configCard"><h2>Motion response <span class="pill assumed">Assumed</span></h2><div class="settingsGrid">
+          <section class="configCard"><h2>Motion response <span class="pill assumed">Estimated</span></h2><div class="settingsGrid">
             <label>Drive speed scale<input id="driveScale" type="number" min="0.1" max="2" step="any" required><small>1 = nominal wheel speed.</small></label>
             <label>Motor response (ms)<input id="driveResponseMs" type="number" min="0" max="500" step="any" required><small>0 = instantaneous; higher = slower response.</small></label>
-            <label>Lift rise at 12 V (in/s)<input id="liftUpIps" type="number" min="1" max="100" step="any" required></label>
-            <label>Lift lower at 12 V (in/s)<input id="liftDownIps" type="number" min="1" max="100" step="any" required></label>
+            <label>Lift rise at 12 V (in/s)<input id="liftUpIps" type="number" min="1" max="100" step="any" required><small>Ruler + encoder fit · 108 ms response</small></label>
+            <label>Lift lower at 12 V (in/s)<input id="liftDownIps" type="number" min="1" max="100" step="any" required><small>Ruler + encoder fit · 40 ms response</small></label>
           </div></section>
           <section class="configCard"><h2>Robot collision response</h2>
+            <label><input type="checkbox" id="fitStart"> Fit start inside walls (up to 6 in)</label>
+            <p>Only the simulated starting pose changes. Switch off to check the exact start. Goals and loaders are never bypassed.</p>
             <label>Robot collisions<select id="robotCollisions"><option value="fixed">Fixed field</option><option value="off" selected>Off · comparison / legacy</option></select></label>
-            <p>Fixed field blocks the existing drivetrain and aligner shapes against walls, goals and matchloader structures. Red is recorded blocking contact; orange overlaps with toggles/pieces are nonblocking. The controller keeps running until its normal exit or timeout. No upper-mechanism, tipping, traction or impact-force validation.</p>
+            <p>Fixed field blocks the existing drivetrain and aligner shapes against walls, goals and matchloader structures. Red is recorded blocking contact; orange overlaps with toggles/pieces are nonblocking. The controller keeps running until its normal exit or timeout. Amber mechanism overlaps are estimates only. No tipping, traction or impact-force validation.</p>
           </section>
           <section class="configCard"><h2>Matchloader docking <span class="pill assumed">Assumed guide</span></h2><div class="settingsGrid">
             <label class="checkLabel"><input id="matchloaderDock" type="checkbox"> Enable guided matchloader stop</label>
@@ -149,14 +290,14 @@
           <section class="configCard"><h2>Placement & grasp</h2><div class="settingsGrid">
             <label>Field rotation (CCW)<select id="fieldRotationDeg"><option value="0">0° · official drawing</option><option value="90">90° · red alliance at Skills route</option><option value="180">180°</option><option value="270">270°</option></select><small>Rotates goals, loaders, objects, toggles and tape together. Robot route coordinates are unchanged.</small></label>
             <label>Field perimeter<select id="perimeter"><option value="metal">Metal · 140.50″ inside</option><option value="portable">Portable · 140.40″ inside</option></select><small>Official nominal dimensions, not your measured field. Drawing anchors keep their 140.41″ reference.</small></label>
-            <label>Claw interaction mode<select id="interactionMode"><option value="nearest-combo">Assisted nearest combo</option><option value="physics">Contact physics / reach window</option></select><small>Assisted: close picks up a pin + cup; open near a goal places them. Loaders supply unlimited fresh combos within the horizontal grasp radius and refill instantly. Displayed ready stock stays present. Human timing and vertical reach are not validated.</small></label>
+            <label>Claw interaction mode<select id="interactionMode"><option value="nearest-combo">Assisted · local pickup</option><option value="physics">Contact physics / reach window</option></select><small>Close around an upright combo in reach. The first matchload is a pin; later loads have a cup below a pin. A miss leaves the claw empty.</small></label>
             <label>Assisted goal zone radius (in)<input id="scoreRadius" type="number" min="0.1" max="24" step="any" value="6" required><small>Opening outside this zone drops the pieces instead.</small></label>
             <label>First scoring goal<select id="firstGoalId"><option>R-W</option><option>R-S</option><option>N-S</option><option>N-E</option><option>N-N</option><option>N-W</option><option>B-N</option><option>B-E</option><option>CENTER</option><option>SANDBOX</option></select><small>IDs refer to the unrotated drawing. R-W is the first red goal after 90° CCW. This goal receives cup below pin.</small></label>
             <label>First goal starting pins<input id="firstGoalStartingPins" type="number" min="0" max="10" step="1" value="4" required><small>Custom pre-scored stack, separate from the robot's startup preload.</small></label>
             <label>Route → field Y offset (in)<input id="routeOffsetY" type="number" min="-144" max="144" step="any" required><small>Applied once to every point. Field-center routes use 0.</small></label>
-            <label>Grip Z relative to carriage (in)<input id="gripOffsetZ" type="number" min="-24" max="24" step="any" required><small>Positive = above carriage top; negative = below.</small></label>
-            <label>Grasp horizontal radius (in)<input id="captureRadius" type="number" min="0.1" max="6" step="any" required><small>Provisional object-center capture region.</small></label>
-            <label>Grasp vertical half-window (in)<input id="captureHalfHeight" type="number" min="0.1" max="6" step="any" required><small>Allowed distance above or below the grip.</small></label>
+            <label>Grip Z relative to carriage (in)<input id="gripOffsetZ" type="number" min="-24" max="24" step="any" required><small>Estimated mount: 2.75 in below the carriage top.</small></label>
+            <label>Grasp horizontal radius (in)<input id="captureRadius" type="number" min="0.1" max="6" step="any" required><small>Assisted: from the rim of the lower piece. Loaders and contact mode: from center.</small></label>
+            <label>Grasp vertical half-window (in)<input id="captureHalfHeight" type="number" min="0.1" max="6" step="any" required><small>Vertical tolerance around the lower piece’s center.</small></label>
             <label class="checkLabel"><input id="gripOffsetMeasured" type="checkbox"> I entered a measured grip Z offset</label>
           </div></section>
           <section class="configCard"><h2>Run setup</h2><div class="settingsGrid"><label>Run limit (s)<input id="maxSeconds" type="number" min="1" max="180" step="1" required></label><label>Startup preload<select id="preload"><option value="none">None</option><option value="pin">Pin</option><option value="cup">Cup</option></select><small>Default empty; avoids adding an extra pin on the startup open call.</small></label></div></section>
@@ -166,10 +307,30 @@
     </form>
   </section>
 </main>
-<footer>
-  <div class="transport"><div class="buttonGroup"><button id="previousCommand" title="Previous command">Prev step</button><button id="previousFrame" title="Previous recorded frame (normally 5 ms)">− frame</button><button id="play" class="primary">Play</button><button id="nextFrame" title="Next recorded frame (normally 5 ms)">+ frame</button><button id="nextCommand" title="Next command">Next step</button></div><button id="nextRelease">Next release</button><label>Speed <select id="speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label><output id="clock">0.000 s</output></div>
-  <input id="timeline" type="range" min="0" max="1" step="1" value="0" aria-label="Playback timeline">
-  <div class="timelineLabels"><span id="activeCommand">—</span><span id="timeLimit"></span><span id="duration"></span></div>
+<footer aria-label="Playback controls">
+  <div class="transport">
+    <button id="previousCommand" data-icon="prev" title="Previous command" aria-label="Previous command"></button>
+    <button id="play" data-icon="play" aria-label="Play" title="Play (Space)"></button>
+    <button id="nextCommand" data-icon="next" title="Next command" aria-label="Next command"></button>
+  </div>
+  <output id="clock" aria-live="off">0:00.000</output>
+  <div class="track">
+    <div id="timelineMarks"></div>
+    <input id="timeline" type="range" min="0" max="1" step="1" value="0" aria-label="Playback timeline">
+    <output id="scrubHint" aria-live="off" hidden></output>
+  </div>
+  <span id="duration"></span>
+  <select id="speed" title="Playback speed" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  <details id="stepMenu" class="popover">
+    <summary data-icon="more" title="Step and jump" aria-label="Step and jump"></summary>
+    <div class="flyout">
+      <button id="restart" data-icon="restart">Back to start</button>
+      <button id="previousFrame" data-icon="stepBack" title="Previous recorded frame">Previous frame<kbd aria-hidden="true">←</kbd></button>
+      <button id="nextFrame" data-icon="stepNext" title="Next recorded frame">Next frame<kbd aria-hidden="true">→</kbd></button>
+      <button id="nextRelease" data-icon="claw">Next release</button>
+      <div id="activeCommand"></div>
+    </div>
+  </details>
 </footer>
 <div id="loading" role="status" hidden>Simulating route and object physics…</div>
 <script type="module" src="/web/app.js?v=recording-1"></script>

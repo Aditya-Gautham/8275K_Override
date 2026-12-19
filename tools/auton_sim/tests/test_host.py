@@ -79,8 +79,13 @@ class HostTests(unittest.TestCase):
         self.assertNotIn('#include "main.h"', code)
 
     def test_options(self):
+        self.assertEqual(validate({})['gripOffsetZ'],-2.75)
+        self.assertEqual(validate({'gripOffsetZ':0})['gripOffsetZ'],0)
         self.assertEqual(validate({})['interactionMode'],'nearest-combo')
         self.assertEqual(validate({})['firstGoalStartingPins'],4)
+        self.assertEqual(validate({'preset':'match'})['firstGoalStartingPins'],4)
+        self.assertEqual(validate({'preset':'skills'})['firstGoalStartingPins'],0)
+        self.assertEqual(validate({'preset':'skills','firstGoalStartingPins':2})['firstGoalStartingPins'],2)
         self.assertEqual(validate({})['preload'],'none')
         self.assertEqual(validate({})['fieldRotationDeg'],0)
         self.assertEqual(validate({})['firstGoalId'],'R-W')

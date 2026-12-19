@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {makeField,dimensions,seatedPinCenter} from '../field.mjs';
 import {configureGoalStacks,goalStackLayout} from '../stacks.mjs';
 import {simulate} from '../physics.mjs';
+import {defaultStartingPins} from '../web/field-settings.mjs';
 
 test('bottom pin enters the goal depression and its chamfer meets the rim',()=>{
   for(const goal of makeField('skills').goals) {
@@ -12,6 +13,17 @@ test('bottom pin enters the goal depression and its chamfer meets the rim',()=>{
     const radius=1.175+(rimLocal+.32)/.16*(1.58-1.175);
     assert.ok(Math.abs(radius-dimensions.goalOpening/2)<1e-10);
   }
+});
+test('Skills starts with empty goals and intact field pieces, then scores onto level one',async()=>{
+  const input=trace('R-W');
+  input.settings.firstGoalId='R-W';
+  input.settings.firstGoalStartingPins=defaultStartingPins('skills');
+  const run=await simulate(input);
+  assert.equal(run.field.scoringSetup.startingPins,0);
+  assert.deepEqual(run.frames[0].goalContents,{});
+  assert.deepEqual(run.objectIds,makeField('skills').objects.map(o=>o.id));
+  assert.equal(run.placements[0].level,1);
+  assert.equal(run.frames.at(-1).goalContents['R-W'].length,2);
 });
 test('custom first goal begins with exactly four protected pins, topmost a pin',()=>{
   for(const preset of ['skills','match']) {
@@ -37,12 +49,16 @@ test('first goal cup then pin; second goal retains pin then cup',()=>{
   assert.equal(second[0].z,seatedPinCenter(field.goals.find(g=>g.id==='N-E')));
 });
 function trace(goalId) {
-  const goal=makeField('skills').goals.find(g=>g.id===goalId);
+  const field=makeField('skills'),goal=field.goals.find(g=>g.id===goalId);
+  const pickup=field.objects.find(o=>o.id==='CUP-2');
   return {settings:{preset:'skills',routeOffsetY:0,gripOffsetZ:0,gripOffsetMeasured:true,
     captureRadius:2,captureHalfHeight:2,preload:'none',interactionMode:'nearest-combo',scoreRadius:6,
     firstGoalId:'N-S',firstGoalStartingPins:4},config:{bottomHeightIn:3.8,initialClawClosed:true},motions:[],
     events:[[0,'OPEN'],[5,'CLOSED'],[10,'OPEN']].map(([t,state])=>({type:'claw',t,state,line:1})),
-    frames:[0,5,10,15].map(t=>({t,x:goal.x,y:goal.y+9,heading:0,height:12,targetHeight:12,line:1,clawClosed:t===5}))};
+    frames:[0,5,10,15].map(t=>{
+      const target=t<=5?pickup:goal,height=t<=5?3.8:12;
+      return {t,x:target.x,y:target.y+9,heading:0,height,targetHeight:height,line:1,clawClosed:t===5};
+    })};
 }
 test('recorded first-goal placement preserves initial pins and places new cup below new pin',async()=>{
   const run=await simulate(trace('N-S'));
@@ -50,6 +66,7 @@ test('recorded first-goal placement preserves initial pins and places new cup be
   assert.equal(run.frames[0].placedCount,0,'starting pieces are not new scoring events');
   const initial=run.field.objects.filter(o=>o.initialGoalId==='N-S');
   const grasp=run.events.find(e=>e.type==='grasp');
+  assert.deepEqual(grasp.objectIds,['CUP-2','PIN-2']);
   assert.ok(grasp.objectIds.every(id=>!initial.some(o=>o.id===id)));
   const placement=run.placements[0];
   assert.equal(placement.comboOrder,'cup-pin');assert.equal(placement.level,5);

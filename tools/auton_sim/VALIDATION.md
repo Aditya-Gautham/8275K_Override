@@ -3,6 +3,28 @@
 This records software checks, not robot trials. No student reasoning, physical
 measurements, scoring success or mechanical safety is asserted.
 
+**Historical results:** The November 2 global nearest-pair snap and November 3
+unlimited, instantly replenished loader are superseded. Current assisted pickup
+checks local reach and consumes staged inventory: one pin first, then cup below
+pin. The old pickup counts, placements and test totals below describe those
+earlier versions, not validation of the current model. See [the field model](FIELD.md).
+
+## Local pickups and staged matchloads — 2026-12-18
+
+Rebuilt `progSkills` in the browser with fixed field collisions, Skills rotated
+90° CCW, route Y offset −48 in, estimated grip offset −2.75 in and the default
+2 in horizontal and vertical windows. Source SHA-256:
+`79926b70c026d35f6eb91daa209c74b1375f237229c8e774753df43bfcd3bd75`.
+
+- All 13,819 samples matched the earlier run for time, XY, heading, lift and
+  claw command. Thirteen distinct piece IDs were present before capture and
+  retained through seven assisted pickups. No program or route edits.
+- At 2.380 s the grip was 6.53 in from the center wall cup. This registered
+  as an empty close. The two interior pairs were captured at 6.450 and 11.140 s.
+- The first matchload at 16.250 s was one pin. Each of the next four was a
+  cup below a pin. Inspected the carrying pose at 6.700 and 23.000 s in Robot
+  view. Counts are simulated events, not evidence of physical performance.
+
 ## Closed-loop robot contact response — 2026-11-11
 
 This section supersedes the old **preview-only** collision limitations below when

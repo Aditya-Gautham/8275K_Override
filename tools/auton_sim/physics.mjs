@@ -2,8 +2,10 @@
 import RAPIER from '@dimforge/rapier3d-compat/rapier.es.js';
 import {makeField,dimensions} from './field.mjs';
 import {goalRadius,pinProfile,cupProfile} from './web/field-geometry.mjs';
-import {nearestPickup,nearestGoal,matchloadCombo,cupKnockoverSequences} from './interactions.mjs?v=matchload-1';
+import {nearestPickup,nearestGoal,loaderInventory,cupKnockoverSequences} from './interactions.mjs';
+import {gripHeight,rig} from './web/mechanism-pose.mjs';
 import {configureGoalStacks,goalStackLayout} from './stacks.mjs';
+import {addRobotColliders} from './robot-geometry.mjs';
 const M=.0254, RAD=Math.PI/180;
 // All physics runs in meters, seconds, kilograms; recording/UI remains inches.
 const vec=(x,y,z)=>({x:x*M,y:y*M,z:z*M});
@@ -91,21 +93,53 @@ export function addObject(world,object) {
 export function graspPoint(frame,settings,bottom=0) {
   const h=frame.heading*RAD;
   return {x:frame.x-9*Math.sin(h),y:frame.y+settings.routeOffsetY-9*Math.cos(h),
-    z:Math.max(bottom,frame.height)+settings.gripOffsetZ};
+    z:gripHeight(Math.max(bottom,frame.height),settings)};
+}
+// Quick playback retains route execution and field layout, not contact or scoring.
+function routePreview(trace,field) {
+  const objects=field.objects.map(o=>{
+    const {x,y,z,w}=orientation(o);
+    return [o.x,o.y,o.z,x,y,z,w];
+  });
+  for(const f of trace.frames){
+    const {x,y,z}=graspPoint(f,trace.settings,trace.config.bottomHeightIn);
+    f.grip=[x,y,z];
+  }
+  const warnings=[{t:0,line:0,code:'PREVIEW',text:'Route preview: no chassis collisions, moving pieces, matchloads, or scoring.'}];
+  for(const event of trace.events)if(['error','unsupported','warning'].includes(event.type))
+    warnings.push({t:event.t,line:event.line,code:'SOURCE',text:event.text});
+  return {...trace,field,warnings,placements:[],objectIds:field.objects.map(o=>o.id),
+    objectStates:trace.frames.map(()=>objects),physics:{robotCollision:false,scoreValidation:false}};
 }
 export async function simulate(trace) {
-  await RAPIER.init();
   const settings=trace.settings;
   // Old saved traces without this setting retain their original contact model.
   const assisted=settings.interactionMode==='nearest-combo';
   const field=makeField(settings.preset,settings.fieldRotationDeg??0,settings.perimeter??'metal');
   configureGoalStacks(field,settings);
-  // Display-only ready stock stays in each loader. Each pickup creates a unique
-  // physical/replayed pair instead of consuming pieces from elsewhere on field.
-  field.loaderSupplies=assisted?field.loaders.map(loader=>({loaderId:loader.id,
-    objects:matchloadCombo(loader,'READY',field.dimensions),unlimited:true})):[];
+  if(trace.preview)return routePreview(trace,field);
+  await RAPIER.init();
+  const first=trace.frames[0];
+  let closed=trace.config.initialClawClosed??first.clawClosed;
+  const clawCommands=trace.events.filter(e=>e.type==='claw'&&['OPEN','CLOSED'].includes(e.state));
+  const grasp=f=>graspPoint(f,settings,trace.config.bottomHeightIn);
+  const feeds=assisted?loaderInventory(field,trace.frames,clawCommands,grasp,settings,closed):[];
+  field.loaderSupplies=feeds.map(({loader,objects,start,readyAt})=>({
+    loaderId:loader.id,objectIds:objects.map(o=>o.id),startMs:trace.frames[start].t,readyAtMs:readyAt
+  }));
+  for(const feed of feeds)field.objects.push(...feed.objects);
   const world=buildWorld(field);
   const items=field.objects.map(o=>addObject(world,o));
+  const byId=new Map(items.map(i=>[i.object.id,i]));
+  for(const {object,body} of items){
+    if(object.sourceLoaderId){
+      body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
+      body.setEnabled(false);
+    }else if(object.comboGroup){
+      // Rest until contacted, including by the moving CAD chassis.
+      body.sleep();
+    }
+  }
   const warnings=[],events=trace.events.slice(),states=[];
   const placements=[],scoredIds=new Set(),goalLevels=new Map();
   const removedIds=new Set();
@@ -126,21 +160,29 @@ export async function simulate(trace) {
   const warn=(t,code,text,line=0)=>{warnings.push({t,code,text,line});};
   const robotCollision=settings.robotCollisions==='fixed';
   warn(0,'MODEL',robotCollision?
-    'Fixed-field collision response ON: drivetrain and rear-aligner proxies against walls, goals and loader structures. Red indicates recorded contact; orange overlaps are nonblocking. Floor, tipping, upper mechanisms, toggle hinges and loose-object pushing are not modeled. Drive response and geometry-derived mass/inertia are provisional, not measured traction/impact physics.':
+    'Walls, goals and loaders constrain the chassis and rear aligner. The resolved chassis pushes loose pieces without receiving feedback from them. Upper mechanisms, tipping and toggle hinges are not modeled.':
     'Robot collision response is disabled. The browser may show current-frame CAD drivetrain/aligner overlaps in red; contacts are not logged and do not alter this route. No whole-robot clearance verdicts.');
   if(trace.config.dockingEnabled)warn(0,'DOCKING_MODEL',`Assumed guided matchloader stop at route (${trace.config.dockX}, ${trace.config.dockY}) inches. Contact requires approaching from higher Y, within ±${trace.config.dockHalfWidthIn} inch of dock X and ±${trace.config.dockHeadingToleranceDeg}° nose heading. Contact centers X and blocks reverse travel; ideal tracking pods follow constrained travel. No automatic odometry reset, heading alignment, wheel-slip or general robot collision model.`);
   warn(0,'TIMING','Drive response, lift rates, object mass/contact and grasp dynamics are assumed, not hardware predictions.');
   if(!settings.gripOffsetMeasured)warn(0,'GRIP_HEIGHT',`Grip Z offset ${settings.gripOffsetZ} in is unmeasured. Pickup/scoring warnings are provisional.`);
   warn(0,'FIELD',`VEX Appendix A dimensions; field rotated ${field.rotationDeg}° CCW, route unchanged. Dimension-based reconstruction, not imported CAD. Cluster nesting, fine details and contact remain approximate.`);
-  if(settings.preset==='skills'&&!assisted)warn(0,'MATCHLOADS','Contact-physics mode has no human-feed model; switch to assisted combo mode for unlimited loader supply.');
-  if(assisted)warn(0,'ASSISTED_INTERACTIONS','Nearest-combo illustration: closing attaches the nearest available pin/cup; opening near a goal snaps the assembly into a display stack. Reach, nesting and scoring are NOT physically validated.');
+  if(settings.preset==='skills'&&!assisted)warn(0,'MATCHLOADS','Contact-physics mode has no human-feed model. Select assisted pickup for staged matchloads.');
+  if(assisted)warn(0,'ASSISTED_INTERACTIONS','Only reachable upright assemblies and staged matchloads can be held. Jaw centering, nesting and placement are illustrative.');
   let held=null,gripLocal=null,heldRelativeRotation=null,priorGrip=null,lagWarned=false,matchloadCount=0;
-  const first=trace.frames[0];
-  let closed=trace.config.initialClawClosed??first.clawClosed;
-  let grip=graspPoint(first,settings,trace.config.bottomHeightIn);
+  // Replay the resolved CAD body, not the odometry track, in the object world.
+  // This is one-way coupling: loose pieces cannot change the controller trace.
+  let pusher;
+  if(robotCollision) {
+    const {readFileSync}=await import('node:fs');
+    const model=JSON.parse(readFileSync(new URL('./web/assets/robot-collision.json',import.meta.url)));
+    pusher=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
+      .setTranslation(first.x*M,(first.y+settings.routeOffsetY)*M,0).setRotation(yaw(first.heading)));
+    addRobotColliders(world,pusher,model);
+  }
+  let grip=grasp(first);
   if(closed&&settings.preload!=='none') {
     const object={id:'PRELOAD',kind:settings.preload,color:'red',...grip,heading:first.heading,tilt:0,evidence:'user-selectable preload; placement at grip assumed'};
-    const item=addObject(world,object);items.push(item);field.objects.push(object);
+    const item=addObject(world,object);items.push(item);byId.set(object.id,item);field.objects.push(object);
     held=item;gripLocal={x:0,y:0,z:0};heldRelativeRotation={x:0,y:0,z:0,w:1};
     if(assisted) {
       assistedHeld=[{item,offsetZ:0}];
@@ -148,9 +190,25 @@ export async function simulate(trace) {
     }
     if(grip.z<(object.kind==='cup'?3.24:3.25))warn(0,'PRELOAD_INTERSECTION','Preload starts below floor at this grip offset. Adjust grip height/preload.');
   }
+  function stageFeed(f,index){
+    const feed=feeds[matchloadCount];
+    if(!feed||index<feed.start||feed.ready)return;
+    const start=trace.frames[feed.start].t;
+    feed.ready=f.t>=feed.readyAt;
+    const remaining=feed.ready?0:(feed.readyAt-f.t)/(feed.readyAt-start);
+    for(const o of feed.objects){
+      const {body}=byId.get(o.id);
+      if(!body.isEnabled())body.setEnabled(true);
+      const p=vec(o.x,o.y,o.z+remaining*field.dimensions.loaderHeight);
+      body.setTranslation(p,true);body.setNextKinematicTranslation(p);
+    }
+  }
   function positionAssembly(f) {
-    for(const {item,offsetZ} of assistedHeld) {
-      const p=vec(grip.x,grip.y,grip.z+offsetZ),q=yaw(f.heading);
+    for(const {item,offsetZ,from,start} of assistedHeld) {
+      // Ease the actual piece into the jaws over the displayed closing stroke.
+      const u=from?Math.min(1,Math.max(0,(f.t-start)/rig.jawMs)):1;
+      const target=vec(grip.x,grip.y,grip.z+offsetZ);
+      const p=u===1?target:add(from,scale(sub(target,from),u*u*(3-2*u))),q=yaw(f.heading);
       item.body.setTranslation(p,true);item.body.setNextKinematicTranslation(p);
       item.body.setRotation(q,true);item.body.setNextKinematicRotation(q);
     }
@@ -159,32 +217,31 @@ export async function simulate(trace) {
     if(held)return; // Repeated CLOSE retains the current assembly, not another one.
     if(assisted) {
       const position=o=>{
-        const p=items.find(i=>i.object.id===o.id).body.translation();
+        const p=byId.get(o.id).body.translation();
         return {x:p.x/M,y:p.y/M,z:p.z/M};
       };
-      const loader=nearestGoal(field.loaders,grip,settings.captureRadius??2);
+      const stock=feeds[matchloadCount];
+      const loader=stock?.ready&&nearestGoal([stock.loader],grip,settings.captureRadius??2);
       let pickup;
-      if(loader){
-        const supplied=matchloadCombo(loader.goal,++matchloadCount,field.dimensions,f.t);
-        for(const object of supplied){field.objects.push(object);items.push(addObject(world,object));}
-        pickup={objects:supplied,distanceIn:loader.distanceIn,loaderId:loader.goal.id};
-        events.push({t:f.t,line:f.line,type:'matchload',state:'SUPPLIED',loaderId:loader.goal.id,
-          objectIds:supplied.map(o=>o.id),assisted:true,text:`Human-fed combo ${matchloadCount} from ${loader.goal.id}; ready stock replenished immediately`});
-      }else pickup=nearestPickup(field.objects,position,grip,new Set([...scoredIds,...removedIds]));
-      if(!pickup) {warn(f.t,'EMPTY_GRAB','No available pin/cup combo or single pin remains.',f.line);return;}
-      assistedHeld=pickup.objects.map((o,index)=>({item:items.find(i=>i.object.id===o.id),
-        offsetZ:index===0?0:dimensions.cupHeight/2}));
+      if(loader&&Math.abs(grip.z-stock.objects[0].z)<=(settings.captureHalfHeight??2)){
+        pickup={objects:stock.objects,distanceIn:loader.distanceIn,loaderId:loader.goal.id};
+        matchloadCount++;
+        events.push({t:f.t,line:f.line,type:'matchload',state:'COLLECTED',loaderId:loader.goal.id,
+          objectIds:pickup.objects.map(o=>o.id),assisted:true,
+          text:`Matchload ${matchloadCount}: ${pickup.objects.map(o=>o.kind).join(' + ')} from ${loader.goal.id}`});
+      }else pickup=nearestPickup(field.objects,position,grip,new Set([...scoredIds,...removedIds]),settings);
+      if(!pickup){warn(f.t,'EMPTY_GRAB','No upright combo, single pin or staged matchload within claw reach.',f.line);return;}
+      assistedHeld=pickup.objects.map((o,index)=>{
+        const item=byId.get(o.id);
+        return {item,offsetZ:index*dimensions.comboPitch,from:item.body.translation(),start:f.t};
+      });
       for(const {item} of assistedHeld)item.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
       held=assistedHeld[0].item;
       positionAssembly(f);
       events.push({t:f.t,line:f.line,type:'grasp',state:'HELD',objectId:held.object.id,
-        objectIds:assistedHeld.map(h=>h.item.object.id),distanceIn:pickup.distanceIn,assisted:true,
+        objectIds:pickup.objects.map(o=>o.id),distanceIn:pickup.distanceIn,assisted:true,
         ...(pickup.loaderId?{loaderId:pickup.loaderId}:{}),
-        text:pickup.loaderId?`Pick up fresh pin + cup from ${pickup.loaderId} (human-fed)`:
-          `Pick up ${pickup.objects.map(o=>o.id).join(' + ')} (assisted; ${pickup.distanceIn.toFixed(2)} in away)`});
-      if(pickup.distanceIn>settings.captureRadius)warn(f.t,'ASSISTED_REACH',
-        `Nearest assembly was ${pickup.distanceIn.toFixed(2)} in from the grip; assisted pickup ignores physical reach.`,f.line);
-      if(pickup.objects.length===1)warn(f.t,'SINGLE_PIN','No available paired combo; picked up an existing single pin. No cup was created.',f.line);
+        text:`Pick up ${pickup.objects.map(o=>o.id).join(' + ')} (${pickup.distanceIn.toFixed(2)} in from grip)`});
       return;
     }
     const g=vec(grip.x,grip.y,grip.z);
@@ -218,7 +275,7 @@ export async function simulate(trace) {
         goalLevels.set(goal.id,level+1);
         goalContents.set(goal.id,[...(goalContents.get(goal.id)??[]),...layout.map(p=>p.object.id)]);
         const placement={t:f.t,line:f.line,goalId:goal.id,objectIds,level:level+1,
-          bottomToTop:layout.map(p=>p.object.id),comboOrder:goal.comboOrder,assisted:true};
+          bottomToTop:layout.map(p=>p.object.id),comboOrder:layout.map(p=>p.object.kind).join('-'),assisted:true};
         placements.push(placement);
         events.push({...placement,type:'illustrative-score',state:'PLACED',
           text:`Illustrative placement ${placements.length}: ${objectIds.join(' + ')} on ${goal.id} (not official points)`});
@@ -259,16 +316,19 @@ export async function simulate(trace) {
       assisted:true,text:`Remove top cup ${id}; leave the pin on ${placement.goalId} (scripted illustration, not collision validation)`});
   }
   let previous=first, belowWarned=false;
-  const clawCommands=trace.events.filter(e=>e.type==='claw'&&['OPEN','CLOSED'].includes(e.state));
   let nextCommand=0;
   for(let index=0;index<trace.frames.length;index++) {
     const f=trace.frames[index];
-    grip=graspPoint(f,settings,trace.config.bottomHeightIn);
+    grip=grasp(f);
+    stageFeed(f,index);
     const dt=(f.t-previous.t)/1000;
     if(clawCommands.length) {
       // Commands can share a timestamp; process all in recorded source order.
       while(nextCommand<clawCommands.length&&clawCommands[nextCommand].t<=f.t) {
-        const command=clawCommands[nextCommand++];closed=command.state==='CLOSED';
+        const command=clawCommands[nextCommand++];
+        const nextClosed=command.state==='CLOSED';
+        if(closed===nextClosed)continue; // A missed close cannot retry while driving past other pieces.
+        closed=nextClosed;
         const context={...f,t:command.t,line:command.line};
         if(emptyCloses.has(command)) {
           events.push({t:command.t,line:command.line,type:'empty-close',state:'CLOSED',assisted:true,
@@ -298,14 +358,25 @@ export async function simulate(trace) {
       if(length(error)>3*M&&!lagWarned) {lagWarned=true;warn(f.t,'GRASP_LAG','Held object lags grip by >3 in (contact or assumed grip dynamics); it is not teleported through obstacles.',f.line);}
       priorGrip=target;
     } else priorGrip=null;
-    if(dt>0) {world.timestep=dt;world.step();}
+    if(dt>0) {
+      if(pusher) {
+        pusher.setNextKinematicTranslation(vec(f.x,f.y+settings.routeOffsetY,0));
+        pusher.setNextKinematicRotation(yaw(f.heading));
+      }
+      world.timestep=dt;world.step();
+    }
     const frame=items.map(({object,body})=>{
-      if(removedIds.has(object.id))return null;
+      if(!body.isEnabled())return null;
       const p=body.translation(),q=body.rotation();
       return [p.x/M,p.y/M,p.z/M,q.x,q.y,q.z,q.w].map(n=>+n.toFixed(4));
     });
     states.push(frame);
     f.grip=[grip.x,grip.y,grip.z]; f.held=held?.object.id??null;
+    const pending=field.loaderSupplies[matchloadCount];
+    f.matchloadsTaken=matchloadCount;
+    f.loaderStock=pending&&f.t>=pending.startMs?{
+      loaderId:pending.loaderId,objectIds:pending.objectIds,ready:f.t>=pending.readyAtMs
+    }:null;
     f.heldIds=assisted?assistedHeld.map(h=>h.item.object.id):held?[held.object.id]:[];
     f.scoredIds=[...scoredIds];f.placedCount=placements.length;
     f.removedIds=[...removedIds];
@@ -323,12 +394,12 @@ export async function simulate(trace) {
   const routeEnd=events.find(e=>e.type==='route-end')?.t??trace.frames.at(-1).t;
   const matchLimit=settings.preset==='skills'?60000:15000;
   if(routeEnd>matchLimit)warn(matchLimit,'DURATION',`Routine exceeds ${matchLimit/1000} s. Preview continues for inspection, not competition validation.`);
-  // Future supplied pieces are absent, never shown at zero or their later pose.
-  for(const frame of states)while(frame.length<items.length)frame.push(null);
+  // Each recorded column belongs to exactly one piece for the whole run.
   world.free();
   return {...trace,field,objectStates:states,objectIds:items.map(i=>i.object.id),events:events.sort((a,b)=>a.t-b.t),warnings,placements,
-    physics:{engine:'Rapier 0.17.3',interactionMode:assisted?'nearest-combo':'physics',matchloadSupply:assisted?'unlimited-instant':'none',matchloadCount,
+    physics:{engine:'Rapier 0.17.3',interactionMode:assisted?'nearest-combo':'physics',matchloadSupply:assisted?'staged':'none',matchloadCount,
       stepMs:5,gravity:9.81,friction:.55,restitution:.05,pinMassKg:.09,cupMassKg:.06,robotCollision,
+      loosePieceResponse:robotCollision?'one-way CAD push':'off',
       collisionCoverage:robotCollision?'drivetrain-and-aligner / fixed-field':'preview-only',
       maxRobotPenetrationIn:Math.max(0,...trace.frames.map(f=>f.maxPenetrationIn??0)),scoreValidation:false}};
 }

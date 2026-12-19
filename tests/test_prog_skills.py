@@ -26,7 +26,7 @@ class ProgSkillsTests(unittest.TestCase):
         self.assertNotIn("chainNextMotion", active)
         motions = re.findall(r"chassis\.(moveToPoint|turnToPoint|turnToHeading)\(", active)
         self.assertGreater(len(motions), 1)
-        self.assertIn("cascade_bringup::waitForClawRelease();", active)
+        self.assertIn("cascade_bringup::returnToBottom();", active)
         # Keep the optional worker chaining contract covered independently.
         runner = (ROOT / "src/robot/motion_runner.cpp").read_text()
         self.assertIn("request.chainToNext = chainNext;", runner)
@@ -40,8 +40,10 @@ class ProgSkillsTests(unittest.TestCase):
         source = (ROOT / "src/autons.cpp").read_text()
         skills = source.split("void progSkills() {", 1)[1].split(
             "\n// test / tuning routines", 1)[0].strip()
-        # Four Pin establishes the pose; Skills continues without a second seed.
-        self.assertIn("if (!runFourPinSkillsOpener()) return;", skills)
+        skills = re.sub(r"/\*.*?\*/|//[^\n]*", "", skills, flags=re.S)
+        self.assertNotIn("runFourPinSkillsOpener(", skills)
+        self.assertEqual(skills.count("chassis.setPose("), 1)
+        self.assertIn("chassis.setPose(33.5, 0, 90);", skills)
         self.assertNotIn("startPose(", skills)
         self.assertNotIn("distanceOdom.syncToPods();", skills)
         self.assertIn("chassis.moveToPoint(", skills)
@@ -52,7 +54,9 @@ class ProgSkillsTests(unittest.TestCase):
         registry = source.split("const AutonRoutine AUTON_LIST[] = {", 1)[1].split("};", 1)[0]
         entries = re.findall(r'^\s*\{"([^"]+)",\s*(\w+)', registry, re.M)
         self.assertIn(("Prog Skills", "progSkills"), entries) # routes may be appended after it (Four Pin)
-        self.assertLessEqual(len(entries), 15)
+        ui = (ROOT / "src/robot/screen_ui.cpp").read_text()
+        cols, rows = map(int, re.search(r"BTN_COLS = (\d+), BTN_ROWS = (\d+)", ui).groups())
+        self.assertLess(entries.index(("Prog Skills", "progSkills")), cols * rows)
         self.assertIn('{"Prog Skills", progSkills, true}', registry)
         self.assertIn("motiontest::runAuton(routine.name", source)
         self.assertIn("if (!robot::autonomousEnabled()) return;", source)
@@ -60,7 +64,7 @@ class ProgSkillsTests(unittest.TestCase):
         self.assertIn("void progSkills();", header)
         self.assertIn("DEFAULT_AUTON_NAME = COMP_AUTON", header) # chosen by name in robot/competition.hpp
         comp = (ROOT / "include/robot/competition.hpp").read_text()
-        self.assertIn('COMP_AUTON = "Prog Skills"', comp) # current test default
+        self.assertIn(re.search(r'COMP_AUTON = "([^"]+)"', comp)[1], [name for name, _ in entries])
         self.assertIn("COMP_LOCK_AUTON", comp)
         self.assertEqual(entries[5], ("Elims Opener", "elims"))
         self.assertEqual(entries[13], ("Prog Skills", "progSkills"))
