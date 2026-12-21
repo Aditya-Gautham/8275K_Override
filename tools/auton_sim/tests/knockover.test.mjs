@@ -4,9 +4,11 @@ import {cupKnockoverSequences} from '../interactions.mjs';
 import {makeField} from '../field.mjs';
 import {simulate} from '../physics.mjs';
 
-function trace(goalId='N-E') {
-  const goal=makeField('skills').goals.find(g=>g.id===goalId);
+function trace(goalId='N-E',secondPickup=false) {
+  const field=makeField('skills'),goal=field.goals.find(g=>g.id===goalId);
+  const first=field.objects.find(o=>o.id==='CUP-8'),second=field.objects.find(o=>o.id==='CUP-6');
   const commands=[[0,'OPEN',1],[5,'CLOSED',1],[10,'OPEN',2],[30,'CLOSED',5],[60,'OPEN',7]];
+  if(secondPickup)commands.push([70,'CLOSED',9],[80,'OPEN',10]);
   return {
     source:['void fixture() {','manualClaw.open();','// Knock over top cup: retreat, then ram.',
       'chassis.driveStraight(6, 1000);','manualClaw.close();',
@@ -20,7 +22,11 @@ function trace(goalId='N-E') {
     events:commands.map(([t,state,line])=>({t,state,line,type:'claw'})),
     frames:Array.from({length:21},(_,i)=>{
       const t=i*5,away=t<=10||t>=60?0:t<=30?(t-10)*.3:(60-t)*.2;
-      return {t,x:goal.x,y:goal.y+9+away,heading:0,height:12,targetHeight:12,line:1,
+      // Compressed command keyframes: align the rear grip over a real stack
+      // at each pickup, then raise and carry to the goal before opening.
+      const pickup=t<=5?first:secondPickup&&t>60&&t<=70?second:null;
+      const target=pickup??goal,height=pickup?3.8:12;
+      return {t,x:target.x,y:target.y+9+away,heading:0,height,targetHeight:height,line:1,
         clawClosed:commands.filter(c=>c[0]<=t).at(-1)[1]==='CLOSED'};
     }),
   };
@@ -61,11 +67,11 @@ test('empty close acquires nothing; removal happens after return, leaving pin an
 });
 
 test('future grabs and placements still work and cannot reuse the removed cup',async()=>{
-  const input=trace();
-  input.events.push({t:70,state:'CLOSED',line:9,type:'claw'},{t:80,state:'OPEN',line:10,type:'claw'});
+  const input=trace('N-E',true);
   const run=await simulate(input),removed=run.events.find(e=>e.type==='cup-knockover').objectId;
   assert.equal(run.events.filter(e=>e.type==='grasp').length,2);
   assert.equal(run.placements.length,2);
+  assert.deepEqual(run.placements.map(p=>p.objectIds),[['CUP-8','PIN-8'],['CUP-6','PIN-6']]);
   assert.ok(!run.placements[1].objectIds.includes(removed));
   assert.equal(run.frames.at(-1).goalContents['N-E'].length,3);
   assert.equal(run.placements[1].level,2); // Remaining pin still occupies its level.

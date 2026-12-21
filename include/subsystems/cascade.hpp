@@ -19,6 +19,8 @@ struct Diagnostics {
     bool rawInputValid = false;
     cascade_home::BottomContact bottomContact = cascade_home::BottomContact::Unavailable;
     cascade_home::State returnHome;
+    cascade_home::State driverHeight;
+    cascade_home::State autonomousIntakeHeight; // Separate from route-owned height moves.
     cascade_home::State autonomousHeight;
     double autonomousTargetIn = cascade_estimation::unavailable;
     bool autonomousStartRejected = false;
@@ -27,6 +29,15 @@ struct Diagnostics {
 // Assume fully down. Main sampler also grants the toggle access to shared P20.
 void initialize(robot::subsystems::ActiveToggle& toggle);
 void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnHomeRequest = false);
+// Nonblocking upward height request for driver assists only. Manual lift and B
+// take priority; no queued retry after an override or mode change.
+bool moveToHeightInDriver(double floorHeightIn);
+// Snapshot before polling the claw; a later stop or explicit move invalidates it.
+unsigned captureLiftGeneration();
+bool canMoveToCarryHeightInAutonomous(unsigned captureGeneration); // Read-only ownership check.
+// Optional, nonblocking assist. Rejected/skipped if the route or toggle owns
+// the lift, and never retried. Only the sampler can command lift motors.
+bool moveToCarryHeightInAutonomous(unsigned captureGeneration);
 bool returnHomeActive(); // Atomic driver snapshot; no callback-owned mutex.
 bool runBreakawayTest(); // Field-autonomous only; sampler owns ramp and PID commands.
 struct HeightMoveOptions {
@@ -44,6 +55,10 @@ bool moveToHeight(double floorHeightIn, uint32_t timeoutMs = 10000, HeightMoveOp
 // Same down-and-seat controller as driver B. Leaves P3 alone. True means
 // queued, not that the bottom was reached. waitForHeight() also works here.
 bool returnToBottom(uint32_t timeoutMs = 5000);
+// Same switch and seating behavior, with the named voltage ceiling for this request.
+bool returnToBottom8V(uint32_t timeoutMs = 5000);
+bool returnToBottom6V(uint32_t timeoutMs = 5000);
+bool returnToBottom4V(uint32_t timeoutMs = 5000);
 // Enabled-autonomous only. Nonblocking DOWNWARD PID move to a height above the
 // bottom, e.g. from 12.5 down to 9 to set a pin on a goal. The mirror of
 // moveToHeight(): it never drives up, so a target at or above the lift's

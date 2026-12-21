@@ -598,9 +598,9 @@ void drawCascade() {
     using IntakeLimit = robot::subsystems::RatchetClaw::IntakeLimit;
     const auto limit = ratchetClaw.intakeLimit();
     const char* clawState = ratchetClaw.opening() ? "OPENING" :
-                            limit == IntakeLimit::CurrentWall ? "RETAIN" :
-                            ratchetClaw.intaking() ? "INTAKE" :
-                            limit == IntakeLimit::CurrentUnavailable ? "HOLD (NO CURRENT)" : "HOLD";
+                            !ratchetClaw.intaking() ? "HOLD" :
+                            limit == IntakeLimit::CurrentWall ? "INTAKE (HIGH CURRENT)" :
+                            limit == IntakeLimit::CurrentUnavailable ? "INTAKE (NO CURRENT)" : "INTAKE";
     const int intakeMa = ratchetClaw.intakeCurrentMa();
     if (!clawConnected) label(8, 40, COL_WARN, "Claw P3: MISSING");
     else if (intakeMa >= 0) label(8, 40, COL_TEXT, "Claw P3: %s | %d mA", clawState, intakeMa);

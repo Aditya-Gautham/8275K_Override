@@ -57,22 +57,51 @@ void testAutonomousClaw(RatchetClaw& claw) {
     assert(claw.intake());
     claw.service();
     expect(claw, true, 12000);
+    assert(!claw.autonomousCaptureConfirmed());
     const auto start = pros::c::nowMs;
     for (unsigned elapsed = 10; elapsed < 160; elapsed += 10) {
         pros::c::nowMs = start + elapsed;
-        assert(claw.intake()); // Idempotent: doesn't reset the current timer.
         claw.service();
         expect(claw, true, 12000);
     }
     pros::c::nowMs = start + 160;
     claw.service();
-    expect(claw, true, 3000);
+    expect(claw, true, 12000); // Confirmed load does not reduce voltage.
     assert(claw.intakeLimit() == Limit::CurrentWall);
+    assert(!claw.consumeDriverCapture()); // Autonomous capture cannot queue a driver lift.
+    assert(claw.consumeAutonomousCapture());
+    assert(!claw.consumeAutonomousCapture());
+    assert(claw.autonomousCaptureConfirmed()); // Route read survives the assist consuming its edge.
     motors::currentMa = 10;
     pros::c::nowMs += 10;
     claw.service();
-    expect(claw, true, 3000);
+    expect(claw, true, 12000);
+    assert(!claw.consumeAutonomousCapture()); // Still intaking, no second edge.
+    assert(claw.autonomousCaptureConfirmed());
+
+    assert(claw.intake()); // A repeat after confirmation starts a fresh attempt.
+    assert(!claw.autonomousCaptureConfirmed());
+    assert(!claw.consumeAutonomousCapture());
+    expect(claw, true, 12000);
+    const auto retry = pros::c::nowMs;
+    for (unsigned elapsed = 0; elapsed <= 500; elapsed += 10) {
+        pros::c::nowMs = retry + elapsed;
+        claw.service();
+        expect(claw, true, 12000); // No load: remain at full intake voltage.
+        assert(!claw.autonomousCaptureConfirmed());
+    }
+    motors::currentMa = 2000;
+    for (unsigned elapsed = 0; elapsed <= 60; elapsed += 10) {
+        pros::c::nowMs = retry + 510 + elapsed;
+        claw.service();
+        expect(claw, true, 12000);
+        assert(claw.autonomousCaptureConfirmed() == (elapsed == 60));
+    }
+    assert(claw.autonomousCaptureConfirmed());
+    assert(claw.consumeAutonomousCapture());
+    assert(!claw.consumeAutonomousCapture());
     assert(claw.outtake());
+    assert(!claw.autonomousCaptureConfirmed()); // Revoked even before the next motor write.
     claw.service();
     expect(claw, false, -12000);
     fixture::autonomous = false;
@@ -106,10 +135,11 @@ void testAutonomousClaw(RatchetClaw& claw) {
     pros::c::nowMs += 100;
     motors::currentMa = std::numeric_limits<std::int32_t>::max();
     claw.service();
-    expect(claw, false, 0);
+    expect(claw, true, 12000);
+    assert(claw.intakeLimit() == Limit::CurrentUnavailable);
     motors::currentMa = 0;
     claw.service();
-    expect(claw, false, 0);
+    expect(claw, true, 12000);
     assert(claw.outtake());
     claw.service();
     expect(claw, false, -12000);
@@ -124,6 +154,51 @@ void testAutonomousClaw(RatchetClaw& claw) {
     stop(claw);
 }
 
+void testAutonomousIntakeOverride(RatchetClaw& claw) {
+    using Limit = RatchetClaw::IntakeLimit;
+    assert(!claw.intakeOverride()); // No autonomous request from driver.
+    fixture::driver = false;
+    fixture::autonomous = true;
+    motors::currentMa = 2000;
+    assert(claw.intakeOverride());
+    for (unsigned i = 0; i < 35; ++i) {
+        pros::c::nowMs += 10;
+        assert(claw.intakeOverride()); // Repeating the route call is idempotent.
+        claw.service();
+        expect(claw, true, 12000);
+        assert(claw.intakeLimit() == Limit::None);
+        assert(!claw.autonomousCaptureConfirmed() && !claw.consumeAutonomousCapture());
+    }
+    motors::currentMa = std::numeric_limits<std::int32_t>::max();
+    claw.service();
+    expect(claw, true, 12000); // Override only uses current as a diagnostic.
+    assert(claw.intakeCurrentMa() < 0);
+
+    motors::currentMa = 2000;
+    assert(claw.intake()); // Same direction, but restore the normal current wall.
+    const auto start = pros::c::nowMs;
+    for (unsigned elapsed = 0; elapsed <= 160; elapsed += 10) {
+        pros::c::nowMs = start + elapsed;
+        claw.service();
+        expect(claw, true, 12000);
+        assert(claw.autonomousCaptureConfirmed() == (elapsed == 160));
+    }
+    assert(claw.autonomousCaptureConfirmed());
+    assert(claw.intakeOverride());
+    assert(!claw.autonomousCaptureConfirmed() && !claw.consumeAutonomousCapture());
+    claw.service();
+    expect(claw, true, 12000);
+    fixture::autonomous = false;
+    claw.service();
+    expect(claw, false, 0);
+    fixture::autonomous = true;
+    claw.service();
+    expect(claw, false, 0); // Disable did not merely pause the override.
+    fixture::autonomous = false;
+    fixture::driver = true;
+    motors::currentMa = 0;
+}
+
 void testOpen(RatchetClaw& claw) {
     const auto buttons = [&](bool open, bool intake = false, bool enabled = true) {
         updateDriver(claw, enabled, intake, open);
@@ -132,17 +207,20 @@ void testOpen(RatchetClaw& claw) {
     buttons(true); expect(claw, false, 0); // Held on entry cannot start movement.
     buttons(false);
     buttons(false, true); expect(claw, true, 12000);
-    buttons(true); expect(claw, false, -12000); // R2 immediately replaces intake.
-    for (int i = 0; i < 1000; ++i) {
-        buttons(true); expect(claw, false, -12000); // No timer or stall cutoff.
-    }
-    buttons(true, true); expect(claw, false, -12000); // R2 owns opening while held.
-    buttons(false, true); expect(claw, false, 0); // Release stops and holds.
-    buttons(false, true); expect(claw, false, 0); // No queued intake press.
+    buttons(true); expect(claw, false, -12000); // R2 starts a timed pulse.
+    const auto opened = pros::c::nowMs;
+    pros::c::nowMs = opened + 500;
+    buttons(false, true); expect(claw, false, -12000); // Release and R1 do not shorten it.
+    pros::c::nowMs = opened + 999;
+    buttons(false); expect(claw, false, -12000);
+    pros::c::nowMs = opened + 1000;
+    buttons(false); expect(claw, false, 0); // Exactly one second, then HOLD.
     buttons(false);
     buttons(false, true); expect(claw, true, 12000); // Fresh R1 press starts intake.
     buttons(true); expect(claw, false, -12000);
-    buttons(false); expect(claw, false, 0); // A short tap does not latch open.
+    buttons(false); expect(claw, false, -12000); // A short R2 tap still completes the pulse.
+    pros::c::nowMs += 1000;
+    buttons(false); expect(claw, false, 0);
 
     buttons(true); expect(claw, false, -12000);
     motors::installed = false;
@@ -177,6 +255,7 @@ void testCurrentWall(RatchetClaw& claw) {
     assert(claw.intakeCurrentMa() < 0 && claw.intakeLimit() == Limit::None);
     sample(100, 1100); expect(claw, true, 12000);
     sample(120, 999); expect(claw, true, 12000); // A brief spike cannot trip.
+    assert(!claw.consumeDriverCapture());
 
     sample(130, 1000);
     sample(190, 1000); expect(claw, true, 12000); // A sampling gap resets the dwell.
@@ -185,26 +264,34 @@ void testCurrentWall(RatchetClaw& claw) {
         expect(claw, true, 12000);
     }
     sample(250, 1000); // Equality qualifies after 60 ms of sustained readings.
-    expect(claw, true, 3000);
+    expect(claw, true, 12000);
     assert(claw.intakeLimit() == Limit::CurrentWall && claw.intakeCurrentMa() == 1000);
-    sample(260, 0); expect(claw, true, 3000);
-    sample(310, 0, false); expect(claw, true, 3000); // Lower current and letting go don't reboost.
+    assert(claw.consumeDriverCapture());
+    assert(!claw.consumeAutonomousCapture());
+    assert(!claw.consumeDriverCapture()); // The capture edge is consumed once.
+    sample(260, 0); expect(claw, true, 12000);
+    assert(!claw.consumeDriverCapture());
+    sample(310, 0, false); expect(claw, true, 12000); // Letting go keeps the intake latched.
     sample(311, 0); expect(claw, false, 0); // R1 still toggles off.
     sample(312, 0, false);
     sample(313, 0); expect(claw, true, 12000); // A fresh intake starts at full voltage.
     for (uint32_t time = 413; time <= 473; time += 10) sample(time, 1500);
-    expect(claw, true, 3000);
-    sample(480, 2000, true, true); expect(claw, false, -12000); // R2 overrides retention.
+    expect(claw, true, 12000);
+    assert(claw.consumeDriverCapture()); // A second intake can lift.
+    sample(480, 2000, true, true); expect(claw, false, -12000); // R2 overrides intake.
     sample(490, 2000, true, true); expect(claw, false, -12000); // No wall on opening.
-    sample(500, 2000, true); expect(claw, false, 0);
-    sample(510, 0, false);
-    sample(520, 0); expect(claw, true, 12000);
-    for (uint32_t time = 620; time <= 680; time += 10) sample(time, 1500);
-    expect(claw, true, 3000);
-    sample(690, std::numeric_limits<std::int32_t>::max());
-    expect(claw, false, 0);
+    sample(500, 2000, true); expect(claw, false, -12000); // Release does not cancel the pulse.
+    sample(1479, 0, true); expect(claw, false, -12000);
+    sample(1480, 0, true); expect(claw, false, 0);
+    sample(1481, 0, false);
+    sample(1482, 0); expect(claw, true, 12000);
+    for (uint32_t time = 1582; time <= 1642; time += 10) sample(time, 1500);
+    expect(claw, true, 12000);
+    sample(1652, std::numeric_limits<std::int32_t>::max());
+    expect(claw, true, 12000);
     assert(claw.intakeLimit() == Limit::CurrentUnavailable && claw.intakeCurrentMa() < 0);
-    sample(700, 0); expect(claw, false, 0); // Do not restart if feedback returns.
+    assert(!claw.consumeDriverCapture()); // Cannot consume a stale confirmation.
+    sample(1662, 0); expect(claw, true, 12000); // Current feedback does not limit voltage.
     motors::currentMa = 0;
 }
 
@@ -332,11 +419,12 @@ int main() {
     testCurrentWall(claw);
     testDriverInputExpiry(claw);
     testAutonomousClaw(claw);
+    testAutonomousIntakeOverride(claw);
     for (const auto& write : motors::commands)
-        assert(write.voltage == 0 || write.voltage == 12000 || write.voltage == 6500 || write.voltage == 3000 ||
+        assert(write.voltage == 0 || write.voltage == 12000 || write.voltage == 6500 ||
                write.voltage == -12000 || write.voltage == -8000);
     for (const auto& write : motors::brakeWrites) assert(write.mode == pros::MotorBrake::hold);
     assert(pros::c::createdTasks == tasks); // No dedicated motor-output task.
     assert(pros::adi::valveWrites.size() == valves); // P3 does not touch old ADI H.
-    std::puts("Ratchet claw: P3 retention, autonomous outtake latch, driver release, and mode gates: PASS");
+    std::puts("Ratchet claw: full-voltage intake, capture detection, outtake, and mode gates: PASS");
 }

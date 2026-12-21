@@ -17,8 +17,10 @@ class CascadeHeightReleaseTests(unittest.TestCase):
         scenarios = (
             "pid_raise", "raise_options", "reject_lower_target",
             "auton_bottom_release", "auton_bottom_seated", "auton_bottom_wait", "auton_bottom_timeout",
+            "auton_bottom_reduced_voltage", "auton_bottom_six_volts",
             "auton_bottom_switch_fault", "auton_bottom_motor_fault", "auton_bottom_disable",
-            "auton_bottom_replacement", "auton_bottom_reject_driver", "driver_b_home",
+            "auton_bottom_replacement", "auton_bottom_reject_driver", "driver_b_home", "driver_intake_lift",
+            "auton_intake_lift",
             "driver_b_home_rotation_fault", "driver_b_home_motor_fault", "driver_motor_group", "driver_bottom_manual",
             "driver_switch_already_down", "driver_switch_no_contact", "driver_switch_timeout",
             "driver_switch_read_error", "driver_switch_early_contact",

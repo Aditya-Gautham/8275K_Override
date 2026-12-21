@@ -55,7 +55,8 @@ The table below is the **unrotated** reference. After the default rotation:
 | R-S | 47.095 | -23.545 | Second red scoring goal |
 | LOADER-R-S | 58.765 | -68.335 | Skills loader |
 
-The existing custom four-pin stack is on **R-W**, not a neutral goal.
+The optional four-pin rehearsal stack is on **R-W**, not a neutral goal.
+Skills starts with both red alliance goals empty by default.
 The 18-inch robot remains a ghost envelope, **not a physical hitbox**. Rotating
 the field fixes alignment; it does not validate physical scoring, collisions,
 or human match-loading. Fine starting-object nesting remains approximate.
@@ -112,23 +113,27 @@ Dimensioned standing-pin anchors (field XY):
 
 Stand-ins, not certified placements:
 
-- Wall clusters use a standing pin and two cups spaced 3.16 inches on either side.
-  The drawing establishes centers, but detailed cup stacking/orientation is not
-  reconstructed. These are explicitly marked inferred, not exact nesting.
+- Each of the eight interior anchors and eight wall-center anchors starts
+  with a cup below a pin at the same XY. At each wall cluster, two additional
+  empty cups stand 3.16 inches to either side. Only the center pair travels
+  together during assisted pickup. See `references/SideView.png` for the
+  arrangement; exact nesting depth is estimated.
 - Cross clusters use a central cup plus four horizontal pins, each 5.3 inches
   from the hub. Hub anchors are dimensioned; radial bodies/orientations are inferred
   from the overview. End-color detail and the exact interlocked stack are deferred.
-- `comboGroup` metadata links each wall cluster's pin/cups and each cross cluster's
-  pins/hub cup for assisted pickup. It changes no initial coordinates. One pin
-  and one cup are selected per pickup; scored pieces cannot be reused. This is
-  illustrative grouping, not a measured nesting/contact model.
+- Horizontal pins are not paired with their hub cup. Assisted pickup checks
+  the lower piece's horizontal edge distance and vertical center against the
+  grip window. A missed close cannot claim a distant stack. Scored pieces
+  cannot be picked up again.
 - Match includes five yellow neutral-goal pins; insertion depth is inferred.
-  Skills removes them. Objects reserved for loaders/human placement are not
-  automatically placed: this is not an exact inventory of every kit piece.
+  Skills removes them. The loader inventory is separate from these goal pins.
 - Robot preload defaults to None. An optional red pin/cup at the rear grip is scenario configuration,
   not a claim of the legal/physical preload arrangement. Select Pin/Cup explicitly if needed.
-- Loaders use dimensioned anchors near X=±68.335,Y=±58.765 before rotation, with framed open chutes.
-  Toggle commands are reported, but moving field toggle physics is not modeled.
+- Loaders use dimensioned anchors near X=±68.335,Y=±58.765 before rotation.
+  In assisted mode the first successful matchload is a single pin; later
+  loads are cup then pin, bottom to top. A staged piece keeps its identity
+  when carried and scored. Misses do not consume stock.
+- Toggle commands are reported, but moving field toggle physics is not modeled.
 
 ## Dimensions and assumed contact properties
 
@@ -143,9 +148,9 @@ as hardware characterization or draw scoring-accuracy conclusions from them.
 
 ## Custom scoring-stack rehearsal override
 
-The app's current default settings replace R-W's normal starting contents with
-four upright, pre-scored yellow pins (topmost piece: pin). This is a user-requested
-scenario, not the standard field/Skills inventory above. `makeField()` still
+Skills defaults to zero starting pins on the alliance goals. Match retains a
+custom rehearsal stack of four upright, pre-scored yellow pins on R-W. This
+override is separate from the standard field inventory above. `makeField()` still
 provides the base preset; `stacks.mjs` applies the explicit custom settings.
 The robot preload is configured separately and can add another pin during the
 route. Set it to None when the real robot begins empty.
@@ -157,14 +162,15 @@ an independent measurement of the real goal's seat. Upper pins retain the
 illustrative 6.5-inch pitch. Initial scored pieces are fixed fixtures and are
 excluded from pickup; they do not certify stack stability.
 
-The configured first goal receives cup-then-pin, bottom to top; other goals
-receive pin-then-cup. Assisted release applies that arrangement without adding
-any actuation to the robot program. Cups are translucent in the viewport only;
+Assisted placements retain the held object IDs. A matchload stays in feed
+order on every goal. For field combos, the configured first goal displays
+cup below pin and the others display pin below cup. These layouts are
+illustrative, not evidence of a physical score. Cups are translucent in the viewport only;
 their existing physical shell geometry is unchanged.
 
 ## Robot reference
 
-Ghost cube is centered on odometry. Rear grip is 9 inches back. Carriage-top height
-comes from the current cascade model reference; grip vertical offset is unmeasured.
-There is no robot-to-object collider and no occupied-material clearance verdict.
-The side view is for inspecting alignments and heights, not proving collision safety.
+The rear grip is 9 inches behind the odometry center. Its estimated Z coordinate
+is the carriage-top height minus 2.75 inches. With the carriage lowered to
+6 inches, the jaw center is 3.25 inches above the floor. The side view shows
+this estimated alignment; it does not certify physical clearance.

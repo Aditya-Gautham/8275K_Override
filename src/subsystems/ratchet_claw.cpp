@@ -1,5 +1,4 @@
 #include "subsystems/ratchet_claw.hpp"
-#include <algorithm>
 #include "pros/error.h"
 #include "pros/rtos.h"
 #include "robot/mode.hpp"
@@ -45,15 +44,19 @@ void RatchetClaw::stop() {
     }
 }
 
-bool RatchetClaw::publishAutonomous(Request kind) {
+bool RatchetClaw::publishAutonomous(Request kind, uint32_t flags) {
     auto previous = requested_.load();
     if (!autonEnabled() || !connected()) return false;
     if (kind == Request::Outtake && (config_.openVoltageMv <= 0 || config_.openVoltageMv > 12000)) return false;
-    if ((previous & kindMask) == uint32_t(kind)) return requested_.load() == previous && autonEnabled();
-    return requested_.compare_exchange_strong(previous, nextRequest(previous, kind));
+    // A normal intake call restarts capture detection even if already intaking.
+    const bool rearmIntake = kind == Request::Intake && !(flags & overrideFlag);
+    if (!rearmIntake && (previous & flagsMask) == (uint32_t(kind) | flags))
+        return requested_.load() == previous && autonEnabled();
+    return requested_.compare_exchange_strong(previous, nextRequest(previous, kind, flags));
 }
 
 bool RatchetClaw::intake() { return publishAutonomous(Request::Intake); }
+bool RatchetClaw::intakeOverride() { return publishAutonomous(Request::Intake, overrideFlag); }
 bool RatchetClaw::outtake() { return publishAutonomous(Request::Outtake); }
 
 void RatchetClaw::beginDriverControl(bool intakeHeld, bool openHeld) {
@@ -71,6 +74,25 @@ void RatchetClaw::updateDriverInput(bool enabled, bool intakeHeld, bool openHeld
     driverFrame_.store((request & ~flagsMask) | inputs);
 }
 
+bool RatchetClaw::consumeDriverCapture() {
+    const auto job = driverCaptureJob_.exchange(0);
+    return job != 0 && requested_.load() == job && robot::driverEnabled() &&
+           intaking() && intakeLimit() == IntakeLimit::CurrentWall && connected();
+}
+
+bool RatchetClaw::consumeAutonomousCapture() {
+    const auto job = autonomousCaptureJob_.exchange(0);
+    return job != 0 && requested_.load() == job && autonEnabled() &&
+           intaking() && intakeLimit() == IntakeLimit::CurrentWall && connected();
+}
+
+bool RatchetClaw::autonomousCaptureConfirmed() {
+    const auto job = requested_.load();
+    return (job & kindMask) == uint32_t(Request::Intake) && confirmedAutonomousIntakeJob_.load() == job &&
+           autonEnabled() && intaking() && intakeLimit() == IntakeLimit::CurrentWall &&
+           connected() && requested_.load() == job;
+}
+
 RatchetClaw::IntakeLimit RatchetClaw::checkIntakeCurrent(uint32_t now) {
     if (config_.intakeCurrentWallMa <= 0 || config_.intakeCurrentWallMa == PROS_ERR ||
         config_.intakeCurrentMaxGapMs == 0) return IntakeLimit::CurrentUnavailable;
@@ -82,7 +104,7 @@ RatchetClaw::IntakeLimit RatchetClaw::checkIntakeCurrent(uint32_t now) {
         return IntakeLimit::CurrentUnavailable;
     }
     intakeCurrentMa_.store(current);
-    // A lower draw at the reduced voltage must not send the claw back to 12 V.
+    // Keep one capture confirmation per intake attempt even if current falls.
     if (intakeLimit_.load() == IntakeLimit::CurrentWall) return IntakeLimit::CurrentWall;
     if (uint32_t(now - lastCurrentSample_) > config_.intakeCurrentMaxGapMs ||
         current < config_.intakeCurrentWallMa) currentWallSince_.reset();
@@ -118,7 +140,7 @@ void RatchetClaw::service() {
         if ((frame & ~flagsMask) == (job & ~flagsMask) && (frame & 8u)) {
             const bool fresh = uint32_t(pros::c::millis() - driverUpdated_.load()) <= 50;
             const bool enabled = fresh && (frame & 1u) && connected();
-            next = buttons_.update(previous, enabled, (frame & 2u) != 0, (frame & 4u) != 0);
+            next = buttons_.update(previous, enabled, (frame & 2u) != 0, (frame & 4u) != 0, now);
         }
     } else if ((kind == Request::Intake || kind == Request::Outtake) && autonEnabled() && connected()) {
         next = kind == Request::Intake ? Mode::Intaking : Mode::Opening;
@@ -128,18 +150,21 @@ void RatchetClaw::service() {
 
     if (next != previous) resetIntake(now);
     int voltage = 0;
+    bool capture = false;
     if (next == Mode::Opening && config_.openVoltageMv > 0 && config_.openVoltageMv <= 12000)
         voltage = -config_.openVoltageMv;
-    else if (next == Mode::Intaking) {
+    else if (next == Mode::Intaking && kind == Request::Intake && (job & overrideFlag)) {
+        // Current is diagnostic only for the explicit override; it can't trigger lift assist.
+        const int current = motor_->get_current_draw();
+        intakeCurrentMa_.store(current == PROS_ERR || current < 0 ? -1 : current);
+        intakeLimit_.store(IntakeLimit::None);
+        voltage = config_.intakeVoltageMv;
+    } else if (next == Mode::Intaking) {
+        const auto previousLimit = intakeLimit_.load();
         const auto limit = checkIntakeCurrent(now);
         intakeLimit_.store(limit);
-        if (limit == IntakeLimit::CurrentUnavailable) {
-            if (!driver) cancelThisJob();
-            motor_->set_brake_mode(pros::MotorBrake::hold);
-        } else {
-            const int retained = std::clamp(config_.retentionVoltageMv, 0, config_.intakeVoltageMv);
-            voltage = limit == IntakeLimit::CurrentWall ? retained : config_.intakeVoltageMv;
-        }
+        capture = previousLimit != IntakeLimit::CurrentWall && limit == IntakeLimit::CurrentWall;
+        voltage = config_.intakeVoltageMv;
     }
     // Recheck ownership right before a nonzero write. No other task writes P3.
     if (!voltage || requested_.load() != job || (driver ? !robot::driverEnabled() : !autonEnabled())) {
@@ -153,6 +178,11 @@ void RatchetClaw::service() {
         return;
     }
     mode_.store(next);
+    if (capture && driver) driverCaptureJob_.store(job);
+    else if (capture) {
+        confirmedAutonomousIntakeJob_.store(job);
+        autonomousCaptureJob_.store(job);
+    }
 }
 
 bool RatchetClaw::connected() {

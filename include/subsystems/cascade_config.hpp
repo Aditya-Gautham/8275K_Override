@@ -64,6 +64,10 @@ static_assert(0 < returnHomeConfig.downSpeedsIps[0] &&
 inline constexpr cascade_home::SwitchReturnConfig switchReturnConfig {
     .bottomIn = bottomHeightIn, .downMv = 11000, .seatMv = 8000, .seatMs = 200,
 };
+// Per-request switch return ceilings, in millivolts.
+inline constexpr int returnVoltage8V = 8000;
+inline constexpr int returnVoltage6V = 6000;
+inline constexpr int returnVoltage4V = 4000;
 // Archived switch LQR for host replay or future autonomous work. Driver B
 // uses switchReturnConfig; no competition routine calls this LQR.
 inline constexpr auto switchHomeConfig = [] {
@@ -98,6 +102,9 @@ inline constexpr auto autonomousRaiseConfig = [] {
 inline constexpr cascade_home::PidConfig autonomousLowerConfig = driverReturnPidBaseline;
 static_assert(autonomousLowerConfig.descentOnly && !autonomousLowerConfig.ascentOnly,
               "lowerToHeight must never command the lift upward");
+inline constexpr double intakeCarryHeightIn = 8; // Absolute height above floor.
+inline constexpr uint32_t intakeCarryDelayMs = 200; // After confirmed claw current/retention.
+inline constexpr uint32_t intakeCarryTimeoutMs = 1500;
 // Keep the characterization routine's upward transfer tuning independent of driver homing.
 inline constexpr cascade_home::PidConfig breakawayTransferConfig {
     .toleranceIn = 0.35,

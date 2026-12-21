@@ -1,7 +1,8 @@
+import {tapeLines} from './route-data.mjs';
 import * as THREE from 'three';
 import {shellData,goalRadius,goalProfile,pinProfile,cupProfile} from './field-geometry.mjs';
 
-const colors={red:0xc52d40,blue:0x008dca,yellow:0xe7d326,neutral:0x25292b};
+const colors={red:0xe3223d,blue:0x0085e5,yellow:0xfcc521,neutral:0x25292b};
 const mat=(color,options={})=>new THREE.MeshStandardMaterial({color,roughness:.65,...options});
 const add=(parent,geometry,material,x=0,y=0,z=0)=>{
   const m=new THREE.Mesh(geometry,material);m.position.set(x,y,z);parent.add(m);return m;
@@ -136,6 +137,13 @@ export function renderFloor(field){
 export function renderSurface(field){
   const root=new THREE.Group(),d=field.dimensions,half=d.inside/2,t=d.wallThickness;
   root.add(renderFloor(field));
+  // Flat tape is visual only. Offset from tile tops to avoid z-fighting.
+  for(const {x,y,u,v,color,width} of tapeLines(field)){
+    const tape=add(root,new THREE.PlaneGeometry(Math.hypot(u-x,v-y),width),
+      mat(color,{polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}),
+      (x+u)/2,(y+v)/2,.018);
+    tape.rotation.z=Math.atan2(v-y,u-x);
+  }
   const seams=[-half,-47.095,-23.545,0,23.545,47.095,half];
   // Metal or portable nominal envelope; ribs/fasteners are decorative stand-ins.
   const canvas=document.createElement('canvas');canvas.width=64;canvas.height=32;
@@ -144,7 +152,7 @@ export function renderSurface(field){
   for(let side=0;side<4;side++){
     const wall=new THREE.Group();wall.userData.wall=true;root.add(wall);wall.rotation.z=side*Math.PI/2;
     const y=-half-t/2;
-    box(wall,0,y,d.wallHeight/2,d.inside+t,t,d.wallHeight,mat(0xa5adb0,{transparent:true,opacity:.32,depthWrite:false}));
+    box(wall,0,y,d.wallHeight/2,d.inside+t,t,d.wallHeight,mat(0xa5adb0,{transparent:true,opacity:.19,depthWrite:false}));
     for(const z of [.2,d.wallHeight-.14])box(wall,0,y,z,d.inside+t,t+.16,.28,mat(0xa9b2b5,{metalness:.55}));
     for(const x of seams)box(wall,x,y,d.wallHeight/2,.45,t+.12,d.wallHeight,mat(0x9aa5aa));
     const strip=add(wall,new THREE.PlaneGeometry(d.inside,2),mat(0xffffff,{map:tex,side:THREE.DoubleSide}),0,-half+.025,d.wallHeight-1.12);strip.rotation.x=Math.PI/2;

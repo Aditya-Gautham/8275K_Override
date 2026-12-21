@@ -185,7 +185,7 @@ void outputs() {
         // Timed route actions run alongside the motion, never in driver.
         if (autoMode) serviceTimed(pros::millis());
         else clearTimed();
-        superstructure.claw().service();
+        superstructure.serviceClaw();
         bool driving = false;
         if (driverOwner.load() && !busy.load() && !handoffFault.load() && !autoMode &&
             !pros::competition::is_disabled() && pros::millis()-driverUpdated.load() <= 50) {

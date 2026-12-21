@@ -1,5 +1,6 @@
 // Simulator defaults only; never transform the autonomous source coordinates.
 export const defaultFieldRotation = preset => preset === 'skills' ? 90 : 0;
+export const defaultStartingPins = preset => preset === 'skills' ? 0 : 4;
 
 export function routineFieldPreset(routine) {
   if (['progSkills', 'skills'].includes(routine)) return 'skills';

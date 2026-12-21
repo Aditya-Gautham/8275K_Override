@@ -1,0 +1,25 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "8275K: Auton Simulator",
+      "type": "process",
+      "command": "python3",
+      "args": ["-u", "${workspaceFolder}/tools/driver_sim.py", "--auton"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": [],
+      "runOptions": {"instanceLimit": 2},
+      "presentation": {"reveal": "always", "panel": "dedicated", "showReuseMessage": false}
+    },
+    {
+      "label": "8275K: Driver Simulator",
+      "type": "process",
+      "command": "python3",
+      "args": ["-u", "${workspaceFolder}/tools/driver_sim.py"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": [],
+      "runOptions": {"instanceLimit": 2},
+      "presentation": {"reveal": "always", "panel": "dedicated", "showReuseMessage": false}
+    }
+  ]
+}

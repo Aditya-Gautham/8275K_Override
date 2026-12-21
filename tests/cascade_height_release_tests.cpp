@@ -248,6 +248,10 @@ void rejectLowerTarget() {
 
 void autonomousBottom(std::string_view scenario) {
     const bool seated = scenario == "auton_bottom_seated";
+    const bool sixVolts = scenario == "auton_bottom_six_volts";
+    const bool eightVolts = scenario == "auton_bottom_reduced_voltage";
+    const int downCommand = sixVolts ? -6000 : eightVolts ? -8000 : -11000;
+    const int seatCommand = sixVolts ? -6000 : -8000;
     boot(seated ? bottomHeightIn : 20);
     if (scenario == "auton_bottom_reject_driver") {
         fixture::autonomous = false;
@@ -278,10 +282,12 @@ void autonomousBottom(std::string_view scenario) {
         assertStopped();
         return;
     }
-    assert(returnToBottom(scenario == "auton_bottom_timeout" ? 100 : 5000));
+    if (sixVolts) assert(returnToBottom6V());
+    else if (eightVolts) assert(returnToBottom8V());
+    else assert(returnToBottom(scenario == "auton_bottom_timeout" ? 100 : 5000));
     tick();
     assert(status().autonomousReturningToBottom);
-    assertCommand(-11000);
+    assertCommand(downCommand);
     assertBrake(pros::MotorBrake::hold);
     if (scenario == "auton_bottom_timeout") {
         tick(99);
@@ -310,18 +316,28 @@ void autonomousBottom(std::string_view scenario) {
     } else {
         at(14, 50);
         at(8, 50);
+        assertCommand(downCommand);
         fixture::bottomInput = 1;
         at(bottomHeightIn, 50);
-        assertCommand(-8000);
+        assertCommand(seatCommand);
         fixture::bottomInput = 0; // Switch bounce cannot extend the seat pulse.
         tick(199);
-        assertCommand(-8000);
+        assertCommand(seatCommand);
         tick(1);
         assert(status().autonomousHeight.phase == Phase::Completed);
         assert(waitForHeight());
         assertBrake(pros::MotorBrake::hold);
     }
     assertStopped();
+    if (sixVolts || eightVolts) {
+        at(20, 50); // Allow the fake encoder to traverse 14 inches without a discontinuity.
+        assert(returnToBottom());
+        tick();
+        assertCommand(-11000); // The reduced limit belongs only to its own request.
+        stop();
+        tick();
+        assertStopped();
+    }
     assert(pros::adi::valveWrites.empty());
 }
 
@@ -392,6 +408,170 @@ void driverHomeButton() {
     tick();
     assert(!returnHomeActive());
     assertStopped();
+}
+
+void driverIntakeLift() {
+    boot(bottomHeightIn);
+    constexpr double captureHeightIn = 10;
+    const cascade_manual::DriverInputs neutral {true, false, false};
+    assert(!moveToHeightInDriver(captureHeightIn)); // Cannot start in autonomous.
+    fixture::autonomous = false;
+    fixture::driver = true;
+    updateDriverInputs(neutral);
+    assert(!moveToHeight(captureHeightIn)); // Match API remains autonomous-only.
+    assert(moveToHeightInDriver(captureHeightIn));
+    tick();
+    const int initial = status().driverHeight.commandMv;
+    assert(status().driverHeight.phase == Phase::Running && initial > 0 && initial < 12000);
+    assertMotorCommand(initial);
+    updateDriverInputs(neutral);
+    at(captureHeightIn, 30);
+    assert(status().driverHeight.phase == Phase::Completed);
+    assertStopped();
+    updateDriverInputs(neutral);
+    at(captureHeightIn + 1);
+    assert(moveToHeightInDriver(captureHeightIn));
+    tick();
+    assert(status().driverHeight.phase == Phase::WrongDirection);
+    assertStopped();
+
+    auto begin = [&] {
+        updateDriverInputs(neutral);
+        at(7, 30);
+        assert(moveToHeightInDriver(captureHeightIn));
+        tick();
+        assert(status().driverHeight.phase == Phase::Running);
+    };
+    begin();
+    updateDriverInputs({true, true, false});
+    tick();
+    assert(status().driverHeight.phase == Phase::Cancelled);
+    assertMotorCommand(12000); // L1 takes priority on the next sampler update.
+    updateDriverInputs(neutral);
+    tick();
+    assertStopped(); // No resume after manual takeover.
+
+    begin();
+    updateDriverInputs(neutral, true);
+    tick();
+    assert(status().driverHeight.phase == Phase::Cancelled);
+    assert(returnHomeActive() && !moveToHeightInDriver(captureHeightIn));
+    assertMotorCommand(-11000);
+    stop();
+    tick();
+
+    begin();
+    updateDriverInputs({false, false, false});
+    tick();
+    assert(status().driverHeight.phase == Phase::Cancelled);
+    assertStopped();
+    begin();
+    fixture::driver = false;
+    tick();
+    assertStopped();
+    assert(status().driverHeight.phase == Phase::Cancelled);
+    fixture::driver = true;
+    updateDriverInputs(neutral);
+    tick();
+    assertStopped();
+
+    begin();
+    for (unsigned tickCount = 0; tickCount < 150; ++tickCount) {
+        updateDriverInputs(neutral);
+        tick();
+    }
+    assert(status().driverHeight.phase == Phase::TimedOut);
+    assertStopped();
+
+    // Loss of the encoder reference is sticky until a real bottom reference
+    // is established again. Run this after the other cases.
+    begin();
+    fixture::rotationValid = false;
+    tick();
+    assert(status().driverHeight.phase == Phase::SensorFault);
+    assertStopped();
+    fixture::rotationValid = true;
+    updateDriverInputs(neutral);
+    tick();
+    assert(!status().encoder.referenceValid);
+    assertStopped();
+}
+
+void autonomousIntakeLift() {
+    fixture::opticalInstalled = true;
+    boot(bottomHeightIn);
+    assert(moveToCarryHeightInAutonomous(captureLiftGeneration()));
+    assertStopped(); // Public request only queues; the sampler owns output.
+    tick();
+    const auto assist = status().autonomousIntakeHeight;
+    assert(assist.active() && assist.commandMv > 0 && assist.commandMv < 12000);
+    assertMotorCommand(assist.commandMv);
+    assert(!heightMotionHealthy()); // Assist does not masquerade as a route lift job.
+    at(intakeCarryHeightIn, 30);
+    assert(status().autonomousIntakeHeight.phase == Phase::Completed);
+    assertStopped();
+    at(intakeCarryHeightIn + 1);
+    assert(moveToCarryHeightInAutonomous(captureLiftGeneration()));
+    tick();
+    assert(status().autonomousIntakeHeight.phase == Phase::WrongDirection);
+    assertStopped();
+
+    at(bottomHeightIn + 1, 30); // Still below the 8-inch carry target.
+    assert(moveToCarryHeightInAutonomous(captureLiftGeneration()));
+    assert(moveToHeight(20)); // Explicit request wins even before either is sampled.
+    assert(!moveToCarryHeightInAutonomous(captureLiftGeneration()));
+    tick();
+    assert(status().autonomousTargetIn == 20);
+    assert(!status().autonomousIntakeHeight.active());
+    assert(!moveToCarryHeightInAutonomous(captureLiftGeneration()));
+    stop();
+    tick();
+
+    assert(moveToCarryHeightInAutonomous(captureLiftGeneration()));
+    tick();
+    assert(status().autonomousIntakeHeight.active());
+    assert(returnToBottom());
+    tick();
+    assert(!status().autonomousIntakeHeight.active());
+    assert(status().autonomousReturningToBottom);
+    assertMotorCommand(-11000);
+    stop();
+    tick();
+
+    assert(moveToCarryHeightInAutonomous(captureLiftGeneration()));
+    tick();
+    assert(status().autonomousIntakeHeight.active());
+    fixture::opticalProximity = 151;
+    fixture::opticalHue = 55; // Never reaches target; preserve the alignment timeout.
+    bool togglePowered = false;
+    fixture::delayHook = [&] {
+        assert(!moveToCarryHeightInAutonomous(captureLiftGeneration()));
+        pump();
+        assert(!status().autonomousIntakeHeight.active());
+        assert(motors[0].voltage == 0 && motors[1].voltage == 0); // P20 only.
+        togglePowered |= motors[halfMotorIndex].voltage != 0;
+    };
+    const auto alignment = testToggle.alignToAlliance(200);
+    fixture::delayHook = {};
+    assert(alignment == robot::subsystems::ActiveToggle::Result::TimedOut);
+    assert(togglePowered);
+    tick();
+    assertStopped(); // No restart after optical ownership.
+
+    const auto old = captureLiftGeneration();
+    assert(moveToCarryHeightInAutonomous(old));
+    stop();
+    assert(!moveToCarryHeightInAutonomous(old));
+    tick();
+    assertStopped();
+    assert(moveToCarryHeightInAutonomous(captureLiftGeneration()));
+    tick();
+    assert(status().autonomousIntakeHeight.active());
+    fixture::autonomous = false;
+    tick();
+    assertStopped();
+    fixture::driver = true;
+    assert(!moveToCarryHeightInAutonomous(captureLiftGeneration()));
 }
 
 void driverHomeFault(bool missingRotation) {
@@ -782,6 +962,8 @@ int main(int argc, char** argv) {
     else if (scenario == "reject_lower_target") rejectLowerTarget();
     else if (scenario.starts_with("auton_bottom_")) autonomousBottom(scenario);
     else if (scenario == "driver_b_home") driverHomeButton();
+    else if (scenario == "driver_intake_lift") driverIntakeLift();
+    else if (scenario == "auton_intake_lift") autonomousIntakeLift();
     else if (scenario == "driver_b_home_rotation_fault") driverHomeFault(true);
     else if (scenario == "driver_b_home_motor_fault") driverHomeFault(false);
     else if (scenario.starts_with("driver_switch_")) driverSwitch(scenario);

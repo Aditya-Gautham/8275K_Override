@@ -39,6 +39,7 @@ void cancelRoutine(); // clear supervisor ownership when an enabled callback end
 // match autons
 void elims();
 void soloAWP();
+void soloAWP2();
 void leftQual();
 void rightQual();
 

@@ -5,7 +5,7 @@ export const evidence = {
   cad: 'https://link.vex.com/docs/26-27/v5rc/field-cad',
   cadStatus: 'Official link located; download blocked on this workstation. No CAD mesh imported.',
   drawingOrigin: 'Bottom-left inside wall. Subtract 70.205 in from X/Y once.',
-  placement: 'Dimensioned goal/pin anchors. Cluster cup orientations/stacking are inferred stand-ins.',
+  placement: 'Standing combos use a cup below a pin. Only the middle of each wall trio carries a pin. Nesting and horizontal cluster orientations are approximate.',
   geometry: 'Dimension-based reconstruction: rounded-square goals, hollow ribbed cups, two-ended pins, framed loaders and toggle bars. Fine molded details/contact remain approximations.',
   dynamics: 'Mass, friction, restitution, lift rate and grip dynamics are assumed, not measured.',
   skills: 'Same anchors; neutral-goal preloaded pins removed. Loader feed is supplied by the simulator interaction mode, not the base field inventory.',
@@ -18,6 +18,8 @@ export const dimensions = {
   pinHeight: 6.5, pinFlangeDiameter: 3.16, pinEndDiameter: 1.4, pinShoulderDiameter: 2.35,
   cupHeight: 6.48, cupEndDiameter: 3.16, cupWaistDiameter: 2.32,
   cupWall: .09, // ASSUMPTION: wall thickness not dimensioned in drawing.
+  // The cup rim supports the underside of the pin's center flange.
+  comboPitch: 6.48/2 + .16,
   loaderDepth: 3.74, loaderWidth: 4.02, loaderOpening: 3.39,
   loaderHeight: 14.37, loaderExtendedHeight: 22.97, loaderExitHeight: 3.25,
   toggleLength: 25.99, toggleSectionHeight: 2.03, toggleAxisHeight: 13.20, toggleTopAboveAxis: 1.19,
@@ -71,27 +73,33 @@ export function makeField(preset='match',rotationDeg=0,perimeter='metal') {
     return {dimensions:fieldDimensions,evidence,perimeter,rotationDeg:0,goals:[{...goals[0],id:'SANDBOX',x:0,y:24}],
       objects:[{id:'TEST-PIN',kind:'pin',x:0,y:0,z:3.27,color:'red',heading:0,tilt:0,evidence:'test fixture'}],loaders:[],toggles:[]};
   }
-  // Standing pins shown at the diamond/tile intersections in ScoringObjectLocations.
+  // SideView.png shows a cup under each upright pin, including the center
+  // of each wall trio. Give both pieces permanent identities at field setup.
+  const standing=(group,pinId,cupId,[x,y],color)=>{
+    const base=dimensions.cupHeight/2+.01;
+    add('cup',cupId,x,y,base,'neutral',{comboGroup:group});
+    add('pin',pinId,x,y,base+dimensions.comboPitch,color,{comboGroup:group});
+  };
   [[23.11,23.11,'yellow'],[46.66,46.66,'yellow'],[93.75,93.75,'yellow'],[117.3,117.3,'yellow'],
    [46.66,70.205,'red'],[70.205,46.66,'red'],[70.205,93.75,'blue'],[93.75,70.205,'blue']]
-    .forEach(([x,y,color],i)=>{const p=coord(x,y);add('pin',`PIN-${i+1}`,...p,3.27,color);});
-  // End-wall clusters: exact dimensioned pin center + two surrounding cups.
+    .forEach(([x,y,color],i)=>standing(`UPRIGHT-${i+1}`,`PIN-${i+1}`,`CUP-${i+1}`,coord(x,y),color));
+  // The two empty side cups are not partners for the center pin.
   [[46.66,1.58,'x'],[93.75,1.58,'x'],[46.66,138.83,'x'],[93.75,138.83,'x'],
    [1.58,46.66,'y'],[1.58,93.75,'y'],[138.83,46.66,'y'],[138.83,93.75,'y']]
     .forEach(([x,y,axis],i)=>{
-      const p=coord(x,y),comboGroup=`WALL-${i+1}`;
-      add('pin',`WALL-PIN-${i+1}`,...p,3.27,'yellow',{comboGroup});
+      const p=coord(x,y);
+      standing(`WALL-${i+1}`,`WALL-PIN-${i+1}`,`WALL-CUP-${i+1}-0`,p,'yellow');
       for(const sign of [-1,1]) add('cup',`WALL-CUP-${i+1}-${sign}`,p[0]+(axis==='x'?sign*3.16:0),p[1]+(axis==='y'?sign*3.16:0),3.25,'neutral',
-        {comboGroup,evidence:'inferred cup stand-in around dimensioned pin; verify stack/orientation'});
+        {besideGroup:`WALL-${i+1}`,evidence:'Empty side cup beside the upright wall combo'});
     });
   // Four cross clusters: published hub coordinates, inferred radial pin bodies.
   [[23.11,117.3],[46.66,93.75],[93.75,46.66],[117.3,23.11]].forEach(([x,y],i)=>{
-    const p=coord(x,y),comboGroup=`CROSS-${i+1}`;
-    add('cup',`CROSS-CUP-${i+1}`,...p,3.25,'neutral',{comboGroup,evidence:'inferred hub cup'});
+    const p=coord(x,y);
+    add('cup',`CROSS-CUP-${i+1}`,...p,3.25,'neutral',{evidence:'inferred hub cup'});
     for(let j=0;j<4;j++) {
       const a=j*Math.PI/2;
       add('pin',`CROSS-PIN-${i+1}-${j}`,p[0]+5.3*Math.sin(a),p[1]+5.3*Math.cos(a),1.6,
-        j%2?'red':'blue',{comboGroup,heading:j*90,tilt:90,evidence:'photo-inferred lying orientation/radial spacing'});
+        j%2?'red':'blue',{heading:j*90,tilt:90,evidence:'photo-inferred lying orientation/radial spacing'});
     }
   });
   if(preset==='match') goals.filter(g=>g.color==='neutral').forEach(g=>

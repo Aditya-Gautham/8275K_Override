@@ -219,8 +219,11 @@ class DriveBringupTests(unittest.TestCase):
         source = (ROOT / "src/main.cpp").read_text()
         self.assertNotIn("E_CONTROLLER_DIGITAL_DOWN", source)
         self.assertNotIn("homeWasActive", source)
-        self.assertNotIn("returnHomeActive()", source)
         driver = source[source.index("void opcontrol() {"):]
+        # A B return can suppress the new lift assist, never the claw input.
+        carry_gate = driver.index("const bool carryAllowed")
+        self.assertNotIn("returnHomeActive()", driver[:carry_gate])
+        self.assertIn("!cascade_bringup::returnHomeActive()", driver[carry_gate:])
         self.assertNotIn("clawToggled", driver)
         self.assertNotIn("manualClaw.open()", driver)
         self.assertIn("driver_controls::HomeButton home;", driver)

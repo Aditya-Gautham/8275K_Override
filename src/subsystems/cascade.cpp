@@ -1,8 +1,10 @@
 #include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
 #include "subsystems/active_toggle.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <optional>
 
 #include "pros/adi.hpp"
 #include "pros/device.hpp"
@@ -28,6 +30,18 @@ pros::Mutex mutex;
 pros::Mutex heightRequestMutex; // Protect only request copies/phase publication, never lift travel.
 cascade_manual::Controller control(initialReversals);
 cascade_home::SwitchReturnController returnHome(switchReturnConfig);
+cascade_home::PidController driverHeight(autonomousRaiseConfig);
+struct DriverHeightRequest { unsigned epoch; float targetIn; };
+std::optional<DriverHeightRequest> pendingDriverHeight; // guarded by heightRequestMutex
+// A fixed carry target needs only a generation token, not the height mutex.
+std::atomic<unsigned> pendingAutonomousIntake{0};
+constexpr auto intakeHeightConfig = [] {
+    auto config = autonomousRaiseConfig;
+    config.targetHeightIn = intakeCarryHeightIn;
+    config.timeoutMs = intakeCarryTimeoutMs;
+    return config;
+}();
+cascade_home::PidController autonomousIntakeHeight(intakeHeightConfig);
 cascade_home::PidController autonomousHeight(autonomousRaiseConfig);
 cascade_home::SwitchReturnController autonomousReturn(switchReturnConfig);
 // Estimated ceiling inside the characterized mid-travel band, not a physical end stop.
@@ -134,16 +148,22 @@ void sample() {
         observedEpoch = epoch;
         manualHalfOnly = false;
         autonomousHeight.cancel(); autonomousReturn.cancel(); returnHome.cancel(); control.stop();
+        driverHeight.cancel();
+        autonomousIntakeHeight.cancel();
         breakaway.cancel();
         diagnostics.autonomousHeight = autonomousLiftState();
         diagnostics.returnHome = returnHome.state();
     }
     bool request = false;
+    std::optional<DriverHeightRequest> driverHeightRequest;
+    const auto autonomousIntakeRequest = pendingAutonomousIntake.exchange(0);
     const bool wasActive = autonomousHeight.state().active() || autonomousReturn.state().active() ||
                            breakaway.state().active();
     // A new target may arrive while the old controller runs. Copy the complete
     // target/timeout/voltage snapshot together; never wait in the sampler.
     if (heightRequestMutex.take(0)) {
+        driverHeightRequest = pendingDriverHeight;
+        pendingDriverHeight.reset();
         request = heightPending.exchange(false);
         if (request) {
             activeHeightEpoch = requestedHeightEpoch.load();
@@ -160,7 +180,9 @@ void sample() {
             autonomousHeight = cascade_home::PidController(config);
 
             auto bottomConfig = switchReturnConfig;
-            bottomConfig.timeoutMs = requestedTimeout.load();
+            bottomConfig.timeoutMs = config.timeoutMs;
+            bottomConfig.downMv = std::min(bottomConfig.downMv, config.maxVoltageMv);
+            bottomConfig.seatMv = std::min(bottomConfig.seatMv, config.maxVoltageMv);
             autonomousReturn = cascade_home::SwitchReturnController(bottomConfig);
             diagnostics.autonomousReturningToBottom = activeKind == HeightKind::ReturnToBottom;
             diagnostics.autonomousTargetIn = diagnostics.autonomousReturningToBottom ? bottomHeightIn : config.targetHeightIn;
@@ -171,6 +193,7 @@ void sample() {
     }
     bool toggleAllowed = false;
     if (request || wasActive) {
+        driverHeight.cancel();
         manualHalfOnly = false;
         const bool enabled = heightEnabled(activeKind) && activeHeightEpoch == heightEpoch.load();
         if (activeKind == HeightKind::Breakaway) {
@@ -209,10 +232,22 @@ void sample() {
         for (const bool online : connected) homeFeedback.heightValid &= online;
         const bool homeRequest = homeRequested.exchange(false);
         const bool homeWasActive = returnHome.state().active();
+        const bool driverHeightWasActive = driverHeight.state().active();
         returnHome.update(input.timestampMs, gated.enabled, gated.positive || gated.negative,
                           homeRequest, homeFeedback, diagnostics.bottomContact);
+        const bool heightAllowed = !DRIVER_SETUP_ALIGNMENT && gated.enabled && !gated.positive && !gated.negative &&
+                                   !homeRequest && !homeWasActive && !returnHome.state().active();
+        const bool startDriverHeight = heightAllowed && !driverHeightWasActive &&
+                                       driverHeightRequest && driverHeightRequest->epoch == token;
+        if (startDriverHeight) {
+            auto config = intakeHeightConfig;
+            config.targetHeightIn = std::max(bottomHeightIn, double(driverHeightRequest->targetIn));
+            driverHeight = cascade_home::PidController(config);
+        }
+        driverHeight.update(input.timestampMs, heightAllowed, false, startDriverHeight, homeFeedback);
         control.update(gated);
         if (returnHome.state().active()) control.setVoltage(returnHome.state().commandMv);
+        else if (driverHeight.state().active()) control.setVoltage(driverHeight.state().commandMv);
         if (!gated.enabled || !gated.negative) {
             manualHalfOnly = false;
         } else if (diagnostics.bottomContact == cascade_home::BottomContact::Pressed) {
@@ -220,7 +255,7 @@ void sample() {
         }
         if (token != heightEpoch.load() || !robot::driverEnabled()) {
             manualHalfOnly = false;
-            returnHome.cancel(); control.stop();
+            returnHome.cancel(); driverHeight.cancel(); control.stop();
         }
         diagnostics.returnHome = returnHome.state(); diagnostics.control = control.state();
         // Keep P4/P19 stopped for the rest of this L2 hold once H is pressed.
@@ -231,12 +266,36 @@ void sample() {
         toggleAllowed = !DRIVER_SETUP_ALIGNMENT && gated.enabled && robot::driverEnabled() &&
                         token == heightEpoch.load() &&
                         !gated.positive && !gated.negative && !homeRequest && !homeWasActive &&
-                        !returnHome.state().active() && connected[halfMotorIndex];
+                        !returnHome.state().active() && !startDriverHeight && !driverHeightWasActive &&
+                        !driverHeight.state().active() && connected[halfMotorIndex];
     }
+    diagnostics.driverHeight = driverHeight.state();
     // P20 is shared. Toggle contributes only when the lift is not driving;
     // the cascade sampler applies reversals and remains the only motor writer.
     auto toggle = activeToggle->update(toggleAllowed, request || wasActive, connected[halfMotorIndex]);
     activeToggle->validateOutput(toggle);
+    // The assist is deliberately outside the explicit height-job state:
+    // route waits still observe their own job, and an optical job can preempt
+    // the assist without losing its cascade generation or shared motor.
+    const auto intakeAllowed = [&] {
+        return autonomousEnabled() && !robot::driverEnabled() && epoch == heightEpoch.load() &&
+               !request && !wasActive && !heightPending.load() &&
+               !toggle.autonToken && !activeToggle->autonomousAlignmentActive();
+    };
+    const bool startIntakeLift = autonomousIntakeRequest != 0 && autonomousIntakeRequest == epoch;
+    if (!intakeAllowed()) {
+        autonomousIntakeHeight.cancel();
+    } else if (startIntakeLift || autonomousIntakeHeight.state().active()) {
+        auto feedback = diagnostics.encoder;
+        for (const bool online : connected) feedback.heightValid &= online;
+        autonomousIntakeHeight.update(input.timestampMs, true, false, startIntakeLift, feedback);
+        if (!intakeAllowed()) autonomousIntakeHeight.cancel();
+        if (autonomousIntakeHeight.state().active()) {
+            control.setVoltage(autonomousIntakeHeight.state().commandMv);
+            diagnostics.control = control.state();
+        }
+    }
+    diagnostics.autonomousIntakeHeight = autonomousIntakeHeight.state();
     const bool useToggle = toggle.voltageMv &&
         diagnostics.control.commandMv[0] == 0 && diagnostics.control.commandMv[1] == 0 &&
         diagnostics.control.commandMv[halfMotorIndex] == 0;
@@ -360,6 +419,38 @@ void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnH
     manualEpoch.store(token); manualUpdated.store(pros::millis());
     if (returnHomeRequest && enabled) homeRequested.store(true);
 }
+
+bool moveToHeightInDriver(double floorHeightIn) {
+    const auto target = static_cast<float>(floorHeightIn);
+    const auto epoch = heightEpoch.load();
+    const auto allowed = [&] {
+        return !DRIVER_SETUP_ALIGNMENT && robot::driverEnabled() && heightEpoch.load() == epoch &&
+               manualEpoch.load() == epoch && manualEnabled.load() &&
+               uint32_t(pros::millis() - manualUpdated.load()) <= 50 &&
+               !manualUp.load() && !manualDown.load() && !homeRequested.load() && !homeActive.load();
+    };
+    if (!std::isfinite(target) || !allowed() || !heightRequestMutex.take(10)) return false;
+    const bool accepted = allowed(); // Mode or generation can change while publishing.
+    if (accepted) pendingDriverHeight = DriverHeightRequest{epoch, target};
+    heightRequestMutex.give();
+    return accepted;
+}
+
+unsigned captureLiftGeneration() { return heightEpoch.load(); }
+
+bool canMoveToCarryHeightInAutonomous(unsigned captureGeneration) {
+    return captureGeneration != 0 && autonomousEnabled() && !robot::driverEnabled() &&
+           heightEpoch.load() == captureGeneration && activeToggle && !activeToggle->autonomousAlignmentActive() &&
+           !heightPending.load() && !(requestedHeightEpoch.load() == captureGeneration &&
+                                      heightPhase.load() == cascade_home::Phase::Running);
+}
+
+bool moveToCarryHeightInAutonomous(unsigned captureGeneration) {
+    if (!canMoveToCarryHeightInAutonomous(captureGeneration)) return false;
+    pendingAutonomousIntake.store(captureGeneration);
+    return canMoveToCarryHeightInAutonomous(captureGeneration); // The sampler also checks before output.
+}
+
 bool returnHomeActive() { return homeActive.load(); }
 
 namespace {
@@ -431,6 +522,18 @@ bool moveToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptions op
 
 bool returnToBottom(uint32_t timeoutMs) {
     return startHeightRequest(bottomHeightIn, timeoutMs, 0, 12000, HeightKind::ReturnToBottom);
+}
+
+bool returnToBottom8V(uint32_t timeoutMs) {
+    return startHeightRequest(bottomHeightIn, timeoutMs, 0, returnVoltage8V, HeightKind::ReturnToBottom);
+}
+
+bool returnToBottom6V(uint32_t timeoutMs) {
+    return startHeightRequest(bottomHeightIn, timeoutMs, 0, returnVoltage6V, HeightKind::ReturnToBottom);
+}
+
+bool returnToBottom4V(uint32_t timeoutMs) {
+    return startHeightRequest(bottomHeightIn, timeoutMs, 0, returnVoltage4V, HeightKind::ReturnToBottom);
 }
 
 bool lowerToHeight(double floorHeightIn, uint32_t timeoutMs, HeightMoveOptions options) {

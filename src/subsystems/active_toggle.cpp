@@ -122,6 +122,11 @@ ActiveToggle::Status ActiveToggle::status() const {
     return snapshot;
 }
 
+bool ActiveToggle::autonomousAlignmentActive() const {
+    const auto job = job_.load();
+    return job != 0 && job == record(job >> 4, Result::Running);
+}
+
 ActiveToggle::Result ActiveToggle::alignToAlliance(uint32_t timeoutMs) {
     if (timeoutMs == 0 || timeoutMs > 10000) return Result::InvalidTimeout;
     if (!autonEnabled()) return Result::Cancelled;

@@ -10,6 +10,7 @@ class Superstructure {
   public:
     void initialize();
     void stop();
+    void serviceClaw(); // Persistent output task only.
     subsystems::ActiveToggle& activeToggle() { return activeToggle_; }
     subsystems::RatchetClaw& claw() { return claw_; }
 

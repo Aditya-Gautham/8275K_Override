@@ -79,8 +79,13 @@ class HostTests(unittest.TestCase):
         self.assertNotIn('#include "main.h"', code)
 
     def test_options(self):
+        self.assertEqual(validate({})['gripOffsetZ'],-2.75)
+        self.assertEqual(validate({'gripOffsetZ':0})['gripOffsetZ'],0)
         self.assertEqual(validate({})['interactionMode'],'nearest-combo')
         self.assertEqual(validate({})['firstGoalStartingPins'],4)
+        self.assertEqual(validate({'preset':'match'})['firstGoalStartingPins'],4)
+        self.assertEqual(validate({'preset':'skills'})['firstGoalStartingPins'],0)
+        self.assertEqual(validate({'preset':'skills','firstGoalStartingPins':2})['firstGoalStartingPins'],2)
         self.assertEqual(validate({})['preload'],'none')
         self.assertEqual(validate({})['fieldRotationDeg'],0)
         self.assertEqual(validate({})['firstGoalId'],'R-W')
@@ -108,6 +113,27 @@ class HostTests(unittest.TestCase):
         self.assertTrue(all(e['t']==0 for e in calls))
         self.assertTrue(trace['config']['initialClawClosed'])
         self.assertFalse(trace['frames'][0]['clawClosed'])
+
+    def test_intake_retry_restarts_simulated_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'retry.cpp'
+            source.write_text('''void retryIntake() {
+                superstructure.claw().intake();
+                pros::delay(160);
+                if (!superstructure.claw().autonomousCaptureConfirmed()) return;
+                superstructure.claw().intake();
+                if (superstructure.claw().autonomousCaptureConfirmed()) return;
+                pros::delay(150);
+                if (superstructure.claw().autonomousCaptureConfirmed()) return;
+                pros::delay(10);
+                if (!superstructure.claw().autonomousCaptureConfirmed()) return;
+                superstructure.claw().stop();
+            }''', encoding='utf-8')
+            trace = execute(source, 'retryIntake', trace_only=True)
+        self.assertTrue(trace['complete'], trace['events'])
+        confirmations = [e['t'] for e in trace['events'] if e['type'] == 'claw-current']
+        self.assertEqual(confirmations, [160, 320])
+        self.assertTrue(any(e['type'] == 'claw-stop' for e in trace['events']))
 
     def test_motion_and_lift_concurrency(self):
         trace=execute(SOURCE,'sequenceTest',{'routeOffsetY':0},trace_only=True)

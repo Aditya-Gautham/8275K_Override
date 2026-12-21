@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDriverInput,bindDriverControls} from '../web/driver-input.mjs';
+import {createDriverModel} from '../web/driver-model.mjs';
+
+test('pointer and keyboard share normalized axes without lifting each other',()=>{
+  const input=createDriverInput();
+  input.press('KeyW','KeyW');input.press(123,'KeyW');
+  input.press('KeyD','KeyD');input.release(123);
+  assert.equal(input.read().throttle,1);
+  assert.equal(input.read().turn,1);
+  input.press('ShiftLeft','ShiftLeft');
+  assert.ok(input.read().throttle>0 && input.read().throttle<1);
+  input.press(124,'KeyS');
+  assert.equal(input.read().throttle,0);
+  input.clear();
+  assert.deepEqual(input.read(),createDriverInput().read());
+});
+
+test('keyup, pointer capture loss, focus loss, hiding, and leaving clear controls',t=>{
+  const win=new EventTarget(), doc=new EventTarget();
+  const key=new EventTarget();
+  key.dataset={key:'KeyC'};key.setPointerCapture=()=>{};
+  const openKey=new EventTarget();openKey.dataset={key:'KeyO'};openKey.setPointerCapture=()=>{};
+  const upKey=new EventTarget();upKey.dataset={key:'ArrowUp'};upKey.setPointerCapture=()=>{};
+  doc.querySelectorAll=()=>[key,openKey,upKey];doc.getElementById=()=>new EventTarget();
+  globalThis.window=win;globalThis.document=doc;
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  const model=createDriverModel(),input=createDriverInput();
+  const change=fn=>{fn();model.step(input.read(),0);};
+  const stop=()=>{input.clear();model.stop();};
+  const detach=bindDriverControls({input,change,stop,reset:()=>model.reset()});
+  const emit=(target,type,attrs={})=>target.dispatchEvent(Object.assign(new Event(type),attrs));
+  const press=code=>emit(win,'keydown',{code});
+  const open=model.state.jawAngle;
+  press('KeyC');emit(win,'keyup',{code:'KeyC'});
+  assert.equal(model.state.jawTarget,0);
+  emit(win,'blur');assert.equal(model.state.jawTarget,open);
+  emit(win,'keydown',{code:'KeyC',repeat:true});assert.equal(model.state.jawTarget,open);
+  press('ArrowUp');assert.equal(model.state.liftMv,12000);
+  emit(win,'keyup',{code:'ArrowUp'});assert.equal(model.state.liftMv,0);
+  emit(upKey,'pointerdown',{button:0,pointerId:3});assert.equal(model.state.liftMv,12000);
+  emit(upKey,'lostpointercapture',{pointerId:3});assert.equal(model.state.liftMv,0);
+  press('KeyC');doc.hidden=true;emit(doc,'visibilitychange');
+  assert.equal(model.state.jawTarget,open);
+  press('KeyC');press('Space');assert.equal(model.state.jawTarget,open);
+  emit(key,'pointerdown',{button:0,pointerId:4});emit(key,'pointerup',{pointerId:4});
+  model.step(input.read(),.2);assert.equal(model.state.jawAngle,0);
+  press('KeyO');emit(win,'keyup',{code:'KeyO'});
+  assert.equal(model.state.jawTarget,open);
+  detach();press('KeyC');assert.equal(model.state.jawTarget,open);
+});
