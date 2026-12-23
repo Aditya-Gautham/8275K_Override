@@ -255,11 +255,21 @@ void testDriveStraight(lemlib::Chassis& c) {
         assert(fixture::outputs.size()==3);
         for(unsigned i=1;i<fixture::outputs.size();++i)
             assert(std::fabs((fixture::outputs[i].left+fixture::outputs[i].right)/2)<=6.001f);
-        // Pure sideways travel must not accumulate forward progress and enable
-        // the deceleration clamp prematurely (24*4 would otherwise cap at96).
+        // Pure sideways travel at fixed forward progress must produce the
+        // same commands as no travel, regardless of the configured gains.
+        fixture::reset();
+        c.driveStraight(24*direction,100,{},false);
+        const auto stationary = fixture::outputs;
+        assert(fixture::outcome==Exit::TimedOut && stationary.size()==10);
+        assert(stationary.back().left*direction>0 && stationary.back().right*direction>0);
         fixture::reset(); fixture::poseAt=[](unsigned) {fixture::position={100,0,0};};
         c.driveStraight(24*direction,100,{},false);
-        assert(fixture::peakLinear>98.f && fixture::peakLinear<99.f);
+        assert(fixture::outcome==Exit::TimedOut && fixture::outputs.size()==stationary.size());
+        for(unsigned i=0;i<stationary.size();++i) {
+            assert(std::fabs(fixture::outputs[i].left-stationary[i].left)<epsilon);
+            assert(std::fabs(fixture::outputs[i].right-stationary[i].right)<epsilon);
+            assert(std::fabs(fixture::outputs[i].error-stationary[i].error)<epsilon);
+        }
     }
     // Zero distance cannot spin or translate; no-op still leaves the motion owner free.
     fixture::reset(); fixture::position={3,4,37}; c.driveStraight(0,500,{},false);

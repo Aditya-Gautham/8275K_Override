@@ -9,15 +9,16 @@ ROOT = Path(__file__).resolve().parents[1]
 class ProgramIdentityTests(unittest.TestCase):
     def test_download_name_and_slot(self):
         settings = json.loads((ROOT / "project.pros").read_text())["py/state"]
-        self.assertEqual(settings["project_name"], "jiawp")
-        self.assertEqual(settings["upload_options"]["description"], "jiaswp")
-        self.assertEqual(settings["upload_options"]["slot"], 2)
+        self.assertEqual(settings["project_name"], "Prog Skills")
+        self.assertEqual(settings["upload_options"]["slot"], 1)
         self.assertEqual(settings["upload_options"]["after"], "screen")
+        config = (ROOT / "include/robot/competition.hpp").read_text()
+        self.assertIn('COMP_AUTON = "Prog Skills";', config)
 
-    def test_read_only_team_labels(self):
+    def test_team_number_on_auton_selector(self):
         ui = (ROOT / "src/robot/screen_ui.cpp").read_text()
-        self.assertIn('COL_DIM, "8275K");', ui)
-        self.assertIn('"8275K | Claw H cmd: %s (B)"', ui)
+        select = ui.split("void drawSelect() {", 1)[1].split("void touchSelect(", 1)[0]
+        self.assertRegex(select, r'label\([^;]*, "8275K"\);')
         self.assertNotIn("3177B", ui)
 
 

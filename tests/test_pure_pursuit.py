@@ -16,10 +16,11 @@ class PurePursuitTests(unittest.TestCase):
         data = (ROOT/'static/pure_pursuit_benchmark.txt').read_bytes()
         info = importer.inspect_path(data)
         self.assertEqual(info['start'], (-53, -60.5))
-        self.assertEqual(info['endpoint'], (0, -60.5))
-        self.assertEqual(info['points'], 100)
-        self.assertEqual(info['stop_index'], 97)
-        self.assertIn(b'2.928, -80.285, 0', data)  # Lookahead only, not endpoint.
+        self.assertEqual(info['endpoint'], (-2, -62.5))
+        self.assertEqual(info['points'], 81)
+        self.assertEqual(info['stop_index'], 78)
+        last = data.split(b'endData', 1)[0].splitlines()[-1]
+        self.assertEqual(tuple(map(float, last.split(b','))), (4.769, -81.32, 0))
 
     def test_actual_controller_safety_and_geometry(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -45,8 +46,9 @@ class PurePursuitTests(unittest.TestCase):
         self.assertIn('requestMotionStartBounded()', source)
         route = (ROOT/'src/autons.cpp').read_text().split('void purePursuitBenchmark()',1)[1].split('\n}',1)[0]
         self.assertIn('startPose(-53, -60.5, 90)',route)
-        self.assertIn('chassis.turnToPoint(-52.554, -59.605, 2000, {.forwards = true})',route)
-        self.assertIn('chassis.follow(pure_pursuit_benchmark_txt, 6, 4000, true)',route)
+        turn = route.index('chassis.turnToHeading(45, 1250);')
+        follow = route.index('chassis.follow(pure_pursuit_benchmark_txt, 15, 4000, true);')
+        self.assertLess(turn, follow)
         self.assertNotRegex(route, r'(?:cascade\.|superstructure\.cascade\(\))')
         self.assertNotIn('manualClaw.',route)
 

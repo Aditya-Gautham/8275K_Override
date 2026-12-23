@@ -1,4 +1,4 @@
-"""Skills-frame import checks; no pose reset or robot movement."""
+"""Validate the retained Skills-frame path without executing the retired route."""
 import importlib.util
 from pathlib import Path
 import re
@@ -15,8 +15,9 @@ def samples(path):
 
 class SkillsPursuitTests(unittest.TestCase):
     def test_all_points_rotate_and_translate_without_changing_speed(self):
-        # Retain the supplied Jerry export independently of the standalone benchmark.
-        original=samples(ROOT/'tests/fixtures/prog_skills_jerry10.txt')
+        # The retained Skills asset is the checked-in benchmark export in the
+        # Skills frame, not the older Jerry 10 fixture.
+        original=samples(ROOT/'static/pure_pursuit_benchmark.txt')
         shifted=samples(ROOT/'static/prog_skills_pursuit.txt')
         self.assertEqual(len(original),len(shifted))
         for (x,y,speed),(sx,sy,sspeed) in zip(original,shifted):
@@ -29,10 +30,10 @@ class SkillsPursuitTests(unittest.TestCase):
     def test_start_endpoint_and_ghost_preserved(self):
         info=importer.inspect_path((ROOT/'static/prog_skills_pursuit.txt').read_bytes())
         self.assertEqual(info['start'],(60.5,-5))
-        self.assertEqual(info['endpoint'],(60.5,48))
-        self.assertEqual(info['stop_index'],80)
-        self.assertEqual(info['points'],83)
-        self.assertEqual(samples(ROOT/'static/prog_skills_pursuit.txt')[-1],(80.086,52.048,0))
+        self.assertEqual(info['endpoint'],(62.5,46))
+        self.assertEqual(info['stop_index'],78)
+        self.assertEqual(info['points'],81)
+        self.assertEqual(samples(ROOT/'static/prog_skills_pursuit.txt')[-1],(81.32,52.769,0))
 
     def test_pursuit_asset_remains_available_but_not_run_in_five_pin_skills(self):
         source=(ROOT/'src/autons.cpp').read_text()
