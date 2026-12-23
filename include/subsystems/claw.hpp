@@ -3,74 +3,60 @@
 #include <atomic>
 #include <cstdint>
 #include <optional>
-#include "pros/adi.hpp"
+#include "pros/motors.hpp"
+#include "pros/rotation.hpp"
+#include "subsystems/claw_config.hpp"
 
 namespace robot::subsystems {
-enum class ClawPosition { Open, Closed };
-struct ClawConfig {
-    std::uint8_t port = 'H';
-    bool closedValue = false; // Observed plumbing: false = closed, true = open.
-    bool enabled = true; // False: no valve device, output task, or controls.
-};
-
-// Sole owner of the claw valve. Position is commanded, not physically measured.
-// Firmware instances outlive the persistent output task started by initialize().
+// Sole P3/P2 owner. The persistent output task owns all runtime motor writes.
 class Claw {
   public:
-    explicit Claw(ClawConfig config = {});
-    Claw(const Claw&) = delete;
-    Claw& operator=(const Claw&) = delete;
-    void initialize(); // once per run; mode transitions do not reopen the claw
-    void open();
-    void close();
-    void toggle();
-    // Scheduled open/close: fires `delayMs` after the call, in parallel with the
-    // drive motion the route is blocked in. Write it BEFORE the motion:
-    //     manualClaw.openIn(350);                 // opens 350 ms after the move starts
-    //     chassis.moveToPoint(22, -1, 650, {...});
-    // One pending command at a time (a new call replaces it). The autonomous
-    // output task calls service() every 5 ms; driver entry and routine
-    // start/end cancel anything pending, so nothing fires late into driver.
-    void openIn(std::uint32_t delayMs);
-    void closeIn(std::uint32_t delayMs);
-    void cancelScheduled();
-    bool scheduledPending() const;
-    bool service(std::uint32_t nowMs); // fires a due scheduled command; true when it fired
-    ClawPosition position() const;
-    bool enabled() const { return config_.enabled; }
-    void beginDriverControl(bool bHeld); // consume any button held on driver entry
-    void beginAutonomousControl(); // Release driver ownership; keep the valve command.
-    // Returns true only when this enabled-driver press toggled the valve.
-    bool updateDriverInput(bool enabled, bool bHeld);
-
-    // Opt-in, request-scoped autonomous release. Normal commands/B never wait
-    // on this feature: they supersede its ticket, even for the same position.
-    std::uint32_t armAutomaticRelease();
-    bool automaticReleaseCurrent(std::uint32_t ticket) const;
-    bool openAutomaticRelease(std::uint32_t ticket);
-    bool automaticReleaseQueued(std::uint32_t ticket) const;
-    bool automaticReleaseApplied(std::uint32_t ticket) const; // Valve command serviced, not piston arrival.
-    void cancelAutomaticRelease(std::uint32_t ticket);
-    void cancelAutomaticRelease();
-    void serviceOutput(); // Sole runtime valve writer; called explicitly by host tests.
+    enum class PositionState { Idle, Closing, Opening, OpenHold, Centering,
+                               CenterSettling, CenterHold, SensorFault, Timeout, MotorFault };
+    static constexpr int invalidAngleCdeg = 36000;
+    explicit Claw(ClawConfig config = {}) : config_(config), pid_(config.pid) {}
+    void initialize();
+    // Nonblocking, enabled-autonomous only. True means the command was
+    // accepted, not that the jaws moved or a pin was captured.
+    bool open(); // Same action as R2.
+    bool close(ClawCloseOptions options = {}); // Continuous, current-limited grip; no angle target.
+    bool matchload(); // Same jaw-only action as R1's matchload; does not lower the lift.
+    void beginDriverControl(bool closeHeld, bool openHeld);
+    void updateDriverInput(bool enabled, bool closeHeld, bool openHeld);
+    void stop();
+    void service(bool driverHomeContact = false); // Persistent output task only.
+    bool closing() const { return positionState() == PositionState::Closing; } // Not pin detection.
+    uint32_t closeTripToken() const; // Zero until a valid current trip on this close attempt.
+    PositionState positionState() const { return positionState_.load(); }
+    int angleCdeg() const { return angleCdeg_.load(); } // Absolute sensor angle, 0–35999, or invalidAngleCdeg.
+    bool connected();
 
   private:
-    void command(ClawPosition position);
-    bool callerOwnsCommands() const;
-    static void outputTask(void* context);
-    static constexpr std::uint32_t openBit = 1, armedBit = 2, automaticBit = 4,
-                                   previousOpenBit = 8, bHeldBit = 16, flagMask = 31;
-    static std::uint32_t nextRevision(std::uint32_t value);
+    enum class Request : uint32_t { Stop, Driver, Close, Open, Matchload };
+    static constexpr uint32_t kindMask = 7, flagsMask = 31;
+    static constexpr uint32_t initialR1Held = 8, initialR2Held = 16; // Driver requests only.
+    static constexpr uint32_t skipLiftAssist = 8; // Close requests only.
+    static uint32_t nextRequest(uint32_t previous, Request kind, uint32_t flags = 0);
+    bool publishAutonomous(Request kind, uint32_t flags = 0);
+    bool ensureHoldMode();
+    bool brake();
     ClawConfig config_;
-    std::optional<pros::adi::DigitalOut> valve_;
-    // Position and ticket revision publish together without a callback-held lock.
-    std::atomic<std::uint32_t> intent_ {32};
-    std::atomic<std::uint32_t> appliedAutomaticIntent_ {0};
-    std::atomic<void*> driverTask_ {nullptr}; // Reject late writes from an old autonomous task.
-    std::atomic<int> scheduled_ {0}; // 0 none, 1 open, 2 close
-    std::atomic<std::uint32_t> scheduledDelayMs_ {0};
-    std::atomic<std::uint32_t> scheduledDueMs_ {0}; // 0 = not stamped yet (stamped on first service)
-    std::atomic<bool> initialized_ {false};
-    ClawPosition appliedPosition_ = ClawPosition::Closed; // Output-task-owned.
+    claw_pid::Controller pid_;
+    std::optional<pros::Motor> motor_; // No device setup before initialize().
+    std::optional<pros::Rotation> rotation_;
+    std::atomic<PositionState> positionState_ {PositionState::Idle};
+    std::atomic<int> angleCdeg_ {invalidAngleCdeg};
+    // Upper bits identify the request; driver payloads from old control
+    // sessions cannot be consumed by a new one.
+    std::atomic<uint32_t> requested_ {0}, driverFrame_ {0}, driverUpdated_ {0};
+    std::atomic<uint32_t> trippedRequest_ {0}, activeTrip_ {0};
+    uint32_t seenRequest_ = 0;
+    bool needsBrake_ = true;
+    bool holdConfigured_ = false;
+    // Owned by service(), not the competition callbacks.
+    uint32_t tripSequence_ = 0;
+    Request driverGoal_ = Request::Stop;
+    bool r1WasHeld_ = true, r2WasHeld_ = true;
+    bool targetFinished_ = false, aborted_ = false;
 };
 } // namespace robot::subsystems

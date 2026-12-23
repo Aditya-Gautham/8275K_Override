@@ -10,13 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 class CascadeVoltageLimitsTests(unittest.TestCase):
     def test_real_request_functions(self):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
-        gate = adapter[adapter.index("bool heightEnabled("):
-                       adapter.index("cascade_home::State breakawayHeightState()")]
-        publish = adapter[adapter.index("namespace {\nbool startHeightRequest("):
-                          adapter.index("bool runBreakawayTest()")]
-        calls = adapter[adapter.index("bool moveToHeight("):
-                        adapter.index("bool heightMotionHealthy()")]
-        request = gate + publish + calls
+        gate = adapter[adapter.index("bool Cascade::heightEnabled("):
+                       adapter.index("cascade_home::State Cascade::breakawayHeightState()")]
+        publish = adapter[adapter.index("bool Cascade::startHeightRequest("):
+                          adapter.index("bool Cascade::runBreakawayTest()")]
+        calls = adapter[adapter.index("bool Cascade::moveToHeight("):
+                        adapter.index("bool Cascade::heightMotionHealthy()")]
+        request = (gate + publish + calls).replace("Cascade::", "").replace("robot::autonomousEnabled()", "autonomousEnabled()")
         harness = (ROOT / "tests/cascade_voltage_request_tests.cpp").read_text()
         source = harness.replace("// ACTUAL_REQUEST_IMPLEMENTATION", request)
         with tempfile.TemporaryDirectory(prefix="8275k-voltage-test-") as directory:
@@ -28,19 +28,20 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
 
     def test_sampler_owned_limits(self):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
-        sample = adapter[adapter.index("void sample()"):adapter.index("void sampleTask()")]
+        sample = adapter[adapter.index("void Cascade::sample()"):adapter.index("void Cascade::sampleTask()")]
         self.assertIn("config.minVoltageMv = requestedMinVoltageMv.load()", sample)
         self.assertIn("config.maxVoltageMv = requestedMaxVoltageMv.load()", sample)
-        publish = adapter[adapter.index("bool startHeightRequest("):adapter.index("} // namespace", adapter.index("bool startHeightRequest("))]
+        publish = adapter[adapter.index("bool Cascade::startHeightRequest("):adapter.index("bool Cascade::runBreakawayTest()")]
         for field in ("requestedMinVoltageMv.store", "requestedMaxVoltageMv.store"):
             self.assertLess(publish.index(field), publish.index("heightPending.store(true)"))
-        health = adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("bool waitForHeight()")]
+        health = adapter[adapter.index("bool Cascade::heightMotionHealthy()"):adapter.index("bool Cascade::waitForHeight()")]
         self.assertNotIn("heightStartRejected", health) # Rejected attempts cannot poison an accepted request.
-        self.assertIn("cascade_home::SwitchReturnController returnHome(switchReturnConfig)", adapter)
+        self.assertIn("cascade_home::SwitchReturnController returnHome{cascade_config::switchReturnConfig}",
+                      (ROOT / "include/subsystems/cascade.hpp").read_text())
 
     def test_replaced_waiter_cannot_cancel_new_request(self):
         adapter = (ROOT / "src/subsystems/cascade.cpp").read_text()
-        actual = adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("void stop()")]
+        actual = adapter[adapter.index("bool Cascade::heightMotionHealthy()"):adapter.index("void Cascade::stop()")]
         source = r'''
         #include <atomic>
         #include <cassert>
@@ -51,7 +52,8 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
             uint32_t millis() { return 100; }
             void delay(unsigned ms) { assert(ms == 10); duringDelay(); }
         }
-        namespace cascade_bringup {
+        namespace fixture {
+            using namespace robot::subsystems::cascade_config;
             bool enabled = true;
             bool autonomousEnabled() { return enabled; }
             std::atomic<unsigned> heightEpoch{1}, requestedHeightEpoch{1};
@@ -61,7 +63,7 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
             // ACTUAL_WAITER
         }
         int main() {
-            using namespace cascade_bringup;
+            using namespace fixture;
             // Replacement while the old caller waits: leave the new job intact.
             pros::duringDelay = [] { ++heightEpoch; requestedHeightEpoch = heightEpoch.load(); heightPending = true; };
             assert(!waitForHeight());
@@ -84,7 +86,7 @@ class CascadeVoltageLimitsTests(unittest.TestCase):
             assert(!waitForHeight());
             assert(heightEpoch == requestedHeightEpoch + 1);
         }
-        '''.replace("// ACTUAL_WAITER", actual)
+        '''.replace("// ACTUAL_WAITER", actual.replace("Cascade::", "").replace("robot::autonomousEnabled()", "autonomousEnabled()").replace("heightMotionHealthy() const", "heightMotionHealthy()"))
         with tempfile.TemporaryDirectory(prefix="8275k-lift-wait-test-") as directory:
             executable = Path(directory) / "wait-test"
             subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",

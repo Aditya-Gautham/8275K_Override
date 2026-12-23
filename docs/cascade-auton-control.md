@@ -4,10 +4,11 @@ The P6 encoder-to-height calibration still estimates height above the floor.
 The PID controls upward motion; it does not estimate height.
 
 ```cpp
-cascade_bringup::moveToHeight(18);          // Upward PID, nonblocking.
-cascade_bringup::waitForHeight();          // Wait for completion when required.
+auto& cascade = superstructure.cascade();
+cascade.moveToHeight(18);          // Upward PID, nonblocking.
+cascade.waitForHeight();          // Wait for completion when required.
 
-cascade_bringup::returnToBottom();        // Nonblocking; can overlap with drive.
+cascade.returnToBottom();        // Nonblocking; can overlap with drive.
 ```
 
 - The raise uses P = 2500 mV/in, I = 0, D = 120
@@ -18,6 +19,6 @@ cascade_bringup::returnToBottom();        // Nonblocking; can overlap with drive
   pressed, then 8 V down for 200 ms and HOLD. If already seated, it skips all
   powered motion. The default timeout is 5 s, and sensor faults stop the
   request. It does not command the claw.
-- Existing route behavior was not changed. Convert only steps that actually
-  intend to reach bottom to the new return call. Intermediate lower targets
-  need their own design; don't substitute a bottom return for them.
+- Use `lowerToHeight()` for an intermediate descent. The `returnToBottom8V()`,
+  `returnToBottom6V()`, and `returnToBottom4V()` variants cap both phases of
+  that one bottom return. Other moves keep their configured limits.

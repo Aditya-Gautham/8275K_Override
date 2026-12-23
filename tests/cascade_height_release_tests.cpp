@@ -52,7 +52,8 @@ struct Device {
     }
 };
 struct Motor {
-    Motor(int, MotorGears) {}
+    inline static std::array<Motor*,22> ports{};
+    Motor(int port, MotorGears) { ports.at(port) = this; }
     MotorBrake mode = MotorBrake::hold, modeAtOutput = MotorBrake::invalid;
     int voltage = 0;
     unsigned modeReads = 0, modeWrites = 0;
@@ -104,10 +105,15 @@ inline void delay(std::uint32_t milliseconds) {
     if (fixture::delayHook) fixture::delayHook();
 }
 struct Task {
-    Task(void (*)(), const char*) {} // The harness explicitly drives each tick.
-    static void delay_until(std::uint32_t* previous, std::uint32_t period) {
-        *previous += period;
+    static inline void (*sampler)(void*) = nullptr;
+    static inline void* context = nullptr;
+    Task(void (*sample)(void*), void* owner, const char*) { sampler = sample; context = owner; }
+    struct EndOfTick {};
+    static void tick() {
+        assert(sampler);
+        try { sampler(context); } catch (const EndOfTick&) {}
     }
+    static void delay_until(std::uint32_t*, std::uint32_t) { throw EndOfTick{}; }
 };
 }
 
@@ -125,12 +131,15 @@ void append(const Sample& sample) { fixture::lastSample = sample; }
 #include "cascade_adapter_under_test.inc"
 
 namespace {
-using namespace cascade_bringup;
+using namespace robot::subsystems::cascade_config;
+using robot::subsystems::Cascade;
+Cascade cascade;
 using cascade_home::Phase;
 robot::subsystems::ActiveToggle testToggle;
+pros::Motor& motor(unsigned i) { return *pros::Motor::ports.at(motorPorts.at(i)); }
 
 void pump() {
-    cascade_bringup::sample();
+    pros::Task::tick();
 }
 void tick(std::uint32_t elapsed = 10) {
     pros::c::nowMs += elapsed;
@@ -155,114 +164,118 @@ void at(double height, std::uint32_t elapsed = 10) {
 }
 void boot(double height = 20) {
     pros::c::nowMs = 1000;
-    initialize(testToggle);
+    cascade.initialize(testToggle);
     tick(); // The adapter resets P6 first, then references its next sample.
-    assert(status().encoder.referenceValid);
+    assert(cascade.status().encoder.referenceValid);
     at(height, 50); // Stay below the real estimator's discontinuity limit.
-    assert(status().encoder.heightValid);
-    assert(std::fabs(status().encoder.heightIn - height) < 0.001);
+    assert(cascade.status().encoder.heightValid);
+    assert(std::fabs(cascade.status().encoder.heightIn - height) < 0.001);
     assert(fixture::rotationResets == 1);
     pros::adi::valveWrites.clear();
-    for (auto& motor : cascade_bringup::motors) motor.outputs.clear();
+    for (unsigned i = 0; i < 3; ++i) motor(i).outputs.clear();
 }
 void assertMotorCommand(int logicalVoltage) {
-    const auto state = status();
+    const auto state = cascade.status();
     for (unsigned i = 0; i < 3; ++i) {
         const int expected = initialReversals[i] ? -logicalVoltage : logicalVoltage;
         assert(state.control.commandMv[i] == expected);
-        assert(cascade_bringup::motors[i].voltage == expected);
+        assert(motor(i).voltage == expected);
     }
 }
 void assertHalfMotorDown() {
     const std::array<int, 3> expected {0, 0, 12000}; // P20 reverses the logical down command.
-    assert(status().control.commandMv == expected);
+    assert(cascade.status().control.commandMv == expected);
     assert(fixture::lastSample.commandMv == expected);
     assert(fixture::lastSample.logicalCommandMv == -12000);
-    for (unsigned i = 0; i < 3; ++i) assert(motors[i].voltage == expected[i]);
+    for (unsigned i = 0; i < 3; ++i) assert(motor(i).voltage == expected[i]);
 }
 void assertCommand(int logicalVoltage) {
-    assert(status().autonomousHeight.commandMv == logicalVoltage);
+    assert(cascade.status().autonomousHeight.commandMv == logicalVoltage);
     assertMotorCommand(logicalVoltage);
 }
 void assertStopped() {
-    for (const auto& motor : cascade_bringup::motors) assert(motor.voltage == 0);
+    for (unsigned i = 0; i < 3; ++i) assert(motor(i).voltage == 0);
 }
 void assertBrake(pros::MotorBrake mode) {
-    for (const auto& motor : motors) assert(motor.mode == mode && motor.modeAtOutput == mode);
+    for (unsigned i = 0; i < 3; ++i) assert(motor(i).mode == mode && motor(i).modeAtOutput == mode);
 }
 void pidRaise() {
     boot(19);
-    assert(moveToHeight(20));
+    assert(cascade.moveToHeight(20));
     tick();
     assertCommand(2500); // 1-in error at 2500 mV/in, with zero starting velocity.
     at(19.2, 20);
-    const int slowed = status().autonomousHeight.commandMv;
+    const int slowed = cascade.status().autonomousHeight.commandMv;
     assert(slowed >= 0 && slowed < 2500); // Damping cannot reverse the lift.
     assertMotorCommand(slowed);
     at(19.8);
     assertStopped();
-    assert(waitForHeight() && status().autonomousHeight.phase == Phase::Completed);
+    assert(cascade.waitForHeight() && cascade.status().autonomousHeight.phase == Phase::Completed);
     assertBrake(pros::MotorBrake::hold);
 }
 
 void raiseOptions() {
     boot();
-    assert(moveToHeight(30, 1500, {.minVoltage = 2, .maxVoltage = 6}));
+    assert(cascade.moveToHeight(30, 1500, {.minVoltage = 2, .maxVoltage = 6}));
     tick();
     assertCommand(6000);
-    assert(!moveToHeight(30, 1500, {.minVoltage = 6, .maxVoltage = 2}));
-    assert(!returnToBottom(0)); // Invalid requests preserve the accepted raise.
+    assert(!cascade.moveToHeight(30, 1500, {.minVoltage = 6, .maxVoltage = 2}));
+    assert(!cascade.returnToBottom(0)); // Invalid requests preserve the accepted raise.
     tick();
     assertCommand(6000);
-    assert(moveToHeight(20.75, 1500, {.minVoltage = 2, .maxVoltage = 6}));
+    assert(cascade.moveToHeight(20.75, 1500, {.minVoltage = 2, .maxVoltage = 6}));
     tick();
     assertCommand(2000);
-    assert(moveToHeight(30, 1500, {.maxVoltage = 9}));
+    assert(cascade.moveToHeight(30, 1500, {.maxVoltage = 9}));
     tick();
     assertCommand(9000);
-    assert(moveToHeight(21, 1500, {.maxVoltage = 9})); // A ceiling doesn't force constant voltage.
+    assert(cascade.moveToHeight(21, 1500, {.maxVoltage = 9})); // A ceiling doesn't force constant voltage.
     tick();
     assertCommand(2500);
-    assert(moveToHeight(31));
+    assert(cascade.moveToHeight(31));
     tick();
     assertCommand(12000);
-    assert(moveToHeight(21, 1500, {.maxVoltage = 0}));
+    assert(cascade.moveToHeight(21, 1500, {.maxVoltage = 0}));
     tick();
     assertCommand(0);
-    assert(status().autonomousHeight.active());
+    assert(cascade.status().autonomousHeight.active());
 }
 
 void rejectLowerTarget() {
     boot();
-    assert(moveToHeight(15));
+    assert(cascade.moveToHeight(15));
     tick();
-    assert(status().autonomousHeight.phase == Phase::WrongDirection);
+    assert(cascade.status().autonomousHeight.phase == Phase::WrongDirection);
     assertStopped();
-    assert(!waitForHeight());
-    assert(moveToHeight(3)); // Targets below bottom are still clamped, never driven down.
+    assert(!cascade.waitForHeight());
+    assert(cascade.moveToHeight(3)); // Targets below bottom are still clamped, never driven down.
     tick();
-    assert(status().autonomousTargetIn == bottomHeightIn);
-    assert(status().autonomousHeight.phase == Phase::WrongDirection);
+    assert(cascade.status().autonomousTargetIn == bottomHeightIn);
+    assert(cascade.status().autonomousHeight.phase == Phase::WrongDirection);
     assertStopped();
 }
 
 void autonomousBottom(std::string_view scenario) {
     const bool seated = scenario == "auton_bottom_seated";
+    const bool sixVolts = scenario == "auton_bottom_six_volts";
+    const bool eightVolts = scenario == "auton_bottom_reduced_voltage";
+    const int downCommand = sixVolts ? -6000 : eightVolts ? -8000 : -11000;
+    const int seatCommand = sixVolts ? -6000 : -8000;
     boot(seated ? bottomHeightIn : 20);
     if (scenario == "auton_bottom_reject_driver") {
         fixture::autonomous = false;
         fixture::driver = true;
-        assert(!returnToBottom());
+        assert(!cascade.returnToBottom());
         tick();
         assertStopped();
         return;
     }
     if (seated) {
         fixture::bottomInput = 1;
-        assert(returnToBottom());
+        assert(cascade.returnToBottom());
         tick();
         assertStopped();
-        assert(waitForHeight());
+        assert(cascade.waitForHeight());
         return;
     }
     if (scenario == "auton_bottom_wait") {
@@ -273,55 +286,67 @@ void autonomousBottom(std::string_view scenario) {
             if (samples == 8) fixture::bottomInput = 1;
             pump();
         };
-        assert(returnToBottom() && waitForHeight());
-        assert(samples == 28 && status().autonomousHeight.phase == Phase::Completed);
+        assert(cascade.returnToBottom() && cascade.waitForHeight());
+        assert(samples == 28 && cascade.status().autonomousHeight.phase == Phase::Completed);
         assertStopped();
         return;
     }
-    assert(returnToBottom(scenario == "auton_bottom_timeout" ? 100 : 5000));
+    if (sixVolts) assert(cascade.returnToBottom6V());
+    else if (eightVolts) assert(cascade.returnToBottom8V());
+    else assert(cascade.returnToBottom(scenario == "auton_bottom_timeout" ? 100 : 5000));
     tick();
-    assert(status().autonomousReturningToBottom);
-    assertCommand(-11000);
+    assert(cascade.status().autonomousReturningToBottom);
+    assertCommand(downCommand);
     assertBrake(pros::MotorBrake::hold);
     if (scenario == "auton_bottom_timeout") {
         tick(99);
         assertCommand(-11000);
         tick(1);
-        assert(status().autonomousHeight.phase == Phase::TimedOut);
+        assert(cascade.status().autonomousHeight.phase == Phase::TimedOut);
     } else if (scenario == "auton_bottom_switch_fault") {
         fixture::bottomInput = PROS_ERR;
         tick();
-        assert(status().autonomousHeight.phase == Phase::BottomSwitchFault);
+        assert(cascade.status().autonomousHeight.phase == Phase::BottomSwitchFault);
     } else if (scenario == "auton_bottom_motor_fault") {
         fixture::missingMotorPort = motorPorts[0];
         tick();
-        assert(status().autonomousHeight.phase == Phase::SensorFault);
+        assert(cascade.status().autonomousHeight.phase == Phase::SensorFault);
     } else if (scenario == "auton_bottom_disable") {
         fixture::autonomous = false;
         tick();
-        assert(status().autonomousHeight.phase == Phase::Cancelled);
+        assert(cascade.status().autonomousHeight.phase == Phase::Cancelled);
     } else if (scenario == "auton_bottom_replacement") {
-        assert(moveToHeight(27));
+        assert(cascade.moveToHeight(27));
         tick();
         assertCommand(12000);
-        assert(!status().autonomousReturningToBottom);
-        stop();
+        assert(!cascade.status().autonomousReturningToBottom);
+        cascade.stop();
         tick();
     } else {
         at(14, 50);
         at(8, 50);
+        assertCommand(downCommand);
         fixture::bottomInput = 1;
         at(bottomHeightIn, 50);
-        assertCommand(-8000);
+        assertCommand(seatCommand);
         fixture::bottomInput = 0; // Switch bounce cannot extend the seat pulse.
         tick(199);
-        assertCommand(-8000);
+        assertCommand(seatCommand);
         tick(1);
-        assert(status().autonomousHeight.phase == Phase::Completed);
-        assert(waitForHeight());
+        assert(cascade.status().autonomousHeight.phase == Phase::Completed);
+        assert(cascade.waitForHeight());
         assertBrake(pros::MotorBrake::hold);
     }
     assertStopped();
+    if (sixVolts || eightVolts) {
+        at(20, 50); // Allow the fake encoder to traverse 14 inches without a discontinuity.
+        assert(cascade.returnToBottom());
+        tick();
+        assertCommand(-11000); // The reduced limit belongs only to its own request.
+        cascade.stop();
+        tick();
+        assertStopped();
+    }
     assert(pros::adi::valveWrites.empty());
 }
 
@@ -329,83 +354,258 @@ void driverHomeButton() {
     boot(15);
     fixture::autonomous = false;
     fixture::driver = true;
-    updateDriverInputs({true, false, false}, true);
+    cascade.updateDriverInputs({true, false, false}, true);
     tick();
-    assert(returnHomeActive());
-    assert(status().returnHome.commandMv == -11000);
+    assert(cascade.returnHomeActive());
+    assert(cascade.status().returnHome.commandMv == -11000);
     assertMotorCommand(-11000);
     assertBrake(pros::MotorBrake::hold);
     assert(fixture::lastSample.driverHome == Phase::Running);
     assert(fixture::lastSample.logicalCommandMv == -11000);
-    updateDriverInputs({true, false, false});
+    assert(!cascade.consumeDriverHomeContact());
+    cascade.updateDriverInputs({true, false, false});
     at(8, 30);
-    updateDriverInputs({true, false, false});
+    cascade.updateDriverInputs({true, false, false});
     fixture::rotationPosition = 20000; // +200°, inside the old false-bottom plateau.
     tick();
-    assert(returnHomeActive());
+    assert(cascade.returnHomeActive());
     assertMotorCommand(-11000);
-    updateDriverInputs({true, false, false});
+    cascade.updateDriverInputs({true, false, false});
     fixture::rotationPosition = 4000; // +40° was inside the previous band; now it is outside.
     tick();
-    assert(returnHomeActive());
-    updateDriverInputs({true, false, false});
+    assert(cascade.returnHomeActive());
+    cascade.updateDriverInputs({true, false, false});
     at(bottomHeightIn + 0.2);
-    assert(returnHomeActive()); // The old encoder stop band is no longer completion.
+    assert(cascade.returnHomeActive()); // The old encoder stop band is no longer completion.
     assertMotorCommand(-11000); // No taper when approaching the switch.
-    assert(status().bottomContact == cascade_home::BottomContact::Open);
+    assert(cascade.status().bottomContact == cascade_home::BottomContact::Open);
+    assert(!cascade.consumeDriverHomeContact()); // Encoder alone cannot trigger the claw.
     fixture::bottomInput = 1;
     tick();
-    assert(returnHomeActive());
+    assert(cascade.returnHomeActive());
     assertMotorCommand(-8000);
     assert(fixture::lastSample.logicalCommandMv == -8000);
     assert(fixture::lastSample.bottomContact == cascade_home::BottomContact::Pressed);
+    assert(cascade.consumeDriverHomeContact()); // First valid press, before seating finishes.
+    assert(!cascade.consumeDriverHomeContact()); // Exactly once.
     for (int i = 1; i <= 19; ++i) {
         fixture::bottomInput = i == 5 ? 0 : 1; // Open/reclose cannot shift the deadline.
-        updateDriverInputs({true, false, false});
+        cascade.updateDriverInputs({true, false, false});
         tick();
         assertMotorCommand(-8000);
+        assert(!cascade.consumeDriverHomeContact()); // Bounce cannot generate another request.
     }
     tick(9);
     assertMotorCommand(-8000); // Still on 199 ms after first contact.
     tick(1);
-    assert(!returnHomeActive());
-    assert(status().returnHome.phase == Phase::Completed);
+    assert(!cascade.returnHomeActive());
+    assert(cascade.status().returnHome.phase == Phase::Completed);
+    assert(!cascade.consumeDriverHomeContact());
     assert(fixture::lastSample.driverHome == Phase::Completed);
     assert(fixture::lastSample.bottomContact == cascade_home::BottomContact::Pressed);
     assertStopped();
     assertBrake(pros::MotorBrake::hold);
     assert(pros::adi::valveWrites.empty());
+    cascade.updateDriverInputs({true, false, false}, true);
+    tick();
+    assertStopped();
+    assert(cascade.consumeDriverHomeContact()); // A fresh B press still requests matchload without driving the lift.
+    assert(!cascade.consumeDriverHomeContact());
     fixture::bottomInput = 0; // Bounce/release cannot restart a latched stop.
     at(8);
     assertStopped(); // Rebound after completion does not restart the motion.
-    updateDriverInputs({true, false, false}, true);
+    cascade.updateDriverInputs({true, false, false}, true);
     tick();
-    assert(returnHomeActive());
-    updateDriverInputs({true, true, false});
+    assert(cascade.returnHomeActive());
+    cascade.updateDriverInputs({true, true, false});
     tick();
-    assert(status().returnHome.phase == Phase::Cancelled);
+    assert(cascade.status().returnHome.phase == Phase::Cancelled);
     assertMotorCommand(cascade_manual::driverVoltageMv);
-    updateDriverInputs({true, false, false}, true);
+    cascade.updateDriverInputs({true, false, false}, true);
     tick();
-    assert(returnHomeActive());
+    assert(cascade.returnHomeActive());
     fixture::driver = false;
     tick();
-    assert(!returnHomeActive());
+    assert(!cascade.returnHomeActive());
     assertStopped();
+}
+
+void driverIntakeLift() {
+    boot(bottomHeightIn);
+    constexpr double captureHeightIn = 10;
+    const cascade_manual::DriverInputs neutral {true, false, false};
+    assert(!cascade.moveToHeightInDriver(captureHeightIn)); // Cannot start in autonomous.
+    fixture::autonomous = false;
+    fixture::driver = true;
+    cascade.updateDriverInputs(neutral);
+    assert(!cascade.moveToHeight(captureHeightIn)); // Match API remains autonomous-only.
+    assert(cascade.moveToHeightInDriver(captureHeightIn));
+    tick();
+    const int initial = cascade.status().driverHeight.commandMv;
+    assert(cascade.status().driverHeight.phase == Phase::Running && initial > 0 && initial < 12000);
+    assertMotorCommand(initial);
+    cascade.updateDriverInputs(neutral);
+    at(captureHeightIn, 30);
+    assert(cascade.status().driverHeight.phase == Phase::Completed);
+    assertStopped();
+    cascade.updateDriverInputs(neutral);
+    at(captureHeightIn + 1);
+    assert(cascade.moveToHeightInDriver(captureHeightIn));
+    tick();
+    assert(cascade.status().driverHeight.phase == Phase::WrongDirection);
+    assertStopped();
+
+    auto begin = [&] {
+        cascade.updateDriverInputs(neutral);
+        at(7, 30);
+        assert(cascade.moveToHeightInDriver(captureHeightIn));
+        tick();
+        assert(cascade.status().driverHeight.phase == Phase::Running);
+    };
+    begin();
+    cascade.updateDriverInputs({true, true, false});
+    tick();
+    assert(cascade.status().driverHeight.phase == Phase::Cancelled);
+    assertMotorCommand(12000); // L1 takes priority on the next sampler update.
+    cascade.updateDriverInputs(neutral);
+    tick();
+    assertStopped(); // No resume after manual takeover.
+
+    begin();
+    cascade.updateDriverInputs(neutral, true);
+    tick();
+    assert(cascade.status().driverHeight.phase == Phase::Cancelled);
+    assert(cascade.returnHomeActive() && !cascade.moveToHeightInDriver(captureHeightIn));
+    assertMotorCommand(-11000);
+    cascade.stop();
+    tick();
+
+    begin();
+    cascade.updateDriverInputs({false, false, false});
+    tick();
+    assert(cascade.status().driverHeight.phase == Phase::Cancelled);
+    assertStopped();
+    begin();
+    fixture::driver = false;
+    tick();
+    assertStopped();
+    assert(cascade.status().driverHeight.phase == Phase::Cancelled);
+    fixture::driver = true;
+    cascade.updateDriverInputs(neutral);
+    tick();
+    assertStopped();
+
+    begin();
+    for (unsigned tickCount = 0; tickCount < 150; ++tickCount) {
+        cascade.updateDriverInputs(neutral);
+        tick();
+    }
+    assert(cascade.status().driverHeight.phase == Phase::TimedOut);
+    assertStopped();
+
+    // Loss of the encoder reference is sticky until a real bottom reference
+    // is established again. Run this after the other cases.
+    begin();
+    fixture::rotationValid = false;
+    tick();
+    assert(cascade.status().driverHeight.phase == Phase::SensorFault);
+    assertStopped();
+    fixture::rotationValid = true;
+    cascade.updateDriverInputs(neutral);
+    tick();
+    assert(!cascade.status().encoder.referenceValid);
+    assertStopped();
+}
+
+void autonomousIntakeLift() {
+    fixture::opticalInstalled = true;
+    boot(bottomHeightIn);
+    assert(cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
+    assertStopped(); // Public request only queues; the sampler owns output.
+    tick();
+    const auto assist = cascade.status().autonomousIntakeHeight;
+    assert(assist.active() && assist.commandMv > 0 && assist.commandMv < 12000);
+    assertMotorCommand(assist.commandMv);
+    assert(!cascade.heightMotionHealthy()); // Assist does not masquerade as a route lift job.
+    at(intakeCarryHeightIn, 30);
+    assert(cascade.status().autonomousIntakeHeight.phase == Phase::Completed);
+    assertStopped();
+    at(intakeCarryHeightIn + 1);
+    assert(cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
+    tick();
+    assert(cascade.status().autonomousIntakeHeight.phase == Phase::WrongDirection);
+    assertStopped();
+
+    at(bottomHeightIn + 1, 30); // Still below the 8-inch carry target.
+    assert(cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
+    assert(cascade.moveToHeight(20)); // Explicit request wins even before either is sampled.
+    assert(!cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
+    tick();
+    assert(cascade.status().autonomousTargetIn == 20);
+    assert(!cascade.status().autonomousIntakeHeight.active());
+    assert(!cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
+    cascade.stop();
+    tick();
+
+    assert(cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
+    tick();
+    assert(cascade.status().autonomousIntakeHeight.active());
+    assert(cascade.returnToBottom());
+    tick();
+    assert(!cascade.status().autonomousIntakeHeight.active());
+    assert(cascade.status().autonomousReturningToBottom);
+    assertMotorCommand(-11000);
+    cascade.stop();
+    tick();
+
+    assert(cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
+    tick();
+    assert(cascade.status().autonomousIntakeHeight.active());
+    fixture::opticalProximity = 151;
+    fixture::opticalHue = 55; // Never reaches target; preserve the alignment timeout.
+    bool togglePowered = false;
+    fixture::delayHook = [&] {
+        assert(!cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
+        pump();
+        assert(!cascade.status().autonomousIntakeHeight.active());
+        assert(motor(0).voltage == 0 && motor(1).voltage == 0); // P20 only.
+        togglePowered |= motor(halfMotorIndex).voltage != 0;
+    };
+    const auto alignment = testToggle.alignToAlliance(200);
+    fixture::delayHook = {};
+    assert(alignment == robot::subsystems::ActiveToggle::Result::TimedOut);
+    assert(togglePowered);
+    tick();
+    assertStopped(); // No restart after optical ownership.
+
+    const auto old = cascade.captureLiftGeneration();
+    assert(cascade.moveToCarryHeightInAutonomous(old));
+    cascade.stop();
+    assert(!cascade.moveToCarryHeightInAutonomous(old));
+    tick();
+    assertStopped();
+    assert(cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
+    tick();
+    assert(cascade.status().autonomousIntakeHeight.active());
+    fixture::autonomous = false;
+    tick();
+    assertStopped();
+    fixture::driver = true;
+    assert(!cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
 }
 
 void driverHomeFault(bool missingRotation) {
     boot();
     fixture::autonomous = false;
     fixture::driver = true;
-    updateDriverInputs({true, false, false}, true);
+    cascade.updateDriverInputs({true, false, false}, true);
     tick();
-    assert(returnHomeActive());
+    assert(cascade.returnHomeActive());
     if (missingRotation) fixture::rotationConnected = false;
     else fixture::missingMotorPort = motorPorts[1];
     tick();
-    assert(!returnHomeActive());
-    assert(status().returnHome.phase == Phase::SensorFault);
+    assert(!cascade.returnHomeActive());
+    assert(cascade.status().returnHome.phase == Phase::SensorFault);
     assertStopped();
 }
 
@@ -415,45 +615,56 @@ void driverSwitch(std::string_view scenario) {
     boot(alreadyDown || openFault ? bottomHeightIn : 15.);
     fixture::autonomous = false;
     fixture::driver = true;
-    if (alreadyDown) fixture::bottomInput = 1;
-    updateDriverInputs({true, false, false}, true);
-    tick();
     if (alreadyDown) {
-        assert(status().returnHome.phase == Phase::Completed);
-        assertStopped();
+        fixture::bottomInput = 1;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            cascade.updateDriverInputs({true, false, false}, true);
+            tick();
+            assert(cascade.status().returnHome.phase == Phase::Completed);
+            assert(cascade.consumeDriverHomeContact());
+            assert(!cascade.consumeDriverHomeContact());
+            assertStopped();
+            cascade.updateDriverInputs({true, false, false});
+            tick();
+            assert(!cascade.consumeDriverHomeContact());
+        }
         return;
     }
-    assert(returnHomeActive());
+    cascade.updateDriverInputs({true, false, false}, true);
+    tick();
+    assert(cascade.returnHomeActive());
     Phase expected = Phase::BottomSwitchFault;
     if (scenario == "driver_switch_no_contact") {
-        updateDriverInputs({true, false, false});
+        cascade.updateDriverInputs({true, false, false});
         at(bottomHeightIn - 1.3, 20);
     } else if (scenario == "driver_switch_timeout") {
         expected = Phase::TimedOut;
         for (int i = 0; i < 500; ++i) {
-            updateDriverInputs({true, false, false});
+            cascade.updateDriverInputs({true, false, false});
             tick();
         }
     } else {
         fixture::bottomInput = scenario == "driver_switch_read_error" ? PROS_ERR : 1;
         tick();
     }
-    assert(status().returnHome.phase == expected);
-    assert(!returnHomeActive());
+    assert(cascade.status().returnHome.phase == expected);
+    assert(!cascade.returnHomeActive());
+    assert(!cascade.consumeDriverHomeContact());
     assertStopped();
-    updateDriverInputs({true, false, true});
+    cascade.updateDriverInputs({true, false, true});
     tick();
     if (fixture::bottomInput == 1) assertHalfMotorDown();
     else assertMotorCommand(-12000); // Open/unavailable H does not disable manual movement.
+    assert(!cascade.consumeDriverHomeContact()); // Standalone L2 is not the B macro.
 }
 
 void driverSeatAbort(std::string_view scenario) {
     boot(bottomHeightIn + .2);
     fixture::autonomous = false;
     fixture::driver = true;
-    updateDriverInputs({true, false, false}, true);
+    cascade.updateDriverInputs({true, false, false}, true);
     tick();
-    const auto feed = [](bool up = false) { updateDriverInputs({true, up, false}); tick(); };
+    const auto feed = [](bool up = false) { cascade.updateDriverInputs({true, up, false}); tick(); };
     assertMotorCommand(-11000);
     if (scenario == "driver_seat_timeout")
         for (int i = 0; i < 490; ++i) feed(); // 4.9 s of the 5 s total limit elapsed.
@@ -462,23 +673,25 @@ void driverSeatAbort(std::string_view scenario) {
     assertMotorCommand(-8000);
     if (scenario == "driver_seat_manual") {
         feed(true);
-        assert(status().returnHome.phase == Phase::Cancelled);
+        assert(cascade.status().returnHome.phase == Phase::Cancelled);
+        assert(!cascade.consumeDriverHomeContact()); // A manual override discards an unconsumed event.
         assertMotorCommand(12000);
         return;
     }
     if (scenario == "driver_seat_timeout") {
         for (int i = 0; i < 9; ++i) feed();
-        assert(status().returnHome.phase == Phase::TimedOut);
+        assert(cascade.status().returnHome.phase == Phase::TimedOut);
     } else if (scenario == "driver_seat_disabled") {
         fixture::driver = false;
         tick();
-        assert(status().returnHome.phase == Phase::Cancelled);
+        assert(cascade.status().returnHome.phase == Phase::Cancelled);
+        assert(!cascade.consumeDriverHomeContact()); // Must never fire in a different mode.
     } else {
         fixture::bottomInput = PROS_ERR;
         feed();
-        assert(status().returnHome.phase == Phase::BottomSwitchFault);
+        assert(cascade.status().returnHome.phase == Phase::BottomSwitchFault);
     }
-    assert(!returnHomeActive());
+    assert(!cascade.returnHomeActive());
     assertStopped();
 }
 
@@ -486,12 +699,12 @@ void driverMotorGroup() {
     boot();
     fixture::autonomous = false;
     fixture::driver = true;
-    auto input = [](bool up, bool down) { updateDriverInputs({true, up, down}); tick(); };
+    auto input = [](bool up, bool down) { cascade.updateDriverInputs({true, up, down}); tick(); };
     input(true, false);
     assertMotorCommand(12000); // P20 follows on the first tick, even at zero shaft speed.
     input(false, true);
     assertMotorCommand(-12000); // All three reverse together.
-    assert(fixture::lastSample.commandMv == status().control.commandMv);
+    assert(fixture::lastSample.commandMv == cascade.status().control.commandMv);
     input(false, false);
     assertStopped();
     fixture::rotationConnected = false;
@@ -506,7 +719,7 @@ void driverBottomManual() {
     boot(bottomHeightIn + .2);
     fixture::autonomous = false;
     fixture::driver = true;
-    auto input = [](bool up, bool down) { updateDriverInputs({true, up, down}); tick(); };
+    auto input = [](bool up, bool down) { cascade.updateDriverInputs({true, up, down}); tick(); };
     input(false, true);
     assertMotorCommand(-12000);
     fixture::bottomInput = 1;
@@ -542,7 +755,7 @@ void driverColorToggle() {
     fixture::autonomous = false;
     fixture::driver = true;
     auto feed = [](int samples = 1) {
-        while (samples-- > 0) { updateDriverInputs({true, false, false}); tick(); }
+        while (samples-- > 0) { cascade.updateDriverInputs({true, false, false}); tick(); }
     };
     assert(fixture::opticalPort == 7);
     fixture::opticalInstalled = true;
@@ -555,23 +768,23 @@ void driverColorToggle() {
     assertStopped(); // Exactly 150 cannot start a seek.
     fixture::opticalProximity = 151;
     feed(8);
-    assert(status().bottomContact == cascade_home::BottomContact::Open);
+    assert(cascade.status().bottomContact == cascade_home::BottomContact::Open);
     assert(testToggle.status().phase == TogglePhase::Seeking && testToggle.status().observed == Color::Yellow);
     assert(testToggle.status().hueDeg == 26. && testToggle.status().saturation == .24);
     assert(testToggle.status().proximity == 151);
     const std::array<int, 3> p20Only {0, 0, 12000};
-    assert(status().control.commandMv == p20Only); // Starts with H open and the lift above bottom.
+    assert(cascade.status().control.commandMv == p20Only); // Starts with H open and the lift above bottom.
     fixture::bottomInput = 1;
     feed();
-    assert(status().control.commandMv == p20Only);
+    assert(cascade.status().control.commandMv == p20Only);
     fixture::bottomInput = 0;
     feed();
-    assert(status().control.commandMv == p20Only); // H release does not interrupt a color seek.
+    assert(cascade.status().control.commandMv == p20Only); // H release does not interrupt a color seek.
     fixture::opticalHue = 359.; // Wrong alliance (red wraps across 0).
     fixture::opticalSaturation = .9;
     feed(250); // Keep seeking beyond the former 1.8 s cutoff.
     assert(testToggle.status().phase == TogglePhase::Seeking);
-    assert(status().control.commandMv == p20Only);
+    assert(cascade.status().control.commandMv == p20Only);
     fixture::opticalProximity = 150;
     feed(3); // One 30 ms optical polling interval, no grace period.
     assert(testToggle.status().proximity == 150);
@@ -588,7 +801,7 @@ void driverColorToggle() {
     AUTON_ALLIANCE_RED.store(true);
     feed(8);
     assert(testToggle.status().phase == TogglePhase::Seeking);
-    updateDriverInputs({true, true, false});
+    cascade.updateDriverInputs({true, true, false});
     tick();
     assertMotorCommand(12000); // L1 preempts the selector.
     feed(8);
@@ -671,7 +884,7 @@ void autonomousToggle(std::string_view scenario) {
         return;
     }
     if (scenario == "auton_toggle_lift_busy") {
-        assert(moveToHeight(25));
+        assert(cascade.moveToHeight(25));
         assert(testToggle.alignToAlliance() == Busy); // Even pending lift requests reserve P20.
         tick();
         assertCommand(12000); // 5 in * 2500 mV/in, capped at 12 V.
@@ -682,9 +895,9 @@ void autonomousToggle(std::string_view scenario) {
     if (scenario == "auton_toggle_lift_takeover") {
         bool liftStarted = false;
         fixture::delayHook = [&] {
-            if (motors[halfMotorIndex].voltage != 0) {
+            if (motor(halfMotorIndex).voltage != 0) {
                 assertHalfMotorDown();
-                assert(moveToHeight(25));
+                assert(cascade.moveToHeight(25));
                 liftStarted = true;
             }
             pump();
@@ -693,7 +906,7 @@ void autonomousToggle(std::string_view scenario) {
         assert(liftStarted);
         assertCommand(12000); // P20 now follows the lift, not the old optical request.
         fixture::delayHook = {};
-        stop();
+        cascade.stop();
         tick();
         assertStopped();
         return;
@@ -718,12 +931,12 @@ void autonomousToggle(std::string_view scenario) {
             else if (scenario == "auton_toggle_bad_feedback") fixture::opticalHue = PROS_ERR_F;
             else if (scenario == "auton_toggle_motor_fault") fixture::missingMotorPort = motorPorts[halfMotorIndex];
             else if (scenario == "auton_toggle_disabled") fixture::autonomous = false;
-            else if (scenario == "auton_toggle_cancel") stop();
+            else if (scenario == "auton_toggle_cancel") cascade.stop();
             else if (scenario != "auton_toggle_timeout") fixture::opticalHue = wantsRed ? 359. : 220.;
         }
         pump();
-        assert(motors[0].voltage == 0 && motors[1].voltage == 0);
-        if (motors[halfMotorIndex].voltage != 0) {
+        assert(motor(0).voltage == 0 && motor(1).voltage == 0);
+        if (motor(halfMotorIndex).voltage != 0) {
             powered = true;
             assertHalfMotorDown();
         }
@@ -782,6 +995,8 @@ int main(int argc, char** argv) {
     else if (scenario == "reject_lower_target") rejectLowerTarget();
     else if (scenario.starts_with("auton_bottom_")) autonomousBottom(scenario);
     else if (scenario == "driver_b_home") driverHomeButton();
+    else if (scenario == "driver_intake_lift") driverIntakeLift();
+    else if (scenario == "auton_intake_lift") autonomousIntakeLift();
     else if (scenario == "driver_b_home_rotation_fault") driverHomeFault(true);
     else if (scenario == "driver_b_home_motor_fault") driverHomeFault(false);
     else if (scenario.starts_with("driver_switch_")) driverSwitch(scenario);
@@ -794,4 +1009,3 @@ int main(int argc, char** argv) {
     else assert(false && "Unknown scenario");
     std::printf("Cascade sampler + estimator: %s: PASS\n", argv[1]);
 }
-

@@ -1,16 +1,51 @@
 #include "robot/superstructure.hpp"
-#include "subsystems/cascade.hpp"
+#include "robot/competition.hpp"
 
 robot::Superstructure superstructure;
 
 namespace robot {
+using namespace subsystems::cascade_config;
+
 void Superstructure::initialize() {
-    cascade_bringup::initialize(activeToggle_);
+    cascade_.initialize(activeToggle_);
     claw_.initialize();
 }
 
 void Superstructure::stop() {
-    cascade_bringup::stop(); // Also invalidates any request on shared P20.
     claw_.stop();
+    cascade_.stop(); // Also invalidates requests on shared P20.
+}
+
+void Superstructure::beginDriverControl(bool closeHeld, bool openHeld) {
+    closeWasHeld_ = closeHeld;
+    driverCarry_ = IntakeLiftDelay(intakeCarryDelayMs);
+    claw_.beginDriverControl(closeHeld, openHeld);
+}
+
+Superstructure::DriverClawSample Superstructure::updateDriverClaw(bool enabled, bool closeHeld, bool openHeld) {
+    // Read the existing trip before publishing a new button edge.
+    const DriverClawSample sample{claw_.closeTripToken(), closeHeld && !closeWasHeld_, openHeld};
+    closeWasHeld_ = closeHeld;
+    claw_.updateDriverInput(enabled, closeHeld, openHeld);
+    return sample;
+}
+
+void Superstructure::updateDriverLift(const cascade_manual::DriverInputs& lift, bool homePressed,
+                                      DriverClawSample claw) {
+    cascade_.updateDriverInputs(lift, homePressed);
+    const bool carryAllowed = !DRIVER_SETUP_ALIGNMENT && !claw.openHeld && !claw.closePressed &&
+        lift.enabled && !lift.positive && !lift.negative && !homePressed && !cascade_.returnHomeActive();
+    if (driverCarry_.update(pros::millis(), claw.closeTrip, cascade_.captureLiftGeneration(), carryAllowed) &&
+        claw_.closeTripToken() == claw.closeTrip)
+        cascade_.moveToHeightInDriver(intakeCarryHeightIn);
+}
+
+void Superstructure::serviceClaw() {
+    const auto generation = cascade_.captureLiftGeneration();
+    claw_.service(cascade_.consumeDriverHomeContact());
+    const auto trip = claw_.closeTripToken();
+    const bool carryAllowed = trip != 0 && cascade_.canMoveToCarryHeightInAutonomous(generation);
+    if (autonCarry_.update(pros::millis(), trip, generation, carryAllowed))
+        cascade_.moveToCarryHeightInAutonomous(generation);
 }
 } // namespace robot

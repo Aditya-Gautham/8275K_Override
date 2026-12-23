@@ -34,23 +34,13 @@ class SkillsPursuitTests(unittest.TestCase):
         self.assertEqual(info['points'],83)
         self.assertEqual(samples(ROOT/'static/prog_skills_pursuit.txt')[-1],(80.086,52.048,0))
 
-    def test_explicit_calls_at_marker_do_not_reseed_pose(self):
+    def test_pursuit_asset_remains_available_but_not_run_in_five_pin_skills(self):
         source=(ROOT/'src/autons.cpp').read_text()
         skills=source.split('void progSkills() {',1)[1].split('// test / tuning routines',1)[0]
-        before,after=skills.split('// APPEND PURE PURSUIT BENCHMARK HERE:',1)
-        active=re.sub(r'/\*.*?\*/|//[^\n]*','',before,flags=re.S)
-        self.assertEqual(re.findall(r'chassis\.moveToPoint\(([^;]+)\);',active)[-1],
-                         '60.5, -5, 1500, {.forwards = true, .minSpeed = 25, .earlyExitRange = 1}')
+        active=re.sub(r'/\*.*?\*/|//[^\n]*','',skills,flags=re.S)
         self.assertIn('ASSET(prog_skills_pursuit_txt);',source)
-        expected=['chassis.turnToPoint(39.625, 3.5, 750,',
-                  'chassis.follow(prog_skills_pursuit_txt, 13, 2500, true);',
-                  'chassis.driveStraight(5, 500);',
-                  'cascade_bringup::moveToHeight(12);',
-                  'chassis.moveToPoint(8, 46, 1500,']
-        positions=[after.index(call) for call in expected]
-        self.assertEqual(positions,sorted(positions))
-        for reset in ['setPose(', 'startPose(', 'purePursuitBenchmark();']:
-            self.assertNotIn(reset,after)
-        self.assertIn('cascade_bringup::stop();',after[positions[-1]:])
+        self.assertNotIn('chassis.follow(', active)
+        self.assertNotIn('purePursuitBenchmark();', active)
+        self.assertEqual(active.count('startPose('), 1)
 
 if __name__=='__main__':unittest.main()

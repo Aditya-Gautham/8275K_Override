@@ -8,8 +8,8 @@
 #include <cstring>
 
 #include "autons.h"
-#include "main.h"
 #include "lemlib/chassis/odom.hpp"
+#include "main.h"
 #include "pros/error.h"
 #include "pros/misc.hpp"
 #include "pros/rtos.hpp"
@@ -58,6 +58,7 @@ int autonIndex = defaultAutonIndex(); // AUTON_LIST is constant-initialized, so 
 auto& allianceRed = AUTON_ALLIANCE_RED;
 std::atomic<bool> setupArmed {false}; // ZERO pressed; next routine keeps the tracked pose
 bool autonPoseReport = false;
+bool autonPosePending = false;
 float finalX = 0, finalY = 0, finalHeading = 0;
 motion_results_view::Pagination resultsPages; // Protected by uiMutex, no motor commands.
 std::atomic<uint32_t> distanceResetRun{0};
@@ -239,13 +240,26 @@ void holdSelect(bool pressed, int x, int y) {
 }
 
 // ---------------------------------------------------------------------------
-// Startup-relative odometry and cascade LCD; no motion, resets or prediction.
+// Autonomous pose / driver odometry diagnostics; no resets or prediction.
 // ---------------------------------------------------------------------------
 void controllerUiTick() {
     // One padded row per 100 ms tick keeps LCD traffic out of the driver loop.
     static int line = 0;
-    if (robot::driverEnabled())
-        autonPoseReport = false; // Restore normal driver diagnostics.
+    if (autonPoseReport && robot::driverEnabled()) {
+        // A bench run returns to idle driver mode immediately. Keep the
+        // endpoint visible until a field driver period or actual stick input.
+        if (pros::competition::is_connected()) autonPoseReport = false;
+        else if (!DRIVER_SETUP_ALIGNMENT) {
+            const int link = controller.is_connected();
+            const auto deflected = [](int value) {
+                return value >= -127 && value <= 127 && std::abs(value) > drive_bringup::curveDeadband;
+            };
+            if ((link == 1 || link == 2) &&
+                (deflected(controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y)) ||
+                 deflected(controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X))))
+                autonPoseReport = false;
+        }
+    }
     if (autonPoseReport) {
         char report[21];
         if (line == 0) snprintf(report, sizeof(report), "End H: %.2f deg", finalHeading);
@@ -257,7 +271,7 @@ void controllerUiTick() {
     }
     char buf[21];
     if (line == 2) {
-        const auto lift = cascade_bringup::status();
+        const auto lift = superstructure.cascade().status();
         char height[9] = "--", angle[10] = "--";
         if (lift.encoder.heightValid && std::isfinite(lift.encoder.heightIn))
             snprintf(height, sizeof(height), "%.2f", lift.encoder.heightIn);
@@ -267,8 +281,12 @@ void controllerUiTick() {
     } else {
         // XY and heading belong to the same sample, even during a fast turn.
         static lemlib::Pose pose(0, 0, 0);
-        if (line == 0)
-            pose = cfg::ODOMETRY_CALIBRATION_ENABLED ? lemlib::getStartupPose() : chassis.getPose();
+        if (line == 0) {
+            // Autonomous already seeds the chassis with its start position and heading.
+            // Outside autonomous, preserve the startup-relative calibration view.
+            const bool showStartupDelta = cfg::ODOMETRY_CALIBRATION_ENABLED && !robot::autonomousEnabled();
+            pose = showStartupDelta ? lemlib::getStartupPose() : chassis.getPose();
+        }
         if (!robot::odometryReady() || !std::isfinite(pose.x) || !std::isfinite(pose.y) ||
             !std::isfinite(pose.theta)) {
             if (line == 0) snprintf(buf, sizeof(buf), "ODOM UNAVAILABLE");
@@ -372,9 +390,9 @@ void drawPrematch() {
         checkRow(pm, 0, mm == PROS_ERR ? CHECK_BAD : CHECK_OK, name, detail);
     }
 
-    const auto lift = cascade_bringup::status();
+    const auto lift = superstructure.cascade().status();
     if (lift.encoder.referenceValid) snprintf(detail, sizeof(detail), "%+.0f deg", lift.encoder.externalDegrees);
-    else snprintf(detail, sizeof(detail), "%s", cascade_bringup::referenceName(lift.encoder.reference));
+    else snprintf(detail, sizeof(detail), "%s", robot::subsystems::Cascade::referenceName(lift.encoder.reference));
     checkRow(pm, 0, lift.encoder.referenceValid ? CHECK_OK : CHECK_WARN, "P10 delta", detail);
 
     // ---- right column: power + motors ----
@@ -591,25 +609,35 @@ void drawToggle() {
 
 // Read-only calibration panel; the cascade adapter is the only motor owner.
 void drawCascade() {
-    auto& ratchetClaw = superstructure.claw();
+    auto& claw = superstructure.claw();
     const auto toggle = superstructure.activeToggle().status();
-    const auto lift = cascade_bringup::status();
-    const bool clawConnected = ratchetClaw.connected();
-    using IntakeLimit = robot::subsystems::RatchetClaw::IntakeLimit;
-    const auto limit = ratchetClaw.intakeLimit();
-    const char* clawState = ratchetClaw.opening() ? "OPENING" :
-                            limit == IntakeLimit::CurrentWall ? "RETAIN" :
-                            ratchetClaw.intaking() ? "INTAKE" :
-                            limit == IntakeLimit::CurrentUnavailable ? "HOLD (NO CURRENT)" : "HOLD";
-    const int intakeMa = ratchetClaw.intakeCurrentMa();
-    if (!clawConnected) label(8, 40, COL_WARN, "Claw P3: MISSING");
-    else if (intakeMa >= 0) label(8, 40, COL_TEXT, "Claw P3: %s | %d mA", clawState, intakeMa);
-    else label(8, 40, limit == IntakeLimit::CurrentUnavailable ? COL_WARN : COL_TEXT, "Claw P3: %s", clawState);
+    const auto lift = superstructure.cascade().status();
+    using ClawState = robot::subsystems::Claw::PositionState;
+    const auto state = claw.positionState();
+    const char* clawState = "IDLE";
+    switch (state) {
+        case ClawState::Idle: break;
+        case ClawState::Closing: clawState = "CLOSING"; break;
+        case ClawState::Opening: clawState = "OPENING"; break;
+        case ClawState::OpenHold: clawState = "OPEN HOLD"; break;
+        case ClawState::Centering: clawState = "MATCHLOAD MOVE"; break;
+        case ClawState::CenterSettling: clawState = "MATCHLOAD SETTLING"; break;
+        case ClawState::CenterHold: clawState = "MATCHLOAD HOLD"; break;
+        case ClawState::SensorFault: clawState = "ANGLE FAULT"; break;
+        case ClawState::Timeout: clawState = "TIMEOUT"; break;
+        case ClawState::MotorFault: clawState = "MOTOR FAULT"; break;
+    }
+    const int clawAngle = claw.angleCdeg();
+    if (clawAngle == robot::subsystems::Claw::invalidAngleCdeg)
+        label(8, 40, COL_WARN, "Claw P2: NO ANGLE");
+    else if (!claw.connected()) label(8, 40, COL_WARN, "Claw P3: MOTOR MISSING");
+    else label(8, 40, state == ClawState::Timeout || state == ClawState::MotorFault ? COL_WARN : COL_TEXT,
+               "Claw %6.1f deg | %s", clawAngle / 100.0, clawState);
     for (unsigned i = 0; i < 3; ++i) {
         const auto color = lift.motorConnected[i] ? COL_GOOD : COL_BAD;
         const auto link = lift.motorConnected[i] ? "connected" : "missing";
         label(8, 62 + i * 18, color, "P%d  %dRPM  %s  %s  %+.1fV",
-              cascade_bringup::motorPorts[i], cascade_bringup::cartridgeRpm[i],
+              robot::subsystems::cascade_config::motorPorts[i], robot::subsystems::cascade_config::cartridgeRpm[i],
               lift.control.reversed[i] ? "REV" : "FWD", link, lift.control.commandMv[i] / 1000.0);
     }
     auto angle = [](int y, const char* name, double value) {
@@ -625,9 +653,9 @@ void drawCascade() {
     else label(8, 171, COL_WARN, "Height: UNKNOWN | extension: UNKNOWN");
     if (lift.encoder.speedValid)
         label(8, 191, COL_TEXT, "Reference: %s | speed: %+.2f in/s",
-              cascade_bringup::referenceName(lift.encoder.reference), lift.encoder.speedIps);
+              robot::subsystems::Cascade::referenceName(lift.encoder.reference), lift.encoder.speedIps);
     else label(8, 191, COL_WARN, "Reference: %s | speed: UNKNOWN",
-               cascade_bringup::referenceName(lift.encoder.reference));
+               robot::subsystems::Cascade::referenceName(lift.encoder.reference));
     using cascade_home::BottomContact;
     const char* bottom = lift.bottomContact == BottomContact::Pressed ? "PRESSED" :
                          lift.bottomContact == BottomContact::Open ? "OPEN" : "READ ERROR";
@@ -721,7 +749,7 @@ void drawResults() {
     }
     if ((std::strcmp(report.name, "Elims Opener") == 0 ||
          std::strcmp(report.name, "Solo AWP") == 0) && !report.handoffFault) {
-        const auto lift = cascade_bringup::status();
+        const auto lift = superstructure.cascade().status();
         const auto phase = lift.autonomousHeight.phase;
         const char* state = lift.autonomousStartRejected ? "START REJECTED" :
             lift.autonomousHeight.active() ? "POSITIONING" : cascade_home::phaseName(phase);
@@ -953,16 +981,27 @@ void reportPodSpin(const pod_spin::Result& result) {
     uiMutex.give();
 }
 
-void reportAutonPose(float x, float y, float heading) {
+void beginAutonPoseReport() {
     uiMutex.take(TIMEOUT_MAX);
-    finalX = x; finalY = y; finalHeading = heading;
-    autonPoseReport = true;
+    autonPoseReport = false;
+    autonPosePending = true;
     uiMutex.give();
 }
 
-void clearAutonPoseReport() {
+void freezeAutonPose() {
     uiMutex.take(TIMEOUT_MAX);
-    autonPoseReport = false;
+    if (autonPosePending) {
+        autonPosePending = false; // Later disable/stop calls must not overwrite this endpoint.
+        if (robot::odometryReady()) {
+            const auto pose = chassis.getPose();
+            if (std::isfinite(pose.x) && std::isfinite(pose.y) && std::isfinite(pose.theta)) {
+                finalX = pose.x;
+                finalY = pose.y;
+                finalHeading = pose.theta;
+                autonPoseReport = true;
+            }
+        }
+    }
     uiMutex.give();
 }
 

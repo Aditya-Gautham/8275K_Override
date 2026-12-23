@@ -8,11 +8,11 @@
 // on the brain). Copy a name EXACTLY as it appears in AUTON_LIST at the
 // bottom of src/autons.cpp. Current options:
 //
-//   "Solo AWP"   "Elims Opener"   "Left Qual"   "Right Qual"
+//   "Solo AWP"   "Four Pin"   "Elims Opener"   "Left Qual"   "Right Qual"
 //   "Skills"     "Prog Skills"    "None"
 //   "Cascade Breakaway"  (bench only; competition switch required, no chassis motion)
 //
-inline constexpr const char* COMP_AUTON = "Four Pin"; // match default; "Pod Offset Spin" / "Turn 180 CW" re-check the pods
+inline constexpr const char* COMP_AUTON = "Prog Skills";
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.

@@ -37,13 +37,15 @@ static_assert(validDrivePorts(), "Drive ports must be unique valid Smart Ports")
 // New hardware inventory; previous geometry remains provisional.
 namespace pending {
 inline constexpr int imuPort = 9;
+inline constexpr int radioPort = 8;
 inline constexpr int horizontalPodPort = 18;
 inline constexpr int verticalPodPort = 12;
 inline constexpr int cascadeRotationPort = 6;
 inline constexpr std::array<int, 3> cascadeMotorPorts {4, 19, 20};
 inline constexpr std::array<int, 3> cascadeCartridgeRpm {600, 600, 200};
-// P3 is owned by the driver-only ratchet_claw subsystem.
+// Motorized claw: P3 motor, P2 absolute jaw angle.
 inline constexpr int clawMotorPort = 3, clawMotorRpm = 200;
+inline constexpr int clawRotationPort = 2;
 inline constexpr double clawMotorWatts = 5.5;
 // Startup reversals are configured separately in subsystems/cascade_config.hpp.
 // Directions are compile-time only; cascade height uses its own measured scale.

@@ -32,15 +32,97 @@ def manifest(records,ended=True,dropped=0):
             "seed":[0,0,0],"start_ms":100,"steps":1,"records":records,"ended":ended,"dropped":dropped}
 
 class MotionTests(unittest.TestCase):
-    def test_elims_final_controller_report(self):
-        routes=(ROOT/"src/autons.cpp").read_text()
-        routine=routes[routes.index("void elims() {"):routes.index("void swingBenchmark() {")]
-        self.assertIn("ui::clearAutonPoseReport();",routine)
-        self.assertTrue(routine.rstrip().endswith("ui::reportAutonPose(finalPose.x, finalPose.y, finalPose.theta);\n}"))
-        ui=(ROOT/"src/robot/screen_ui.cpp").read_text()
-        for label in ("End H: %.2f deg", "End X: %.2f in", "End Y: %.2f in"):
-            self.assertIn(label,ui)
-        self.assertIn("autonPoseReport = false; // Restore normal driver diagnostics.",ui)
+    def test_final_controller_report_uses_shared_auton_lifecycle(self):
+        source = (ROOT / "src/main.cpp").read_text()
+        route = source[source.index("void runAutonomousRoutine("):source.index("void testAutonTask(")]
+        self.assertLess(route.index("ui::beginAutonPoseReport();"), route.index("runRoutine(index);"))
+        self.assertLess(route.rindex("stopAll();"), route.index("ui::freezeAutonPose();"))
+        disabled = source[source.index("void disabled()"):source.index("void competition_initialize()")]
+        self.assertLess(disabled.rindex("stopAll();"), disabled.index("ui::freezeAutonPose();"))
+
+    def test_controller_holds_final_pose_while_idle(self):
+        ui = (ROOT / "src/robot/screen_ui.cpp").read_text()
+        tick = ui[ui.index("void controllerUiTick()"):ui.index("// PREMATCH tab")]
+        lifecycle = ui[ui.index("void beginAutonPoseReport()"):ui.index("void beginDistanceResetRun(")]
+        state = ui[ui.index("bool autonPoseReport"):ui.index("motion_results_view::Pagination")]
+        fixture = r'''
+            #include <cassert>
+            #include <cmath>
+            #include <cstdio>
+            #include <string>
+            namespace robot {
+                bool driver = false, aut = true, ready = true;
+                bool driverEnabled() { return driver; }
+                bool autonomousEnabled() { return aut; }
+                bool odometryReady() { return ready; }
+            }
+            namespace pros {
+                enum Axis { E_CONTROLLER_ANALOG_LEFT_Y, E_CONTROLLER_ANALOG_RIGHT_X };
+                namespace competition {
+                    bool field = false;
+                    bool is_connected() { return field; }
+                }
+            }
+            namespace cfg {
+                constexpr bool ODOMETRY_CALIBRATION_ENABLED = true;
+                constexpr int IMU_PORT = 9, VERTICAL_POD_PORT = 12, HORIZONTAL_POD_PORT = 18;
+            }
+            namespace drive_bringup { constexpr int curveDeadband = 10; }
+            constexpr bool DRIVER_SETUP_ALIGNMENT = false;
+            constexpr int TIMEOUT_MAX = 100;
+            struct { void take(int) {} void give() {} } uiMutex;
+            namespace lemlib {
+                struct Pose { float x, y, theta; };
+                Pose getStartupPose() { return {1, -4, 5}; }
+            }
+            struct { lemlib::Pose pose{5, -13, 180}; lemlib::Pose getPose() { return pose; } } chassis;
+            struct { bool is_installed() { return true; } } imu, verticalEnc, horizontalEnc;
+            struct Lift {
+                struct Status {
+                    struct { bool heightValid = false, referenceValid = false; double heightIn = 0, externalDegrees = 0; } encoder;
+                };
+                Status status() { return {}; }
+            };
+            struct { Lift cascade() { return {}; } } superstructure;
+            struct {
+                std::string rows[3];
+                int link = 2, stick = 0;
+                int is_connected() { return link; }
+                int get_analog(pros::Axis axis) { return axis == pros::E_CONTROLLER_ANALOG_LEFT_Y ? stick : 0; }
+                void print(int line, int, const char* fmt, const char* value) {
+                    char row[25]; std::snprintf(row, sizeof(row), fmt, value); rows[line] = row;
+                }
+            } controller;
+            // CODE
+            void refresh() { for (int i = 0; i < 3; ++i) controllerUiTick(); }
+            int main() {
+                beginAutonPoseReport();
+                refresh(); assert(controller.rows[0].find("X+5.00 Y-13.00 in") == 0);
+                freezeAutonPose();
+                chassis.pose = {30, 30, 90};
+                freezeAutonPose(); // A second stop or disable must not replace the snapshot.
+                robot::aut = false; robot::driver = true; // Bench auton returned to idle.
+                for (int i = 0; i < 20; ++i) refresh();
+                assert(controller.rows[0].find("End H: 180.00 deg") == 0);
+                assert(controller.rows[1].find("End X: 5.00 in") == 0);
+                assert(controller.rows[2].find("End Y: -13.00 in") == 0);
+                controller.stick = 35; refresh();
+                assert(controller.rows[0].find("X+1.00 Y-4.00 in") == 0);
+                robot::aut = true; robot::driver = false;
+                beginAutonPoseReport(); refresh();
+                assert(controller.rows[0].find("X+30.00 Y+30.00 in") == 0);
+                freezeAutonPose();
+                robot::aut = false; robot::driver = true; pros::competition::field = true;
+                controller.stick = 0; refresh();
+                assert(controller.rows[0].find("X+1.00 Y-4.00 in") == 0);
+            }
+        '''.replace("// CODE", state + tick + lifecycle)
+        with tempfile.TemporaryDirectory(prefix="8275k-auton-pose-") as directory:
+            executable = Path(directory) / "controller-pose"
+            subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            "-x", "c++", "-", "-o", str(executable)],
+                           input=fixture, text=True, check=True, timeout=30)
+            subprocess.run([str(executable)], check=True, timeout=10)
 
     def test_direct_script_ownership_and_dynamic_records(self):
         runner=(ROOT/"src/robot/motion_runner.cpp").read_text()
@@ -83,16 +165,16 @@ class MotionTests(unittest.TestCase):
 
     def test_autonomous_cascade_lift_ownership(self):
         adapter=(ROOT/"src/subsystems/cascade.cpp").read_text()
-        wait=adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("void stop()")]
-        start=adapter[adapter.index("bool startHeightRequest("):adapter.index("bool runBreakawayTest()")]
-        start+=adapter[adapter.index("bool moveToHeight("):adapter.index("bool heightMotionHealthy()")]
-        self.assertIn("return autonomousEnabled() &&",wait)
+        wait=adapter[adapter.index("bool Cascade::heightMotionHealthy()"):adapter.index("void Cascade::stop()")]
+        start=adapter[adapter.index("bool Cascade::startHeightRequest("):adapter.index("bool Cascade::runBreakawayTest()")]
+        start+=adapter[adapter.index("bool Cascade::moveToHeight("):adapter.index("bool Cascade::heightMotionHealthy()")]
+        self.assertIn("return robot::autonomousEnabled() &&",wait)
         self.assertIn("heightEpoch.load() == token",wait)
         self.assertIn("cascade_home::Phase::Completed",wait)
         self.assertIn("heightEpoch.compare_exchange_strong",wait)
         for forbidden in ("mutex.take", "move_voltage", "apply(", "rotation.reset_position", "estimator.initializeAtBottom"):
             self.assertNotIn(forbidden,wait)
-        sample=adapter[adapter.index("void sample()"):adapter.index("void sampleTask()")]
+        sample=adapter[adapter.index("void Cascade::sample()"):adapter.index("void Cascade::sampleTask()")]
         self.assertIn("auto config = autonomousRaiseConfig",sample)
         self.assertIn("config.targetHeightIn = std::max(bottomHeightIn, double(requestedHeight.load()))",sample)
         self.assertIn("config.maxVoltageMv = requestedMaxVoltageMv.load()",sample)
@@ -101,10 +183,10 @@ class MotionTests(unittest.TestCase):
         self.assertIn("heightEnabled(activeKind) && activeHeightEpoch == heightEpoch.load()",sample)
         self.assertLess(sample.index("apply(diagnostics.control)"),
                         sample.index("heightPhase.store"))
-        stop=adapter[adapter.index("void stop()"):adapter.index("Diagnostics status()")]
+        stop=adapter[adapter.index("void Cascade::stop()"):adapter.index("CascadeStatus Cascade::status()")]
         self.assertIn("heightEpoch.fetch_add(1)",stop)
         self.assertNotIn("mutex.take",stop)
-        driver=adapter[adapter.index("void updateDriverInputs("):adapter.index("bool moveToHeight(")]
+        driver=adapter[adapter.index("void Cascade::updateDriverInputs("):adapter.index("bool Cascade::moveToHeightInDriver(")]
         self.assertNotIn("mutex.take",driver)
         self.assertNotIn("apply(",driver)
         self.assertEqual(adapter.count("motors[i].move_voltage"),1)
@@ -114,7 +196,7 @@ class MotionTests(unittest.TestCase):
         self.assertLess(sample.index("autonomousHeight.cancel(); autonomousReturn.cancel(); returnHome.cancel(); control.stop();"),
                         sample.index("heightPending.exchange(false)"))
         main=(ROOT/"src/main.cpp").read_text()
-        self.assertNotIn("cascade_bringup::status()",main[main.index("void opcontrol() {"):])
+        self.assertNotIn("superstructure.cascade().status()",main[main.index("void opcontrol() {"):])
         self.assertNotIn("pros::delay",start)
         self.assertIn("heightFeedbackHealthy.load()",wait)
         self.assertIn("pros::millis() - heightFeedbackAt.load()",wait)

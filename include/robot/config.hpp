@@ -60,9 +60,9 @@ inline constexpr float HORIZONTAL_DRIFT = 2; // lemlib: 2 = all omnis, 8 = tract
 // ---------------------------------------------------------------------------
 inline constexpr int IMU_PORT = drive_bringup::pending::imuPort;
 
-// P9: the Brain Devices menu showed 357 raw degrees per physical turn.
+// P9 calibration: 356.5 raw degrees per physical turn (3.5 degrees low).
 // Ten-turn equivalent; the controller already displays the scaled heading.
-inline constexpr float IMU_DEG_PER_10_TURNS = 3570.0f;
+inline constexpr float IMU_DEG_PER_10_TURNS = 3565.0f;
 inline constexpr float IMU_SCALE = 3600.0f / IMU_DEG_PER_10_TURNS;
 
 // true: LemLib odometry = vertical + horizontal pods + IMU (normal).
@@ -74,7 +74,7 @@ inline constexpr bool PODS_INSTALLED = true;
 // POD DIRECTION CHECK (watch the SELECT tab pose readout): push the robot forward ->
 // pods Y must increase; rotate/push so the horizontal wheel rolls right ->
 // X term must behave. If an axis moves backward, negate that port.
-inline constexpr int VERTICAL_POD_PORT = drive_bringup::pending::verticalPodPort;
+inline constexpr int VERTICAL_POD_PORT = -drive_bringup::pending::verticalPodPort; // P12 reversed: forward is +Y at heading 0
 inline constexpr int HORIZONTAL_POD_PORT = drive_bringup::pending::horizontalPodPort; // P18, not reversed: flipped after the rebuild check (was -18)
 
 inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
@@ -88,15 +88,14 @@ inline constexpr float POD_WHEEL_DIAMETER = 1.99; // in, measured (2" wheels)
 // about (0, 0). If it ends at (x, y), the true values are
 //   VERTICAL_POD_OFFSET - x/2   and   HORIZONTAL_POD_OFFSET - y/2
 // (holds for any sign convention; average three runs, end heading near 180).
-// 2026-12-18 Pod Offset Spin x2 on the rebuilt robot: (359 deg: 0.00, +4.52)
-// and (361 deg: +0.01, +4.60). Tape-measured mounts were -0.50 / +4.25.
-inline constexpr float VERTICAL_POD_OFFSET = 0.0f; // X: on the rotation center line (measured by spin)
+// Previous setup: spin measured (0.00, +4.52) and (+0.01, +4.60).
+// Current settings are the team-confirmed mounting offsets.
+inline constexpr float VERTICAL_POD_OFFSET = 0.375f; // X: right
 inline constexpr float VERTICAL_POD_Y = -1.875f;     // Y: behind, mounting reference only
-inline constexpr float HORIZONTAL_POD_OFFSET = 4.4f; // Y: forward (spin measured 4.56, tape 4.25; team chose 4.4)
+inline constexpr float HORIZONTAL_POD_OFFSET = 5.0f; // Y: forward
 
-// true: pod offsets accepted for autonomous navigation (spin-measured
-// 2026-12-18, see above). false blocks every chassis motion except the
-// in-place calibration benchmarks.
+// true: use the configured pod offsets for autonomous navigation.
+// false blocks every chassis motion except the in-place calibration benchmarks.
 inline constexpr bool ODOMETRY_GEOMETRY_VALIDATED = true;
 // Start read-only raw tracking/display, NOT acceptance of geometry or
 // permission to run match/Skills navigation routines. Never launches motion.
@@ -123,18 +122,39 @@ struct DistanceMount {
 // Index into DISTANCE_SENSORS — keep this order everywhere.
 enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 
-// Old range ports conflict with new motors/pods: disabled until replacements known.
-// Planar offsets supplied by the operator 2026-11-03
-// (lens to tracking center). Heights are still 0: measure lens-to-tile (they
-// only decide which goals/toggles can shadow a beam). Port 0 disables a slot;
+// The right and back sensors' planar offsets are measured on the rebuilt
+// robot; the other offsets are historical.
+// Heights are still 0: measure lens-to-tile for obstruction checks.
+// Port 0 disables a slot;
 // main.cpp does NOT construct a PROS device for a disabled slot.
 inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
     // port   x     y     angle  height
     {0, 0.0, 4.0, 0, 0}, // FRONT — lens 4.0" ahead of tracking center
-    {0, 0.0, -2.25, 180, 0}, // BACK  — lens 2.25" behind tracking center
+    {10, -4.6875f, -1.375f, 180, 0}, // BACK — P10; assumed straight back, lens height unmeasured
     {0, -5.25, 0.0, 270, 0}, // LEFT  — lens 5.25" left of tracking center
-    {0, 5.25, 0.0, 90, 0}, // RIGHT — lens 5.25" right of tracking center
+    {5, 5.0625f, 2.75f, 90, 0}, // RIGHT — P5, lens height still unmeasured
 };
+
+// Shared reference point for the one-point range calibrations at the Skills dock.
+// Route pose (58.75, -13, 0°) uses a Y origin 48 in south of field center.
+// These calibrations do NOT validate the general wall map or continuous tracker.
+namespace skills_dock_reference {
+inline constexpr float referenceXIn = 58.75f;
+inline constexpr float fieldYIn = -61.0f;
+inline constexpr float maxPriorXErrorIn = 8.0f;
+}
+
+namespace right_dock_reset {
+inline constexpr float referenceRangeMm = 179.0f; // Robot square to the east wall.
+inline constexpr float maxPriorYErrorIn = 3.0f;
+inline constexpr float maxResultXErrorIn = 6.0f;
+}
+
+namespace back_dock_reset {
+inline constexpr float referenceRangeMm = 220.0f; // At (58.75, -13, 0°) in the Skills route frame.
+inline constexpr float maxPriorYErrorIn = 8.0f; // Y may drift before this reset.
+inline constexpr float maxResultYErrorIn = 6.0f;
+}
 
 inline constexpr const char* DISTANCE_SENSOR_NAMES[DS_COUNT] = {"F", "B", "L", "R"};
 

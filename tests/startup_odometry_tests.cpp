@@ -24,8 +24,8 @@ int main() {
 
     // Pure yaw: the two signed wheel arcs should cancel at every angle,
     // including intermediate angles where a 360-degree check can hide error.
-    // Devices menu reading, independent of the configured gain under test.
-    constexpr double rawTurn = 357.0;
+    // Expected raw reading, independent of the configured gain under test.
+    constexpr double rawTurn = 356.5;
     // A wheel `offset` from the rotation center rolls -offset * angle in a pure
     // spin; use the configured offsets so the test follows config.hpp.
     const float verticalArc = cfg::VERTICAL_POD_OFFSET * float(M_PI_2);
@@ -41,7 +41,10 @@ int main() {
     vertical.inches += 6;
     lemlib::update();
     expect(10,10,450);
-    assert(std::abs(lemlib::getPose().y-14) < .001);
+    const auto global = lemlib::getPose();
+    // Forward from the seeded 180° heading is toward negative field Y.
+    assert(std::abs(global.x+40) < .001 && std::abs(global.y-14) < .001);
+    assert(std::abs(global.theta-180) < .002);
     vertical.inches += verticalArc;
     horizontal.inches += horizontalArc;
     imu.degrees = rawTurn;

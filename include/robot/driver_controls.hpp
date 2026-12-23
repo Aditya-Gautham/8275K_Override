@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include "cascade/manual_control.hpp"
 #include "robot/config.hpp"
 
@@ -35,13 +36,16 @@ enum class ClawMode { Opening = -1, Stopped = 0, Intaking = 1 };
 
 class ClawButtons {
   public:
+    static constexpr std::uint32_t outtakeMs = 1000;
     constexpr void begin(bool r1, bool r2) {
         intakeWasHeld_ = r1;
         openNeedsRelease_ = r2;
+        openingStarted_ = 0;
     }
 
     // The owner stores the mode so an external motor stop clears the latch.
-    constexpr ClawMode update(ClawMode previous, bool enabled, bool r1, bool r2) {
+    constexpr ClawMode update(ClawMode previous, bool enabled, bool r1, bool r2,
+                              std::uint32_t nowMs = 0) {
         if (!enabled) {
             begin(true, true); // Require release after a link or motor disconnect.
             return ClawMode::Stopped;
@@ -49,8 +53,14 @@ class ClawButtons {
         const bool pressed = r1 && !intakeWasHeld_;
         intakeWasHeld_ = r1;
         if (!r2) openNeedsRelease_ = false;
-        if (r2 && !openNeedsRelease_) return ClawMode::Opening;
-        if (previous == ClawMode::Opening) return ClawMode::Stopped; // Drop any queued R1.
+        if (previous == ClawMode::Opening)
+            return std::uint32_t(nowMs - openingStarted_) < outtakeMs ?
+                ClawMode::Opening : ClawMode::Stopped; // Drop any queued R1.
+        if (r2 && !openNeedsRelease_) {
+            openNeedsRelease_ = true;
+            openingStarted_ = nowMs;
+            return ClawMode::Opening;
+        }
         if (!pressed) return previous;
         return previous == ClawMode::Intaking ? ClawMode::Stopped : ClawMode::Intaking;
     }
@@ -58,6 +68,7 @@ class ClawButtons {
 
   private:
     bool intakeWasHeld_ = true, openNeedsRelease_ = true;
+    std::uint32_t openingStarted_ = 0;
 };
 
 struct Inputs {
@@ -68,18 +79,18 @@ struct Inputs {
 struct Intent {
     int throttle, steer;
     bool raise, lower, home;
-    int claw; // +1 latched R1, -1 held R2, 0 hold.
+    int claw; // +1 latched R1, -1 timed R2 pulse, 0 hold.
 };
 
 // For consumers without separate hardware gates. A disabled sample clears
 // all output and disarms B/R1/R2 until each has been released.
 class Controller {
   public:
-    constexpr Intent update(Inputs input) {
+    constexpr Intent update(Inputs input, std::uint32_t nowMs = 0) {
         const auto axes = input.enabled ? drive(input.leftY, input.rightX) : Axes{};
         const auto manual = lift(input.enabled, input.l1, input.l2);
         const bool home = home_.update(input.enabled, input.b);
-        mode_ = claw_.update(mode_, input.enabled, input.r1, input.r2);
+        mode_ = claw_.update(mode_, input.enabled, input.r1, input.r2, nowMs);
         return {axes.throttle, axes.steer, manual.enabled && manual.positive,
                 manual.enabled && manual.negative, home, static_cast<int>(mode_)};
     }

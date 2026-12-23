@@ -10,6 +10,8 @@
 #include "subsystems/active_toggle_config.hpp"
 
 namespace robot::subsystems {
+class Cascade;
+
 class ActiveToggle {
   public:
     enum class Result { Idle, Running, Matched, TimedOut, Cancelled, Busy,
@@ -28,23 +30,22 @@ class ActiveToggle {
     Result alignToAlliance(uint32_t timeoutMs = 1500);
     Status status() const;
 
+  private:
+    friend class Cascade;
+    bool autonomousAlignmentActive() const;
+
     // Shared P20 transport: the cascade sampler remains its sole motor writer.
-    struct SharedMotor {
-        unsigned (*generation)();
-        bool (*liftBusy)();
-    };
     struct Command {
         int voltageMv = 0; // Logical sign before P20 reversal.
         unsigned autonToken = 0; // Zero for driver control or no request.
         Result result = Result::Running;
     };
-    void initialize(SharedMotor motor);
+    void initialize(const Cascade& cascade);
     void pollOptical(uint32_t now);
     Command update(bool driverAllowed, bool liftOwnsMotor, bool motorConnected);
     void validateOutput(Command& command) const;
     void acknowledgeOutput(const Command& command, bool accepted);
 
-  private:
     struct Reading {
         Status status;
         bool healthy = false, fresh = false, near = false;
@@ -59,7 +60,7 @@ class ActiveToggle {
     bool finish(unsigned token, Result result);
     bool requestAllowed() const;
 
-    SharedMotor sharedMotor_ {};
+    const Cascade* cascade_ = nullptr;
     std::optional<pros::Optical> optical_;
     bool opticalConfigured_ = false, opticalPolled_ = false;
     uint32_t lastPoll_ = 0;

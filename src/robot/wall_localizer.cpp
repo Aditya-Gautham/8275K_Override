@@ -71,13 +71,11 @@ const char* statusLabel(Status s) {
     return "?";
 }
 
-Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
-                    float poseY, float headingDeg, float maxIncidenceDeg, bool clearWallVerified) {
+namespace {
+Observation readRange(const cfg::DistanceMount& mount, pros::Distance* sensor,
+                      bool allowUnscoredCloseRange = false) {
     Observation obs;
-    if (!robot::wallResetsConfigured() || mount.port == 0 || sensor == nullptr) {
-        obs.status = Status::Disabled;
-        return obs;
-    }
+    if (mount.port == 0 || sensor == nullptr) return obs;
 
     // --- 1. read + basic gates -------------------------------------------
     const int32_t rawMm = sensor->get_distance();
@@ -91,11 +89,26 @@ Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, flo
         obs.status = Status::OutOfRange;
         return obs;
     }
-    const int32_t conf = sensor->get_confidence();
-    if (conf != PROS_ERR && conf < cfg::DISTANCE_MIN_CONFIDENCE) {
-        obs.status = Status::LowConfidence;
-        return obs;
+    // PROS only provides meaningful confidence above 200 mm. The calibrated
+    // dock is closer, so rely on its bounded pose/range and majority checks.
+    if (!allowUnscoredCloseRange || rawMm > 200) {
+        const int32_t conf = sensor->get_confidence();
+        if (conf != PROS_ERR && conf < cfg::DISTANCE_MIN_CONFIDENCE) {
+            obs.status = Status::LowConfidence;
+            return obs;
+        }
     }
+    obs.status = Status::OK;
+    return obs;
+}
+}
+
+Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
+                    float poseY, float headingDeg, float maxIncidenceDeg, bool clearWallVerified) {
+    if (!robot::wallResetsConfigured()) return {};
+    Observation obs = readRange(mount, sensor);
+    if (!obs.ok()) return obs;
+    const float d = obs.measured;
 
     // --- 2. raycast to the nearest wall ----------------------------------
     const Ray ray = sensorRay(mount, poseX, poseY, headingDeg);
@@ -211,6 +224,103 @@ Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* senso
     std::sort(values.begin(), values.end());
     good.value = values[values.size() / 2];
     return good;
+}
+
+namespace {
+template<class Read>
+Observation sampleMean(Read read, int samples, int periodMs) {
+    if (samples < 1 || periodMs < 0) return {Status::NoReading};
+
+    Observation last, result;
+    int accepted = 0;
+    double rangeSum = 0, coordSum = 0, sigmaSum = 0;
+    for (int i = 0; i < samples; i++) {
+        if (i > 0) pros::delay(periodMs);
+        last = read();
+        if (!last.ok() || (accepted && last.wall != result.wall)) continue;
+        result = last;
+        ++accepted;
+        rangeSum += last.measured;
+        coordSum += last.value;
+        sigmaSum += last.sigma;
+    }
+    if (accepted < samples / 2 + 1) {
+        if (last.ok()) last.status = Status::NoReading;
+        return last;
+    }
+    result.measured = rangeSum / accepted;
+    // With one fixed pose/heading, wall inversion is affine in range.
+    // Averaging the implied coordinates projects the raw range mean exactly.
+    result.value = coordSum / accepted;
+    result.sigma = sigmaSum / accepted;
+    return result;
+}
+}
+
+Observation observeMean(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
+                        float poseY, float headingDeg, float maxIncidenceDeg, int samples,
+                        int periodMs, bool clearWallVerified) {
+    if (!robot::wallResetsConfigured() || mount.port == 0 || sensor == nullptr) return {};
+    return sampleMean([&] {
+        return observe(mount, sensor, poseX, poseY, headingDeg, maxIncidenceDeg, clearWallVerified);
+    }, samples, periodMs);
+}
+
+namespace {
+// Both dock measurements share one surveyed reference pose and heading.
+Observation observeDockAxis(const cfg::DistanceMount& mount, pros::Distance* sensor,
+                            float poseX, float poseY, float headingDeg, float maxIncidenceDeg,
+                            bool isX, float referenceRangeMm, float maxPriorYErrorIn,
+                            float maxResultErrorIn) {
+    using namespace cfg::skills_dock_reference;
+    if (mount.port == 0 || sensor == nullptr || !std::isfinite(referenceRangeMm) ||
+        referenceRangeMm <= 0) return {};
+    if (!std::isfinite(poseX) || !std::isfinite(poseY) || !std::isfinite(headingDeg) ||
+        std::fabs(poseX - referenceXIn) > maxPriorXErrorIn ||
+        std::fabs(poseY - fieldYIn) > maxPriorYErrorIn) return {Status::OffField};
+    const Ray ray = sensorRay(mount, poseX, poseY, headingDeg);
+    const float normal = isX ? ray.dx : -ray.dy; // East (+X) or south (-Y).
+    if (normal <= 0) return {Status::BadIncidence};
+    const float incidence = std::acos(std::clamp(normal, 0.0f, 1.0f)) / DEG_TO_RAD;
+    if (incidence > maxIncidenceDeg) return {Status::BadIncidence};
+    auto result = sampleMean([&] { return readRange(mount, sensor, true); }, 5, 20);
+    if (!result.ok()) return result;
+
+    // Anchor the local reflection plane to the measured range at heading 0°.
+    // This does not move the wall in the shared field model.
+    const Ray reference = sensorRay(mount, referenceXIn, fieldYIn, 0);
+    const float referenceCoord = isX ? referenceXIn : fieldYIn;
+    const float referenceLens = isX ? reference.sx : reference.sy;
+    const float referenceBeam = isX ? reference.dx : reference.dy;
+    const float plane = referenceLens + referenceRangeMm * MM_TO_IN * referenceBeam;
+    const float mountOffset = isX ? ray.sx - poseX : ray.sy - poseY;
+    const float alongWall = isX ? ray.sy + result.measured * ray.dy : ray.sx + result.measured * ray.dx;
+    result.isX = isX;
+    result.wall = isX ? field::WALL_EAST : field::WALL_SOUTH;
+    result.incidence = incidence;
+    result.sigma = cfg::kalman::R_BASE + cfg::kalman::R_PER_INCH * result.measured +
+                   cfg::kalman::R_PER_DEG * incidence;
+    result.value = plane - mountOffset - result.measured * (isX ? ray.dx : ray.dy);
+    if (std::fabs(result.value - referenceCoord) > maxResultErrorIn ||
+        std::fabs(alongWall) > field::HALF) result.status = Status::OutOfRange;
+    return result;
+}
+}
+
+Observation observeRightDockX(pros::Distance* sensor, float poseX, float poseY,
+                              float headingDeg, float maxIncidenceDeg) {
+    using namespace cfg::right_dock_reset;
+    return observeDockAxis(cfg::DISTANCE_SENSORS[cfg::DS_RIGHT], sensor, poseX, poseY,
+                           headingDeg, maxIncidenceDeg, true, referenceRangeMm,
+                           maxPriorYErrorIn, maxResultXErrorIn);
+}
+
+Observation observeBackDockY(pros::Distance* sensor, float poseX, float poseY,
+                             float headingDeg, float maxIncidenceDeg) {
+    using namespace cfg::back_dock_reset;
+    return observeDockAxis(cfg::DISTANCE_SENSORS[cfg::DS_BACK], sensor, poseX, poseY,
+                           headingDeg, maxIncidenceDeg, false, referenceRangeMm,
+                           maxPriorYErrorIn, maxResultYErrorIn);
 }
 
 int resetFromWalls(uint8_t mask, float maxIncidenceDeg, int samples, int periodMs, bool clearWallVerified,

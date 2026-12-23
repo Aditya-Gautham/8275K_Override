@@ -1,6 +1,6 @@
 # Per-move cascade voltage limits
 
-`cascade_bringup::HeightMoveOptions` sets voltage limits for an upward PID
+`robot::subsystems::HeightMoveOptions` sets voltage limits for an upward PID
 move. These are voltage magnitudes, not physical speed limits. The
 switch-based bottom return uses its own voltages.
 
@@ -9,10 +9,10 @@ switch-based bottom return uses its own voltages.
 Inside the existing enabled-autonomous flow, start a nonblocking request:
 
 ```cpp
-const cascade_bringup::HeightMoveOptions limits{
+const robot::subsystems::HeightMoveOptions limits{
     .minVoltage = 2, .maxVoltage = 6
 };
-const bool accepted = cascade_bringup::moveToHeight(12, 1500, limits);
+const bool accepted = superstructure.cascade().moveToHeight(12, 1500, limits);
 ```
 
 Height is estimated inches above the floor, timeout is milliseconds, and the named

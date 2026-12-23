@@ -85,6 +85,20 @@ Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* senso
                           float poseY, float headingDeg, float maxIncidenceDeg, int samples = 5,
                           int periodMs = 12, bool clearWallVerified = false);
 
+/** Arithmetic mean of validated ranges to the same wall, for a stationary
+ * reset. Like observeMedian(), requires a majority of clean samples. */
+Observation observeMean(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
+                        float poseY, float headingDeg, float maxIncidenceDeg, int samples = 5,
+                        int periodMs = 20, bool clearWallVerified = false);
+
+// Local five-read X calibration only for the east Skills dock. Arguments are
+// in the field-center frame. It does not enable the general wall tracker.
+Observation observeRightDockX(pros::Distance* sensor, float poseX, float poseY,
+                              float headingDeg, float maxIncidenceDeg);
+// Y-only south-wall observation at the same dock. Disabled until calibrated.
+Observation observeBackDockY(pros::Distance* sensor, float poseX, float poseY,
+                             float headingDeg, float maxIncidenceDeg);
+
 /** Bitmask helpers for selecting sensors (indices from cfg::DistanceSensorId). */
 inline constexpr uint8_t maskOf(int id) { return uint8_t(1u << id); }
 

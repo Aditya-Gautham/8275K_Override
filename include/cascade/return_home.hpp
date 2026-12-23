@@ -51,6 +51,7 @@ class SwitchReturnController {
 
     void update(uint32_t now, bool enabled, bool manualOverride, bool request,
                 const cascade_estimation::CascadeState& f, BottomContact bottom) {
+        reachedBottom_ = false;
         state_.commandMv = 0;
         if (!enabled || manualOverride) { cancel(); return; }
         const bool starting = request && !state_.active();
@@ -72,7 +73,8 @@ class SwitchReturnController {
             return;
         }
         if (starting && bottom == BottomContact::Pressed) {
-            state_.phase = Phase::Completed; // Do not push an already seated lift on B.
+            reachedBottom_ = true; // Driver B may request matchload while already down.
+            state_.phase = Phase::Completed; // No lift motion or seating pulse.
             return;
         }
         if (uint32_t(now - startedMs_) >= config_.timeoutMs) {
@@ -80,6 +82,7 @@ class SwitchReturnController {
             return;
         }
         if (!seating_ && bottom == BottomContact::Pressed) {
+            reachedBottom_ = true;
             seating_ = true;
             seatStartedMs_ = now; // First valid press; bounce cannot refresh it.
         }
@@ -91,10 +94,12 @@ class SwitchReturnController {
     }
 
     void cancel() {
+        reachedBottom_ = false;
         if (state_.active()) state_.phase = Phase::Cancelled;
         state_.commandMv = 0;
     }
     State state() const { return state_; }
+    bool reachedBottomThisUpdate() const { return reachedBottom_; }
 
   private:
     SwitchReturnConfig config_;
@@ -102,6 +107,7 @@ class SwitchReturnController {
     uint32_t startedMs_ = 0;
     uint32_t seatStartedMs_ = 0;
     bool seating_ = false;
+    bool reachedBottom_ = false;
 };
 
 // Nonblocking, hardware-independent return-to-start controller.

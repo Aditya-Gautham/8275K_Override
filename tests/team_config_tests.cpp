@@ -6,26 +6,28 @@
 int main() {
     assert((cfg::LEFT_MOTOR_PORTS == std::array<std::int8_t, 3>{-14, -16, -17}));
     assert((cfg::RIGHT_MOTOR_PORTS == std::array<std::int8_t, 3>{11, 13, 15}));
-    assert(cfg::IMU_PORT == 9 && cfg::VERTICAL_POD_PORT == 12 && cfg::HORIZONTAL_POD_PORT == 18);
+    assert(cfg::IMU_PORT == 9 && cfg::VERTICAL_POD_PORT == -12 && cfg::HORIZONTAL_POD_PORT == 18);
     assert(cfg::LEFT_TRACKING_MOTOR_PORTS[0] == -14 && cfg::LEFT_TRACKING_MOTOR_PORTS[1] == -17);
     assert(cfg::RIGHT_TRACKING_MOTOR_PORTS[0] == 11 && cfg::RIGHT_TRACKING_MOTOR_PORTS[1] == 15);
-    assert(cfg::VERTICAL_POD_OFFSET == 0.0f && cfg::VERTICAL_POD_Y == -1.875f);
-    assert(cfg::HORIZONTAL_POD_OFFSET == 4.4f); // team value between spin 4.56 and tape 4.25
-    assert(robot::odometryConfigured() && !robot::wallResetsConfigured()); // pods accepted, wall sensors not yet
+    assert(cfg::VERTICAL_POD_OFFSET == 0.375f && cfg::VERTICAL_POD_Y == -1.875f);
+    assert(cfg::HORIZONTAL_POD_OFFSET == 5.0f);
+    assert(robot::odometryConfigured() && !robot::wallResetsConfigured()); // general wall map still disabled
     assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE);
     assert(robot::odometryInputsConfigured() && robot::odometryCalibrationConfigured());
     assert(cfg::ODOMETRY_GEOMETRY_VALIDATED && cfg::ODOMETRY_CALIBRATION_ENABLED);
     assert(!cfg::WALL_GEOMETRY_VALIDATED);
-    for (const auto& sensor : cfg::DISTANCE_SENSORS) assert(sensor.port == 0);
-    assert(cascade_bringup::validPorts());
-    assert(cascade_bringup::rotationPort == 6);
-    assert((cascade_bringup::initialReversals == std::array<bool, 3>{false, true, true}));
-    assert(cascade_bringup::encoderConfig.inchesPerExternalRevolution > 0);
-    assert(cascade_bringup::encoderConfig.bottomHeightIn == 6.0);
-    assert(cascade_bringup::motorPorts[2] == 20 && cascade_bringup::cartridgeRpm[2] == 200);
-    assert(cascade_bringup::switchReturnConfig.downMv == 11000);
-    assert(cascade_bringup::switchReturnConfig.seatMv == 8000 && cascade_bringup::switchReturnConfig.seatMs == 200);
-    assert(cascade_bringup::bottomSwitchPort == 'H' && cascade_bringup::bottomSwitchPressedHigh);
+    for (int i = 0; i < cfg::DS_COUNT; ++i)
+        assert(cfg::DISTANCE_SENSORS[i].port == (i == cfg::DS_RIGHT ? 5 : i == cfg::DS_BACK ? 10 : 0));
+    assert(drive_bringup::pending::radioPort == 8);
+    assert(robot::subsystems::cascade_config::validPorts());
+    assert(robot::subsystems::cascade_config::rotationPort == 6);
+    assert((robot::subsystems::cascade_config::initialReversals == std::array<bool, 3>{false, true, true}));
+    assert(robot::subsystems::cascade_config::encoderConfig.inchesPerExternalRevolution > 0);
+    assert(robot::subsystems::cascade_config::encoderConfig.bottomHeightIn == 6.0);
+    assert(robot::subsystems::cascade_config::motorPorts[2] == 20 && robot::subsystems::cascade_config::cartridgeRpm[2] == 200);
+    assert(robot::subsystems::cascade_config::switchReturnConfig.downMv == 11000);
+    assert(robot::subsystems::cascade_config::switchReturnConfig.seatMv == 8000 && robot::subsystems::cascade_config::switchReturnConfig.seatMs == 200);
+    assert(robot::subsystems::cascade_config::bottomSwitchPort == 'H' && robot::subsystems::cascade_config::bottomSwitchPressedHigh);
     assert(robot::subsystems::active_toggle_config::opticalPort == 7);
-    assert(cascade_bringup::encoderConfig.externalSign == 1);
+    assert(robot::subsystems::cascade_config::encoderConfig.externalSign == 1);
 }
