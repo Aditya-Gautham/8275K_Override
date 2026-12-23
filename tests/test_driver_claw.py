@@ -8,7 +8,74 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DriverClawTests(unittest.TestCase):
-    def test_claw_and_y_return_controls_are_independent(self):
+    def test_bottom_contact_and_autonomous_lift_assist(self):
+        source = (ROOT / "src/robot/superstructure.cpp").read_text()
+        service = source[source.index("void Superstructure::serviceClaw() {"):
+                         source.index("} // namespace robot")]
+        fixture = r'''
+            #include <cassert>
+            #include "robot/intake_lift_delay.hpp"
+            #include "subsystems/cascade_config.hpp"
+            bool homeContact = false;
+            bool liftAvailable = true;
+            unsigned now = 0, trip = 0, generation = 1, liftRequests = 0, matchloadRequests = 0;
+            namespace pros { unsigned millis() { return now; } }
+            namespace cascade_bringup {
+                bool consumeDriverHomeContact() { bool edge = homeContact; homeContact = false; return edge; }
+                unsigned captureLiftGeneration() { return generation; }
+                bool canMoveToCarryHeightInAutonomous(unsigned token) { return liftAvailable && token == generation; }
+                bool moveToCarryHeightInAutonomous(unsigned token) {
+                    assert(canMoveToCarryHeightInAutonomous(token));
+                    ++liftRequests;
+                    return true;
+                }
+            }
+            namespace robot {
+                struct Claw {
+                    void service(bool home) { if (home) ++matchloadRequests; }
+                    unsigned closeTripToken() const { return trip; }
+                };
+                class Superstructure { Claw claw_; public: void serviceClaw(); };
+                // SERVICE
+            }
+            int main() {
+                robot::Superstructure bot;
+                bot.serviceClaw(); assert(matchloadRequests == 0);
+                homeContact = true;
+                bot.serviceClaw(); assert(matchloadRequests == 1);
+                bot.serviceClaw(); assert(matchloadRequests == 1);
+                auto tick = [&](unsigned time) { now = time; bot.serviceClaw(); };
+                trip = 1;
+                tick(100);
+                tick(299); assert(liftRequests == 0);
+                tick(300); assert(liftRequests == 1);
+                tick(700); assert(liftRequests == 1);
+                trip = 2;
+                tick(1000);
+                trip = 0;
+                tick(1200); assert(liftRequests == 1); // Close ended before lift request.
+                trip = 3;
+                tick(1300);
+                ++generation;
+                tick(1500); assert(liftRequests == 1); // Replaced by an explicit lift request.
+                trip = 4;
+                liftAvailable = false;
+                tick(1800);
+                liftAvailable = true;
+                tick(2100); assert(liftRequests == 1); // Never defer a skipped trip.
+                trip = 5;
+                tick(0xfffffff0u);
+                tick(183); assert(liftRequests == 1);
+                tick(184); assert(liftRequests == 2);
+            }
+        '''.replace("// SERVICE", service)
+        with tempfile.TemporaryDirectory(prefix="8275k-bottom-contact-") as directory:
+            executable = Path(directory) / "bottom-contact"
+            subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "include"),
+                            "-x", "c++", "-", "-o", str(executable)], input=fixture, text=True, check=True, timeout=60)
+            subprocess.run([str(executable)], check=True, timeout=10)
+
+    def test_driver_pid_and_b_return(self):
         source = (ROOT / "src/main.cpp").read_text()
         start = source.index("void opcontrol() {")
         # opcontrol is the final function; assert this to avoid copying unrelated code.

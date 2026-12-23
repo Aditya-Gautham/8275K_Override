@@ -4,64 +4,59 @@
 #include <cstdint>
 #include <optional>
 #include "pros/motors.hpp"
-#include "robot/driver_controls.hpp"
+#include "pros/rotation.hpp"
+#include "subsystems/ratchet_claw_config.hpp"
 
 namespace robot::subsystems {
-struct RatchetClawConfig {
-    int port = drive_bringup::pending::clawMotorPort;
-    bool reversed = false; // Provisional: confirm forward intakes on the robot.
-    int intakeVoltageMv = 12000;
-    int openVoltageMv = 12000;
-    int retentionVoltageMv = 3000; // Inward voltage after the current wall latches.
-    int intakeCurrentWallMa = 1000; // Provisional: tune against free intake and pin contact.
-    uint32_t intakeSpinupMs = 100;
-    uint32_t intakeWallConfirmMs = 60;
-    uint32_t intakeCurrentMaxGapMs = 30; // Do not count gaps as sustained current.
-};
-
-// P3 owner. Callers publish intents; the persistent output task owns all
-// runtime motor writes and intake timing.
+// Sole P3/P2 owner. The persistent output task owns all runtime motor writes.
 class RatchetClaw {
   public:
-    enum class IntakeLimit { None, CurrentWall, CurrentUnavailable };
-    explicit RatchetClaw(RatchetClawConfig config = {}) : config_(config) {}
+    enum class PositionState { Idle, Closing, Opening, OpenHold, Centering,
+                               CenterSettling, CenterHold, SensorFault, Timeout, MotorFault };
+    static constexpr int invalidAngleCdeg = 36000;
+    explicit RatchetClaw(RatchetClawConfig config = {}) : config_(config), pid_(config.pid) {}
     void initialize();
     // Nonblocking, enabled-autonomous only. True means the command was
     // accepted, not that the jaws moved or a pin was captured.
-    bool intake();
-    bool outtake(); // Latch reverse until intake(), stop(), or the route ends.
-    void beginDriverControl(bool intakeHeld, bool openHeld);
-    void updateDriverInput(bool enabled, bool intakeHeld, bool openHeld);
+    bool open(); // Same action as R2.
+    bool close(ClawCloseOptions options = {}); // Continuous, current-limited grip; no angle target.
+    bool matchload(); // Same jaw-only action as R1's matchload; does not lower the lift.
+    void beginDriverControl(bool closeHeld, bool openHeld);
+    void updateDriverInput(bool enabled, bool closeHeld, bool openHeld);
     void stop();
-    void service(); // Call only from the persistent output task.
-    bool intaking() const { return mode_.load() == Mode::Intaking; } // Not pin detection.
-    bool opening() const { return mode_.load() == Mode::Opening; }
-    IntakeLimit intakeLimit() const { return intakeLimit_.load(); }
-    int intakeCurrentMa() const { return intakeCurrentMa_.load(); } // -1 if unavailable.
+    void service(bool driverHomeContact = false); // Persistent output task only.
+    bool closing() const { return positionState() == PositionState::Closing; } // Not pin detection.
+    uint32_t closeTripToken() const; // Zero until a valid current trip on this close attempt.
+    PositionState positionState() const { return positionState_.load(); }
+    int angleCdeg() const { return angleCdeg_.load(); } // Absolute sensor angle, 0–35999, or invalidAngleCdeg.
     bool connected();
 
   private:
-    using Mode = driver_controls::ClawMode;
-    enum class Request : uint32_t { Stop, Driver, Intake, Outtake };
-    static constexpr uint32_t kindMask = 3, flagsMask = 15;
+    enum class Request : uint32_t { Stop, Driver, Close, Open, Matchload };
+    static constexpr uint32_t kindMask = 7, flagsMask = 31;
+    static constexpr uint32_t initialR1Held = 8, initialR2Held = 16; // Driver requests only.
+    static constexpr uint32_t skipLiftAssist = 8; // Close requests only.
     static uint32_t nextRequest(uint32_t previous, Request kind, uint32_t flags = 0);
-    bool publishAutonomous(Request kind);
-    void brake();
-    void resetIntake(uint32_t now);
-    IntakeLimit checkIntakeCurrent(uint32_t now);
+    bool publishAutonomous(Request kind, uint32_t flags = 0);
+    bool ensureHoldMode();
+    bool brake();
     RatchetClawConfig config_;
+    claw_pid::Controller pid_;
     std::optional<pros::Motor> motor_; // No device setup before initialize().
-    std::atomic<Mode> mode_ {Mode::Stopped};
-    std::atomic<IntakeLimit> intakeLimit_ {IntakeLimit::None};
-    std::atomic<int> intakeCurrentMa_ {-1};
+    std::optional<pros::Rotation> rotation_;
+    std::atomic<PositionState> positionState_ {PositionState::Idle};
+    std::atomic<int> angleCdeg_ {invalidAngleCdeg};
     // Upper bits identify the request; driver payloads from old control
     // sessions cannot be consumed by a new one.
     std::atomic<uint32_t> requested_ {0}, driverFrame_ {0}, driverUpdated_ {0};
+    std::atomic<uint32_t> trippedRequest_ {0}, activeTrip_ {0};
     uint32_t seenRequest_ = 0;
-    bool needsBrake_ = false;
+    bool needsBrake_ = true;
+    bool holdConfigured_ = false;
     // Owned by service(), not the competition callbacks.
-    uint32_t intakeStarted_ = 0, lastCurrentSample_ = 0;
-    std::optional<uint32_t> currentWallSince_;
-    driver_controls::ClawButtons buttons_;
+    uint32_t tripSequence_ = 0;
+    Request driverGoal_ = Request::Stop;
+    bool r1WasHeld_ = true, r2WasHeld_ = true;
+    bool targetFinished_ = false, aborted_ = false;
 };
 } // namespace robot::subsystems

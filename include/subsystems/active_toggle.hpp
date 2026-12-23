@@ -26,6 +26,7 @@ class ActiveToggle {
     // accepted after two fresh target readings. Do not call from a sampler or
     // motion hook. The SELECT alliance is latched when this request starts.
     Result alignToAlliance(uint32_t timeoutMs = 1500);
+    bool autonomousAlignmentActive() const;
     Status status() const;
 
     // Shared P20 transport: the cascade sampler remains its sole motor writer.

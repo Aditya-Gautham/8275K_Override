@@ -285,7 +285,7 @@ constexpr bool SOLO_AWP_REQUIRE_TOGGLE = true;
 constexpr uint32_t SOLO_AWP_TOGGLE_TIMEOUT_MS = 2500; // alignToAlliance allows up to 10000
 
 // Rebuilt-robot calls used here:
-//   claw.intake() / claw.outtake()     ratchet claw: pull in / let go (replaces manualClaw close / open)
+//   claw.close() / claw.open()      motorized claw: grip / release
 //   cascade_bringup::moveToHeight(h)   lift UP to h; it never drives down, and the lift's bottom is 6.0 in
 //   cascade_bringup::returnToBottom()  the only way to lower: all the way down for a pickup
 void soloAWP() {
@@ -293,7 +293,7 @@ void soloAWP() {
     startPose(5.5, -15, 180);
     distanceOdom.syncToPods();
     auto& claw = superstructure.claw();
-    //claw.intake(); // intaking from the very first instant: grips the preload
+    //claw.close({.liftAssist = false}); // intaking from the very first instant: grips the preload
 
     // Toggle first. It shares a motor with the lift, so it must finish before
     // the first lift request, and nothing drives until it reports a match.
@@ -312,20 +312,20 @@ void soloAWP() {
     cascade_bringup::stop();
     cascade_bringup::lowerToHeight(9.5); // lower target: moveToHeight only raises, so the lift holds 8.5
     pros::delay(250);
-    claw.outtake(); // goal 1: release the preload
+    claw.open(); // goal 1: release the preload
     pros::delay(250);
     // move away, drop the lift for the first pin-cone pickup
     chassis.moveToPoint(11, -8, 1500, {.minSpeed = 45, .earlyExitRange = 2});
     cascade_bringup::stop();
     pros::delay(100);
     cascade_bringup::returnToBottom();
-    claw.intake(); // jaws pulling in before it reaches the pin
+    claw.close({.liftAssist = false}); // jaws pulling in before it reaches the pin
     // backward to the first pin cone combo, swing onto it, grab
     chassis.turnToPoint(14.5, -11.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
     chassis.moveToPoint(14.5, -11.5, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
     chassis.swingToHeading(0, DriveSide::LEFT, 750, {.minSpeed = 90, .earlyExitRange = 5});
     chassis.waitUntilDone();
-    claw.intake(); // grab (was manualClaw.close())
+    claw.close({.liftAssist = false}); // grab (was manualClaw.close())
     cascade_bringup::stop();
     pros::delay(100);
     cascade_bringup::moveToHeight(17.5);
@@ -339,7 +339,7 @@ void soloAWP() {
     cascade_bringup::stop();
     cascade_bringup::lowerToHeight(11); // lower target: holds 12.5
     pros::delay(200);
-    claw.outtake(); // goal 1 again: score the combo
+    claw.open(); // goal 1 again: score the combo
     pros::delay(200);
     cascade_bringup::stop();
     // cross to the other side, drop the lift for the second pickup
@@ -347,14 +347,14 @@ void soloAWP() {
     chassis.moveToPoint(5, -5, 1500, {.minSpeed = 120, .earlyExitRange = 5, .pidSelector = 1});
     chassis.moveToPoint(-12, -9, 1500, {.minSpeed = 40, .earlyExitRange = 4, .pidSelector = 1});
     cascade_bringup::returnToBottom(); // was height 2.75
-    claw.intake();
+    claw.close({.liftAssist = false});
     // backward to the second pin cone combo, swing onto it, grab
     chassis.turnToPoint(-17.5, -13, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 20, .earlyExitRange = 3});
     chassis.moveToPoint(-17.5, -13, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
     chassis.swingToHeading(0, DriveSide::RIGHT, 650, {.minSpeed = 75, .earlyExitRange = 5});
     chassis.waitUntilDone();
     //wallReset(); // ~80 ms: back sensor south wall (Y), left sensor west wall (X)
-    claw.intake(); // grab the combo
+    claw.close({.liftAssist = false}); // grab the combo
     cascade_bringup::stop();
     pros::delay(100);
     cascade_bringup::moveToHeight(20); // raise for the goal
@@ -367,7 +367,7 @@ void soloAWP() {
     cascade_bringup::lowerToHeight(13); // lower target: holds 16
     // wallReset(); // Distance reset temporarily disabled.
     pros::delay(200);
-    claw.outtake(); // goal 2: score the combo
+    claw.open(); // goal 2: score the combo
     pros::delay(150);
     cascade_bringup::stop();
     chassis.moveToPoint(-7, -3, 1500, {.minSpeed = 40, .earlyExitRange = 2});
@@ -377,7 +377,7 @@ void soloAWP() {
     //chassis.moveToPoint(11, 19, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 2});
     chassis.moveToPoint(23.5, 25.5, 1500, {.forwards = false, .minSpeed = 25, .earlyExitRange = 2});
     chassis.waitUntil(28);
-    claw.intake(); // grab the last pin
+    claw.close({.liftAssist = false}); // grab the last pin
     pros::delay(150);
     cascade_bringup::stop();
     cascade_bringup::moveToHeight(20);
@@ -387,7 +387,7 @@ void soloAWP() {
     cascade_bringup::stop();
     cascade_bringup::lowerToHeight(14); // lower target: holds 18
     pros::delay(200);
-    claw.outtake();
+    claw.open();
     chassis.moveToPoint(44, 63, 1300, {.minSpeed = 60, .earlyExitRange = 4, .pidSelector = 1});
     chassis.moveToPoint(65, 62, 1400, {.minSpeed = 60, .pidSelector = 1});
     if (toggled != robot::subsystems::ActiveToggle::Result::Matched) {
@@ -402,7 +402,7 @@ void soloAWP() {
     cascade_bringup::stop();
     cascade_bringup::lowerToHeight(19); // lower target: holds 18
     pros::delay(200);
-    claw.outtake(); // goal 3: score the last pin
+    claw.open(); // goal 3: score the last pin
     */
      // <- closes the block you commented out above ("move away, drop the lift..."). Delete this line and that /* together.
 }

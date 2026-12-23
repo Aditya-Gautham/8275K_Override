@@ -1,5 +1,5 @@
 #include "subsystems/ratchet_claw.hpp"
-#include <algorithm>
+#include <cstdlib>
 #include "pros/error.h"
 #include "pros/rtos.h"
 #include "robot/mode.hpp"
@@ -12,10 +12,20 @@ bool autonEnabled() { return robot::autonomousEnabled() && !robot::driverEnabled
 void RatchetClaw::initialize() {
     if (motor_) return;
     if (config_.port < 1 || config_.port > 21 ||
-        config_.intakeVoltageMv <= 0 || config_.intakeVoltageMv > 12000) return;
+        config_.rotationPort < 1 || config_.rotationPort > 21 || config_.rotationPort == config_.port ||
+        config_.openAngleCdeg >= 0 || config_.openAngleCdeg <= -18000 ||
+        config_.matchloadAngleCdeg <= config_.openAngleCdeg || config_.matchloadAngleCdeg >= 18000 ||
+        config_.matchloadToleranceCdeg <= 0 ||
+        config_.matchloadToleranceCdeg >= 18000 - config_.matchloadAngleCdeg ||
+        config_.matchloadToleranceCdeg >= config_.matchloadAngleCdeg - config_.openAngleCdeg ||
+        config_.openToleranceCdeg <= 0 || config_.openToleranceCdeg >= -config_.openAngleCdeg ||
+        config_.closeVoltageMv <= 0 || config_.closeVoltageMv > 12000 ||
+        config_.closeCurrentLimitMa <= 0 || config_.closeCurrentLimitMa == PROS_ERR ||
+        config_.limitedCloseVoltageMv <= 0 || config_.limitedCloseVoltageMv > config_.closeVoltageMv ||
+        config_.maxTravelMv <= 0 || config_.maxTravelMv > 12000 ||
+        config_.pid.maxIntegralMv > config_.maxTravelMv || !config_.pid.valid()) return;
     motor_.emplace(config_.reversed ? -config_.port : config_.port, pros::MotorGears::green);
-    motor_->set_brake_mode(pros::MotorBrake::hold);
-    needsBrake_ = true;
+    rotation_.emplace(config_.rotationPort); // Keep the sensor's stored zero; never tare here.
     brake(); // Before the output task starts.
 }
 
@@ -23,139 +33,187 @@ uint32_t RatchetClaw::nextRequest(uint32_t previous, Request kind, uint32_t flag
     return ((previous & ~flagsMask) + flagsMask + 1u) | uint32_t(kind) | flags;
 }
 
-void RatchetClaw::resetIntake(uint32_t now) {
-    intakeLimit_.store(IntakeLimit::None);
-    intakeCurrentMa_.store(-1);
-    intakeStarted_ = lastCurrentSample_ = now;
-    currentWallSince_.reset();
+bool RatchetClaw::ensureHoldMode() {
+    if (!holdConfigured_) {
+        holdConfigured_ = motor_->set_brake_mode(pros::MotorBrake::hold) == PROS_SUCCESS;
+        needsBrake_ = true;
+    }
+    return holdConfigured_;
 }
 
-void RatchetClaw::brake() {
-    mode_.store(Mode::Stopped);
+bool RatchetClaw::brake() {
+    const bool holding = ensureHoldMode();
     if (needsBrake_) needsBrake_ = motor_->brake() != PROS_SUCCESS;
+    return holding && !needsBrake_;
 }
 
 void RatchetClaw::stop() {
     auto previous = requested_.load();
     for (;;) {
         const bool keepDriver = (previous & kindMask) == uint32_t(Request::Driver) && robot::driverEnabled();
-        const auto next = keepDriver ? nextRequest(previous, Request::Driver, 4u | 8u) :
+        const auto next = keepDriver ? nextRequest(previous, Request::Driver, initialR1Held | initialR2Held) :
                                       nextRequest(previous, Request::Stop);
         if (requested_.compare_exchange_weak(previous, next)) return;
     }
 }
 
-bool RatchetClaw::publishAutonomous(Request kind) {
+bool RatchetClaw::publishAutonomous(Request kind, uint32_t flags) {
     auto previous = requested_.load();
-    if (!autonEnabled() || !connected()) return false;
-    if (kind == Request::Outtake && (config_.openVoltageMv <= 0 || config_.openVoltageMv > 12000)) return false;
-    if ((previous & kindMask) == uint32_t(kind)) return requested_.load() == previous && autonEnabled();
-    return requested_.compare_exchange_strong(previous, nextRequest(previous, kind));
+    if (!autonEnabled() || !motor_ || !motor_->is_installed() ||
+        (kind != Request::Close && !rotation_->is_installed())) return false;
+    return requested_.compare_exchange_strong(previous, nextRequest(previous, kind, flags));
 }
 
-bool RatchetClaw::intake() { return publishAutonomous(Request::Intake); }
-bool RatchetClaw::outtake() { return publishAutonomous(Request::Outtake); }
+bool RatchetClaw::open() { return publishAutonomous(Request::Open); }
+bool RatchetClaw::close(ClawCloseOptions options) {
+    return publishAutonomous(Request::Close, options.liftAssist ? 0 : skipLiftAssist);
+}
+bool RatchetClaw::matchload() { return publishAutonomous(Request::Matchload); }
 
-void RatchetClaw::beginDriverControl(bool intakeHeld, bool openHeld) {
+uint32_t RatchetClaw::closeTripToken() const {
+    const auto trip = activeTrip_.load();
+    return trip != 0 && closing() && trippedRequest_.load() == requested_.load() &&
+           activeTrip_.load() == trip ? trip : 0;
+}
+
+void RatchetClaw::beginDriverControl(bool closeHeld, bool openHeld) {
     auto previous = requested_.load();
     if (!robot::driverEnabled()) return;
-    const uint32_t initialButtons = (intakeHeld ? 4u : 0u) | (openHeld ? 8u : 0u);
+    const uint32_t initialButtons = (closeHeld ? initialR1Held : 0u) | (openHeld ? initialR2Held : 0u);
     requested_.compare_exchange_strong(previous, nextRequest(previous, Request::Driver, initialButtons));
 }
 
-void RatchetClaw::updateDriverInput(bool enabled, bool intakeHeld, bool openHeld) {
+void RatchetClaw::updateDriverInput(bool enabled, bool closeHeld, bool openHeld) {
     const auto request = requested_.load();
     if ((request & kindMask) != uint32_t(Request::Driver) || !robot::driverEnabled()) return;
-    const uint32_t inputs = 8u | (enabled ? 1u : 0u) | (intakeHeld ? 2u : 0u) | (openHeld ? 4u : 0u);
+    const uint32_t inputs = 8u | (enabled ? 1u : 0u) | (closeHeld ? 2u : 0u) | (openHeld ? 4u : 0u);
     driverUpdated_.store(pros::c::millis());
     driverFrame_.store((request & ~flagsMask) | inputs);
 }
 
-RatchetClaw::IntakeLimit RatchetClaw::checkIntakeCurrent(uint32_t now) {
-    if (config_.intakeCurrentWallMa <= 0 || config_.intakeCurrentWallMa == PROS_ERR ||
-        config_.intakeCurrentMaxGapMs == 0) return IntakeLimit::CurrentUnavailable;
-    if (uint32_t(now - intakeStarted_) < config_.intakeSpinupMs) return IntakeLimit::None;
-
-    const int current = motor_->get_current_draw();
-    if (current == PROS_ERR || current < 0) {
-        intakeCurrentMa_.store(-1);
-        return IntakeLimit::CurrentUnavailable;
-    }
-    intakeCurrentMa_.store(current);
-    // A lower draw at the reduced voltage must not send the claw back to 12 V.
-    if (intakeLimit_.load() == IntakeLimit::CurrentWall) return IntakeLimit::CurrentWall;
-    if (uint32_t(now - lastCurrentSample_) > config_.intakeCurrentMaxGapMs ||
-        current < config_.intakeCurrentWallMa) currentWallSince_.reset();
-    lastCurrentSample_ = now;
-    if (current < config_.intakeCurrentWallMa) return IntakeLimit::None;
-    if (!currentWallSince_) currentWallSince_ = now;
-    return uint32_t(now - *currentWallSince_) >= config_.intakeWallConfirmMs ?
-        IntakeLimit::CurrentWall : IntakeLimit::None;
-}
-
-void RatchetClaw::service() {
+void RatchetClaw::service(bool driverHomeContact) {
     if (!motor_) return;
     const auto job = requested_.load();
     const auto kind = static_cast<Request>(job & kindMask);
     const auto now = pros::c::millis();
-    const bool changed = job != seenRequest_;
-    if (changed) {
+    bool newAttempt = job != seenRequest_;
+    if (newAttempt) {
         seenRequest_ = job;
-        if (kind == Request::Driver) buttons_.begin((job & 4u) != 0, (job & 8u) != 0);
-        resetIntake(now);
+        driverGoal_ = Request::Stop;
+        r1WasHeld_ = (job & initialR1Held) != 0;
+        r2WasHeld_ = (job & initialR2Held) != 0;
     }
 
-    const auto previous = changed ? Mode::Stopped : mode_.load();
+    const int rawAngle = rotation_->is_installed() ? rotation_->get_angle() : invalidAngleCdeg;
+    const bool validAngle = rawAngle >= 0 && rawAngle < invalidAngleCdeg;
+    const bool motorOnline = motor_->is_installed();
+    if (!motorOnline) { holdConfigured_ = false; needsBrake_ = true; } // Reassert HOLD after reconnection.
+    angleCdeg_.store(validAngle ? rawAngle : invalidAngleCdeg);
+    // Work on the signed arc through zero: 290 degrees is -70, never +290.
+    const int angle = validAngle ? (rawAngle >= 18000 ? rawAngle - invalidAngleCdeg : rawAngle) : 0;
     const bool driver = kind == Request::Driver;
-    const auto cancelThisJob = [&] {
-        // Never revoke a newer command if it arrived during this tick.
-        auto expected = job;
-        requested_.compare_exchange_strong(expected, nextRequest(job, Request::Stop));
-    };
-    Mode next = Mode::Stopped;
+    Request goal = Request::Stop;
     if (driver && robot::driverEnabled()) {
         const auto frame = driverFrame_.load();
-        if ((frame & ~flagsMask) == (job & ~flagsMask) && (frame & 8u)) {
-            const bool fresh = uint32_t(pros::c::millis() - driverUpdated_.load()) <= 50;
-            const bool enabled = fresh && (frame & 1u) && connected();
-            next = buttons_.update(previous, enabled, (frame & 2u) != 0, (frame & 4u) != 0);
+        const bool ownsFrame = (frame & ~flagsMask) == (job & ~flagsMask) && (frame & 8u);
+        const bool fresh = uint32_t(pros::c::millis() - driverUpdated_.load()) <= 50;
+        if (ownsFrame && fresh && (frame & 1u)) {
+            const bool r1 = (frame & 2u) != 0, r2 = (frame & 4u) != 0;
+            if (r2 && !r2WasHeld_) { driverGoal_ = Request::Open; newAttempt = true; }
+            else if (r1 && !r1WasHeld_) {
+                driverGoal_ = driverGoal_ == Request::Close ? Request::Matchload : Request::Close;
+                newAttempt = true;
+            } else if (driverHomeContact) {
+                const bool inBand = validAngle &&
+                    std::abs(angle - config_.matchloadAngleCdeg) <= config_.matchloadToleranceCdeg;
+                // B always selects matchload, but must not restart an active
+                // matchload move or release HOLD when already in its band.
+                newAttempt |= driverGoal_ != Request::Matchload || aborted_ || (targetFinished_ && !inBand);
+                driverGoal_ = Request::Matchload;
+            }
+            r1WasHeld_ = r1;
+            r2WasHeld_ = r2;
+        } else if (ownsFrame) {
+            // A lost link or stale input must not resume a previous move on reconnect.
+            driverGoal_ = Request::Stop;
+            r1WasHeld_ = r2WasHeld_ = true;
         }
-    } else if ((kind == Request::Intake || kind == Request::Outtake) && autonEnabled() && connected()) {
-        next = kind == Request::Intake ? Mode::Intaking : Mode::Opening;
+        goal = driverGoal_;
+    } else if ((kind == Request::Close || kind == Request::Open || kind == Request::Matchload) && autonEnabled()) {
+        goal = kind;
     } else if (kind != Request::Stop) {
-        cancelThisJob();
+        auto expected = job;
+        requested_.compare_exchange_strong(expected, nextRequest(job, Request::Stop));
     }
 
-    if (next != previous) resetIntake(now);
-    int voltage = 0;
-    if (next == Mode::Opening && config_.openVoltageMv > 0 && config_.openVoltageMv <= 12000)
-        voltage = -config_.openVoltageMv;
-    else if (next == Mode::Intaking) {
-        const auto limit = checkIntakeCurrent(now);
-        intakeLimit_.store(limit);
-        if (limit == IntakeLimit::CurrentUnavailable) {
-            if (!driver) cancelThisJob();
-            motor_->set_brake_mode(pros::MotorBrake::hold);
-        } else {
-            const int retained = std::clamp(config_.retentionVoltageMv, 0, config_.intakeVoltageMv);
-            voltage = limit == IntakeLimit::CurrentWall ? retained : config_.intakeVoltageMv;
+    if (newAttempt || goal == Request::Stop) {
+        targetFinished_ = aborted_ = false;
+        activeTrip_.store(0);
+    }
+    if (goal == Request::Stop) {
+        positionState_.store(validAngle ? PositionState::Idle : PositionState::SensorFault);
+        if (motorOnline) brake();
+        return;
+    }
+    if (aborted_) { if (motorOnline) brake(); return; }
+    const auto abort = [&](PositionState fault) {
+        aborted_ = true;
+        activeTrip_.store(0);
+        positionState_.store(fault);
+        if (motorOnline) brake();
+    };
+    const bool closing = goal == Request::Close;
+    const bool centering = goal == Request::Matchload;
+    if (!motorOnline) { abort(PositionState::MotorFault); return; }
+    if (!closing && !validAngle) { abort(PositionState::SensorFault); return; }
+    // Recheck ownership before changing the motor command.
+    if (requested_.load() != job || (driver ? !robot::driverEnabled() : !autonEnabled())) {
+        brake();
+        return;
+    }
+    if (!ensureHoldMode()) { abort(PositionState::MotorFault); return; }
+    const auto applyVoltage = [&](int mv, PositionState state) {
+        needsBrake_ = true;
+        if (motor_->move_voltage(mv) != PROS_SUCCESS) { abort(PositionState::MotorFault); return false; }
+        positionState_.store(state);
+        return true;
+    };
+    if (closing) {
+        // Close has no angle target or timeout. Current only limits voltage.
+        const int currentMa = motor_->get_current_draw();
+        const bool validCurrent = currentMa != PROS_ERR && currentMa >= 0;
+        const bool tripped = validCurrent && currentMa >= config_.closeCurrentLimitMa;
+        const bool applied = applyVoltage(validCurrent && !tripped ? config_.closeVoltageMv : config_.limitedCloseVoltageMv,
+                                          PositionState::Closing);
+        if (applied && tripped && (driver || !(job & skipLiftAssist)) &&
+            !activeTrip_.load() && requested_.load() == job) {
+            if (++tripSequence_ == 0) ++tripSequence_;
+            trippedRequest_.store(job);
+            activeTrip_.store(tripSequence_);
         }
-    }
-    // Recheck ownership right before a nonzero write. No other task writes P3.
-    if (!voltage || requested_.load() != job || (driver ? !robot::driverEnabled() : !autonEnabled())) {
-        brake();
         return;
     }
-    needsBrake_ = true; // If a powered write fails, attempt a zero immediately.
-    if (motor_->move_voltage(voltage) != PROS_SUCCESS) {
-        if (!driver) cancelThisJob();
-        brake();
+    if (newAttempt) {
+        const int target = centering ? config_.matchloadAngleCdeg : config_.openAngleCdeg;
+        pid_.start(now, angle, {.targetCdeg = target,
+                               .toleranceCdeg = centering ? config_.matchloadToleranceCdeg : config_.openToleranceCdeg,
+                               .maxMv = config_.maxTravelMv});
+    }
+    using Phase = claw_pid::Phase;
+    const auto output = targetFinished_ ? claw_pid::Output{Phase::Settled} : pid_.update(now, angle);
+    if (output.phase == Phase::TimedOut) { abort(PositionState::Timeout); return; }
+    if (output.phase == Phase::Settled) {
+        targetFinished_ = true;
+        const auto state = centering ? PositionState::CenterHold : PositionState::OpenHold;
+        positionState_.store(brake() ? state : PositionState::MotorFault);
         return;
     }
-    mode_.store(next);
+    applyVoltage(output.voltageMv, centering ?
+                 (output.phase == Phase::Settling ? PositionState::CenterSettling : PositionState::Centering) :
+                 PositionState::Opening);
 }
 
 bool RatchetClaw::connected() {
-    return motor_ && motor_->is_installed();
+    return motor_ && motor_->is_installed() && rotation_ && rotation_->is_installed();
 }
 } // namespace robot::subsystems

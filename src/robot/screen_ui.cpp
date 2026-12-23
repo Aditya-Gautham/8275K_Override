@@ -594,17 +594,27 @@ void drawCascade() {
     auto& ratchetClaw = superstructure.claw();
     const auto toggle = superstructure.activeToggle().status();
     const auto lift = cascade_bringup::status();
-    const bool clawConnected = ratchetClaw.connected();
-    using IntakeLimit = robot::subsystems::RatchetClaw::IntakeLimit;
-    const auto limit = ratchetClaw.intakeLimit();
-    const char* clawState = ratchetClaw.opening() ? "OPENING" :
-                            limit == IntakeLimit::CurrentWall ? "RETAIN" :
-                            ratchetClaw.intaking() ? "INTAKE" :
-                            limit == IntakeLimit::CurrentUnavailable ? "HOLD (NO CURRENT)" : "HOLD";
-    const int intakeMa = ratchetClaw.intakeCurrentMa();
-    if (!clawConnected) label(8, 40, COL_WARN, "Claw P3: MISSING");
-    else if (intakeMa >= 0) label(8, 40, COL_TEXT, "Claw P3: %s | %d mA", clawState, intakeMa);
-    else label(8, 40, limit == IntakeLimit::CurrentUnavailable ? COL_WARN : COL_TEXT, "Claw P3: %s", clawState);
+    using ClawState = robot::subsystems::RatchetClaw::PositionState;
+    const auto state = ratchetClaw.positionState();
+    const char* clawState = "IDLE";
+    switch (state) {
+        case ClawState::Idle: break;
+        case ClawState::Closing: clawState = "CLOSING"; break;
+        case ClawState::Opening: clawState = "OPENING"; break;
+        case ClawState::OpenHold: clawState = "OPEN HOLD"; break;
+        case ClawState::Centering: clawState = "MATCHLOAD MOVE"; break;
+        case ClawState::CenterSettling: clawState = "MATCHLOAD SETTLING"; break;
+        case ClawState::CenterHold: clawState = "MATCHLOAD HOLD"; break;
+        case ClawState::SensorFault: clawState = "ANGLE FAULT"; break;
+        case ClawState::Timeout: clawState = "TIMEOUT"; break;
+        case ClawState::MotorFault: clawState = "MOTOR FAULT"; break;
+    }
+    const int clawAngle = ratchetClaw.angleCdeg();
+    if (clawAngle == robot::subsystems::RatchetClaw::invalidAngleCdeg)
+        label(8, 40, COL_WARN, "Claw P2: NO ANGLE");
+    else if (!ratchetClaw.connected()) label(8, 40, COL_WARN, "Claw P3: MOTOR MISSING");
+    else label(8, 40, state == ClawState::Timeout || state == ClawState::MotorFault ? COL_WARN : COL_TEXT,
+               "Claw %6.1f deg | %s", clawAngle / 100.0, clawState);
     for (unsigned i = 0; i < 3; ++i) {
         const auto color = lift.motorConnected[i] ? COL_GOOD : COL_BAD;
         const auto link = lift.motorConnected[i] ? "connected" : "missing";

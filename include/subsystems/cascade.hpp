@@ -19,6 +19,8 @@ struct Diagnostics {
     bool rawInputValid = false;
     cascade_home::BottomContact bottomContact = cascade_home::BottomContact::Unavailable;
     cascade_home::State returnHome;
+    cascade_home::State driverHeight;
+    cascade_home::State autonomousIntakeHeight; // Separate from route-owned height moves.
     cascade_home::State autonomousHeight;
     double autonomousTargetIn = cascade_estimation::unavailable;
     bool autonomousStartRejected = false;
@@ -27,7 +29,18 @@ struct Diagnostics {
 // Assume fully down. Main sampler also grants the toggle access to shared P20.
 void initialize(robot::subsystems::ActiveToggle& toggle);
 void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool returnHomeRequest = false);
+// Nonblocking upward height request for driver assists only. Manual lift and B
+// take priority; no queued retry after an override or mode change.
+bool moveToHeightInDriver(double floorHeightIn);
+// Snapshot before polling the claw; a later stop or explicit move invalidates it.
+unsigned captureLiftGeneration();
+bool canMoveToCarryHeightInAutonomous(unsigned captureGeneration); // Read-only ownership check.
+// Optional, nonblocking assist. Rejected/skipped if the route or toggle owns
+// the lift, and never retried. Only the sampler can command lift motors.
+bool moveToCarryHeightInAutonomous(unsigned captureGeneration);
 bool returnHomeActive(); // Atomic driver snapshot; no callback-owned mutex.
+// One event per driver B return on contact, including if it starts on the switch.
+bool consumeDriverHomeContact();
 bool runBreakawayTest(); // Field-autonomous only; sampler owns ramp and PID commands.
 struct HeightMoveOptions {
     double minVoltage = 0;  // Volts, magnitude while moving; never applied to a stop.

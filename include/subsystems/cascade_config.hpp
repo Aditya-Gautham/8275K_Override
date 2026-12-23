@@ -98,6 +98,9 @@ inline constexpr auto autonomousRaiseConfig = [] {
 inline constexpr cascade_home::PidConfig autonomousLowerConfig = driverReturnPidBaseline;
 static_assert(autonomousLowerConfig.descentOnly && !autonomousLowerConfig.ascentOnly,
               "lowerToHeight must never command the lift upward");
+inline constexpr double intakeCarryHeightIn = 8; // Absolute height above floor.
+inline constexpr uint32_t intakeCarryDelayMs = 200; // After the first valid claw current trip.
+inline constexpr uint32_t intakeCarryTimeoutMs = 1500;
 // Keep the characterization routine's upward transfer tuning independent of driver homing.
 inline constexpr cascade_home::PidConfig breakawayTransferConfig {
     .toleranceIn = 0.35,
@@ -117,7 +120,7 @@ inline constexpr cascade_home::Config autonomousHeightConfig {encoderConfig.bott
                                                              AUTON_LIFT_RAISE_MV, AUTON_LIFT_LOWER_MV};
 constexpr bool validPorts() {
     constexpr auto opticalPort = robot::subsystems::active_toggle_config::opticalPort;
-    const std::array<int, 14> ports {
+    const std::array<int, 15> ports {
         drive_bringup::physicalPort(drive_bringup::leftPorts[0]),
         drive_bringup::physicalPort(drive_bringup::leftPorts[1]),
         drive_bringup::physicalPort(drive_bringup::leftPorts[2]),
@@ -126,7 +129,8 @@ constexpr bool validPorts() {
         drive_bringup::physicalPort(drive_bringup::rightPorts[2]),
         motorPorts[0], motorPorts[1], motorPorts[2], rotationPort,
         drive_bringup::pending::imuPort, drive_bringup::pending::horizontalPodPort,
-        drive_bringup::pending::verticalPodPort, drive_bringup::pending::clawMotorPort};
+        drive_bringup::pending::verticalPodPort, drive_bringup::pending::clawMotorPort,
+        drive_bringup::pending::clawRotationPort};
     if (opticalPort < 0 || opticalPort > 21 || opticalPort == 5) return false; // P5 radio.
     for (unsigned i = 0; i < ports.size(); ++i) {
         if (ports[i] < 1 || ports[i] > 21) return false;

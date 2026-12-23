@@ -11,6 +11,7 @@
 
 #include "robot/config.hpp"
 #include "robot/driver_controls.hpp"
+#include "robot/intake_lift_delay.hpp"
 #include "robot/distance_odom.hpp"
 #include "robot/screen_ui.hpp"
 #include "robot/motion_runner.hpp"
@@ -291,9 +292,11 @@ void opcontrol() {
         ui::setTab(ui::TAB_ALIGN);
     }
     auto& ratchetClaw = superstructure.claw();
-    ratchetClaw.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1,
+    bool intakeWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
+    ratchetClaw.beginDriverControl(intakeWasHeld,
         controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
     driver_controls::HomeButton home;
+    robot::IntakeLiftDelay intakeLift(cascade_bringup::intakeCarryDelayMs);
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     std::uint32_t wake = pros::millis();
     while (driverEnabled()) {
@@ -302,9 +305,12 @@ void opcontrol() {
         // Accept both, but not offline (0) or PROS_ERR from a failed read.
         const int controllerLink = controller.is_connected();
         const bool controllerOnline = controllerLink == 1 || controllerLink == 2;
-        ratchetClaw.updateDriverInput(driverEnabled() && controllerOnline,
-            controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1,
-            controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
+        const bool clawOpening = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1;
+        const bool intakeHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
+        const bool intakePressed = intakeHeld && !intakeWasHeld;
+        intakeWasHeld = intakeHeld;
+        const auto trip = ratchetClaw.closeTripToken(); // Read before publishing a new button edge.
+        ratchetClaw.updateDriverInput(driverEnabled() && controllerOnline, intakeHeld, clawOpening);
         const int homeButton = controller.get_digital(pros::E_CONTROLLER_DIGITAL_B);
         const bool homePressed = home.update(controllerOnline, homeButton);
         if (!motionIdle) {
@@ -331,6 +337,11 @@ void opcontrol() {
         const int l2 = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2);
         const auto lift = driver_controls::lift(driverEnabled() && controllerOnline, l1, l2);
         cascade_bringup::updateDriverInputs(lift, homePressed);
+        const bool carryAllowed = !DRIVER_SETUP_ALIGNMENT && !clawOpening && !intakePressed &&
+            lift.enabled && !lift.positive && !lift.negative && !homePressed && !cascade_bringup::returnHomeActive();
+        if (intakeLift.update(pros::millis(), trip, cascade_bringup::captureLiftGeneration(), carryAllowed) &&
+            ratchetClaw.closeTripToken() == trip)
+            cascade_bringup::moveToHeightInDriver(cascade_bringup::intakeCarryHeightIn);
         // No intake/wrist devices, old macros or diagnostic hotkeys.
         pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }
