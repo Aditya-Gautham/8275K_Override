@@ -6,7 +6,7 @@ namespace motiontest {
 /**
  * One-shot action fired during a drive motion. Arm it right before the move:
  *
- *   motiontest::whenWithin(3, [] { cascade_bringup::moveToHeight(12); });
+ *   motiontest::whenWithin(3, [] { superstructure.cascade().moveToHeight(12); });
  *   chassis.moveToPoint(19.25, 22.25, 1500, {.forwards = false, .minSpeed = 5, .earlyExitRange = 2});
  *
  * moveToPoint / moveToPose call reportRemaining(distance to target) every
@@ -41,7 +41,7 @@ inline void reportRemaining(float inches) {
  * Timed one-shot actions, such as a cascade request a fixed time after a
  * motion starts while the route is still blocked. Arm them before the move:
  *
- *   motiontest::after(200, [] { cascade_bringup::moveToHeight(12); });
+ *   motiontest::after(200, [] { superstructure.cascade().moveToHeight(12); });
  *   chassis.moveToPoint(18, -2, 400, {.forwards = false, .minSpeed = 65});
  *
  * The runner's output task services them every 5 ms while autonomous is

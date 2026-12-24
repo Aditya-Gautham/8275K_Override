@@ -47,7 +47,7 @@ class PurePursuitTests(unittest.TestCase):
         self.assertIn('startPose(-53, -60.5, 90)',route)
         self.assertIn('chassis.turnToPoint(-52.554, -59.605, 2000, {.forwards = true})',route)
         self.assertIn('chassis.follow(pure_pursuit_benchmark_txt, 6, 4000, true)',route)
-        self.assertNotIn('cascade_bringup::',route)
+        self.assertNotRegex(route, r'(?:cascade\.|superstructure\.cascade\(\))')
         self.assertNotIn('manualClaw.',route)
 
 

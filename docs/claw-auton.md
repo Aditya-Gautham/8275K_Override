@@ -1,4 +1,4 @@
-# Motorized claw commands in autonomous
+# Motorized claw
 
 Include `robot/superstructure.hpp` in the route source.
 
@@ -14,7 +14,7 @@ The program does not reset the stored sensor zero. Positive rotation closes
 the jaw. The absolute open target of 290° is −70° on the jaw's working arc
 through zero.
 
-[Claw motor configuration](../include/subsystems/ratchet_claw_config.hpp)
+[Claw motor configuration](../include/subsystems/claw_config.hpp)
 holds the angle targets, close voltage and open/matchload PID gains.
 
 - `close()` bypasses PID and commands 12 V when current is below 1 A.

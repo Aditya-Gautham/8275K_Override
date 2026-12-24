@@ -26,7 +26,7 @@ class SetupAlignmentDriverTests(unittest.TestCase):
         self.assertIn("ui::setTab(ui::TAB_ALIGN);", driver)
         loop = driver.split("while (driverEnabled())", 1)[1]
         # The active P3 claw stays usable even if drivetrain handoff fails.
-        self.assertLess(loop.index("ratchetClaw.updateDriverInput"), loop.index("if (!motionIdle)"))
+        self.assertLess(loop.index("superstructure.updateDriverClaw"), loop.index("if (!motionIdle)"))
         self.assertLess(loop.index("if (!motionIdle)"), loop.index("if constexpr (DRIVER_SETUP_ALIGNMENT)"))
         guarded = loop.split("if constexpr (DRIVER_SETUP_ALIGNMENT) {", 1)[1].split("} else {", 1)[0]
         self.assertIn("motiontest::driverArcade(0, 0)", guarded)

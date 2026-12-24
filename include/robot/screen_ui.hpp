@@ -27,9 +27,9 @@
  *             DRIVER_SETUP_ALIGNMENT is true. Joysticks and screen RUN/ZERO
  *             are disabled in that mode; existing mechanism buttons remain live.
  *
- * Controller LCD: startup-relative X/Y (inches), continuous clockwise heading
- * (degrees), and cascade height (L) and unwrapped shaft angle (A). In calibration
- * mode the origin stays fixed across field pose resets and driver re-entry.
+ * Controller LCD: live route-frame pose in autonomous, held at the end of
+ * the run. Driver telemetry shows startup-relative pose in calibration mode,
+ * cascade height (L), and unwrapped cascade shaft angle (A).
  */
 
 namespace wallloc { struct ResetReport; }
@@ -60,12 +60,13 @@ void start();
 /** Force a tab (e.g. RESULTS when a test run starts). */
 void setTab(Tab tab);
 
-// Retain a final odometry snapshot on all three controller rows until driver
-// control starts or the next Elims run clears it. Heading degrees, X/Y inches.
-void reportAutonPose(float x, float y, float heading);
+// Replace the previous endpoint at route start. Freeze the current tracked
+// pose once after the run, including when field disable interrupts it.
+// Retain it across idle bench mode until the driver takes over or a new run starts.
+void beginAutonPoseReport();
+void freezeAutonPose();
 /** Pod Offset Spin result, shown at the bottom of the RESULTS tab until the next spin. */
 void reportPodSpin(const pod_spin::Result& result);
-void clearAutonPoseReport();
 
 // Brain-only reset history, published without blocking the autonomous worker.
 // Coordinates are route-frame inches; deltas are the changes actually applied.

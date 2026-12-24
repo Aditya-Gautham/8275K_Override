@@ -11,7 +11,6 @@
 
 #include "robot/config.hpp"
 #include "robot/driver_controls.hpp"
-#include "robot/intake_lift_delay.hpp"
 #include "robot/distance_odom.hpp"
 #include "robot/screen_ui.hpp"
 #include "robot/motion_runner.hpp"
@@ -27,10 +26,12 @@ static_assert(cfg::DRIVE_SCHEME == cfg::DriveScheme::SPLIT_ARCADE,
 
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
 static_assert([] {
-    for (const auto& sensor : cfg::DISTANCE_SENSORS)
-        if (sensor.port && sensor.port == robot::subsystems::active_toggle_config::opticalPort) return false;
+    for (const auto& sensor : cfg::DISTANCE_SENSORS) {
+        if (sensor.port && (sensor.port == robot::subsystems::active_toggle_config::opticalPort ||
+                            sensor.port == drive_bringup::pending::radioPort)) return false;
+    }
     return true;
-}(), "The toggle optical port must not share a range sensor port");
+}(), "A range sensor must not share the optical or radio port");
 
 pros::MotorGroup leftMotors(
     std::vector<std::int8_t>(std::begin(cfg::LEFT_MOTOR_PORTS), std::end(cfg::LEFT_MOTOR_PORTS)),
@@ -117,12 +118,14 @@ void runAutonomousRoutine(int index) {
     if (!robot::autonomousEnabled()) return;
     cancelRoutine();
     stopAll();
+    ui::beginAutonPoseReport();
     runRoutine(index); // only this autonomous path dispatches a route
     superstructure.claw().stop(); // End the claw latch even if the mode has already changed.
     if (robot::autonomousEnabled()) {
         chassis.cancelAllMotions();
         stopAll();
     }
+    ui::freezeAutonPose();
 }
 void testAutonTask(void*) {
     pros::delay(30); // let the driver loop notice and release its outputs
@@ -259,6 +262,7 @@ void disabled() {
     stopAll();
     chassis.cancelAllMotions();
     stopAll();
+    ui::freezeAutonPose(); // Also handles a field disable that interrupts the callback.
     // free the drive so the robot can be pushed into position (ZERO + jig)
     // and moved off the field after a match, whatever a motion left behind
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
@@ -291,12 +295,9 @@ void opcontrol() {
         driverAlignmentTick(true);
         ui::setTab(ui::TAB_ALIGN);
     }
-    auto& ratchetClaw = superstructure.claw();
-    bool intakeWasHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
-    ratchetClaw.beginDriverControl(intakeWasHeld,
+    superstructure.beginDriverControl(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1,
         controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1);
     driver_controls::HomeButton home;
-    robot::IntakeLiftDelay intakeLift(cascade_bringup::intakeCarryDelayMs);
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     std::uint32_t wake = pros::millis();
     while (driverEnabled()) {
@@ -305,12 +306,9 @@ void opcontrol() {
         // Accept both, but not offline (0) or PROS_ERR from a failed read.
         const int controllerLink = controller.is_connected();
         const bool controllerOnline = controllerLink == 1 || controllerLink == 2;
-        const bool clawOpening = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1;
-        const bool intakeHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
-        const bool intakePressed = intakeHeld && !intakeWasHeld;
-        intakeWasHeld = intakeHeld;
-        const auto trip = ratchetClaw.closeTripToken(); // Read before publishing a new button edge.
-        ratchetClaw.updateDriverInput(driverEnabled() && controllerOnline, intakeHeld, clawOpening);
+        const bool closeHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1) == 1;
+        const bool openHeld = controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2) == 1;
+        const auto claw = superstructure.updateDriverClaw(driverEnabled() && controllerOnline, closeHeld, openHeld);
         const int homeButton = controller.get_digital(pros::E_CONTROLLER_DIGITAL_B);
         const bool homePressed = home.update(controllerOnline, homeButton);
         if (!motionIdle) {
@@ -336,13 +334,7 @@ void opcontrol() {
         const int l1 = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1);
         const int l2 = controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2);
         const auto lift = driver_controls::lift(driverEnabled() && controllerOnline, l1, l2);
-        cascade_bringup::updateDriverInputs(lift, homePressed);
-        const bool carryAllowed = !DRIVER_SETUP_ALIGNMENT && !clawOpening && !intakePressed &&
-            lift.enabled && !lift.positive && !lift.negative && !homePressed && !cascade_bringup::returnHomeActive();
-        if (intakeLift.update(pros::millis(), trip, cascade_bringup::captureLiftGeneration(), carryAllowed) &&
-            ratchetClaw.closeTripToken() == trip)
-            cascade_bringup::moveToHeightInDriver(cascade_bringup::intakeCarryHeightIn);
-        // No intake/wrist devices, old macros or diagnostic hotkeys.
+        superstructure.updateDriverLift(lift, homePressed, claw);
         pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }
     stopAll();

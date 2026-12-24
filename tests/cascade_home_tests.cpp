@@ -21,7 +21,7 @@ int main() {
     // The robot's home target is the measured bottom height; the controller
     // logic below is exercised at the historical 6 in target so the step
     // table reads the same as when it was written.
-    assert(cascade_bringup::returnHomeConfig.targetHeightIn == cascade_bringup::encoderConfig.bottomHeightIn);
+    assert(robot::subsystems::cascade_config::returnHomeConfig.targetHeightIn == robot::subsystems::cascade_config::encoderConfig.bottomHeightIn);
     cascade_home::Config config; // Legacy fixed-speed controller remains autonomous-only.
     config.targetHeightIn = 6;
     assert(config.toleranceIn == 0.5 && config.approachDistanceIn == 3);
@@ -83,7 +83,7 @@ int main() {
     step(rollover, start, 20, true);
     step(rollover, uint32_t(start + config.timeoutMs), 20);
     assert(rollover.state().phase == Phase::TimedOut);
-    cascade_manual::Controller motors(cascade_bringup::initialReversals);
+    cascade_manual::Controller motors(robot::subsystems::cascade_config::initialReversals);
     motors.setVoltage(-3000);
     assert((motors.state().commandMv == std::array<int, 3>{-3000, 3000, 3000}));
     motors.setVoltage(15000);
@@ -118,7 +118,7 @@ int main() {
     step(lift, 10900, 6);
     assert(lift.state().phase == Phase::TimedOut && lift.state().commandMv == 0);
     // Autonomous mode: raise at 100%, lower at 40%, no approach crawl.
-    auto aConfig = cascade_bringup::autonomousHeightConfig; aConfig.targetHeightIn = 20;
+    auto aConfig = robot::subsystems::cascade_config::autonomousHeightConfig; aConfig.targetHeightIn = 20;
     assert(aConfig.raiseMv == 8400 && aConfig.lowerMv == 1800 && aConfig.approachDistanceIn == 0);
     Controller auton(aConfig);
     step(auton, 0, 5, true); // far below: 70%

@@ -794,10 +794,12 @@ class Chassis {
          * @endcode
          */
         void follow(const asset& path, float lookahead, int timeout, bool forwards = true, bool async = true);
-        // Same owned worker path; reverseOrder reuses an asset end-to-start.
+        // Named options: e.g. {.forwards = false, .maxSpeed = 90, .minSpeed = 20, .earlyExitRange = 2}.
+        // reverseOrder reuses an asset end-to-start. minSpeed does not override the terminal stop.
         void follow(const asset& path, float lookahead, int timeout, pursuit::FollowOptions options);
         // Prepared-path overload used by the persistent motion worker. No borrowed file data.
         void follow(const pursuit::Path& path, float lookahead, int timeout, bool forwards, bool async);
+        void follow(const pursuit::Path& path, float lookahead, int timeout, pursuit::FollowOptions options, bool async);
         /**
          * @brief Control the robot during the driver using the tank drive control scheme. In this control scheme one
          * joystick axis controls the left motors' forward and backwards movement of the robot, while the other joystick

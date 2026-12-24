@@ -6,12 +6,14 @@
 #include <limits>
 #include <functional>
 #include "cascade/breakaway.hpp"
-#include "subsystems/cascade.hpp"
+#include "subsystems/cascade_types.hpp"
 #include "subsystems/cascade_config.hpp"
 
 namespace pros { uint32_t clockNow = 1234; uint32_t millis() { return clockNow; } }
 namespace robot { bool fieldAutonomousEnabled() { return false; } }
-namespace cascade_bringup {
+namespace fixture {
+using namespace robot::subsystems::cascade_config;
+using robot::subsystems::HeightMoveOptions;
 bool enabled = true;
 bool autonomousEnabled() { return enabled; }
 std::atomic<unsigned> heightEpoch{1}, requestedHeightEpoch{0};
@@ -46,11 +48,16 @@ void endRequest() {
     heightPhase.store(cascade_home::Phase::Cancelled);
 }
 
+bool startHeightRequest(double height, uint32_t timeout, int minMv, int maxMv,
+                        HeightKind kind = HeightKind::RaisePid);
+bool moveToHeight(double height, uint32_t timeout = 10000, HeightMoveOptions options = {});
+bool lowerToHeight(double height, uint32_t timeout = 10000, HeightMoveOptions options = {});
+bool returnToBottom(uint32_t timeout = 5000);
 // ACTUAL_REQUEST_IMPLEMENTATION
-} // namespace cascade_bringup
+} // namespace fixture
 
 int main() {
-    using namespace cascade_bringup;
+    using namespace fixture;
     assert(moveToHeight(12)); // One-argument/default-timeout call.
     assert(requestedTimeout == 10000);
     assert(requestedMinVoltageMv == 0 && requestedMaxVoltageMv == 12000);

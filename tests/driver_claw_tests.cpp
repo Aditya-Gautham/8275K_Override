@@ -5,14 +5,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <vector>
+#include "pros/adi.hpp"
 #include "pros/rtos.h"
 #include "robot/driver_controls.hpp"
 #include "robot/intake_lift_delay.hpp"
-#include "subsystems/cascade.hpp"
 #include "subsystems/cascade_config.hpp"
 #include "subsystems/claw.hpp"
-#include "subsystems/ratchet_claw.hpp"
-#include "subsystems/toggle_pistons.hpp"
 
 namespace fixture {
 struct Input {
@@ -23,7 +21,7 @@ struct Input {
     int throttle = 0, steer = 0;
     bool y = false;
     int clawCurrentMa = 0;
-    int clawAngleCdeg = robot::subsystems::RatchetClawConfig{}.matchloadAngleCdeg;
+    int clawAngleCdeg = robot::subsystems::ClawConfig{}.matchloadAngleCdeg;
 };
 struct Snapshot {
     bool intaking;
@@ -103,36 +101,52 @@ inline void driverArcade(int throttle, int steer) {
     assert(steer == input.steer);
 }
 }
-namespace cascade_bringup {
-inline unsigned captureLiftGeneration() { return 1; }
-inline bool returnHomeActive() { return false; }
-inline void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool homePressed) {
-    ++fixture::liftUpdates;
-    if (homePressed) ++fixture::homeStarts;
-    if (inputs.enabled && inputs.positive) ++fixture::liftUpUpdates;
-    if (inputs.enabled && inputs.negative) ++fixture::liftDownUpdates;
+namespace fake {
+struct Cascade {
+    unsigned captureLiftGeneration() const { return 1; }
+    bool returnHomeActive() const { return false; }
+    void updateDriverInputs(const cascade_manual::DriverInputs& inputs, bool homePressed) {
+        ++fixture::liftUpdates;
+        if (homePressed) ++fixture::homeStarts;
+        if (inputs.enabled && inputs.positive) ++fixture::liftUpUpdates;
+        if (inputs.enabled && inputs.negative) ++fixture::liftDownUpdates;
+    }
+    bool moveToHeightInDriver(double height) {
+        assert(height == 8);
+        ++fixture::captureLiftRequests;
+        fixture::liftRequestedAt = pros::millis();
+        return true;
+    }
+};
+} // namespace fake
+namespace robot {
+using namespace subsystems::cascade_config;
+class Superstructure {
+  public:
+    struct DriverClawSample { uint32_t closeTrip; bool closePressed; bool openHeld; };
+    void beginDriverControl(bool closeHeld, bool openHeld);
+    DriverClawSample updateDriverClaw(bool enabled, bool closeHeld, bool openHeld);
+    void updateDriverLift(const cascade_manual::DriverInputs& lift, bool homePressed, DriverClawSample claw);
+    subsystems::Claw& claw() { return claw_; }
+  private:
+    subsystems::Claw claw_;
+    fake::Cascade cascade_;
+    IntakeLiftDelay driverCarry_{intakeCarryDelayMs};
+    bool closeWasHeld_ = true;
+};
+#include "superstructure_driver_under_test.inc"
 }
-inline bool moveToHeightInDriver(double height) {
-    assert(height == 8);
-    ++fixture::captureLiftRequests;
-    fixture::liftRequestedAt = pros::millis();
-    return true;
-}
-}
-robot::subsystems::RatchetClaw ratchetClaw;
-struct {
-    robot::subsystems::RatchetClaw& claw() { return ratchetClaw; }
-} superstructure;
-robot::subsystems::TogglePistons togglePistons;
+robot::Superstructure superstructure;
+auto& claw = superstructure.claw();
 inline bool driverEnabled() { return robot::driverEnabled(); }
 inline void cancelRoutine() {}
-inline void stopAll() { ratchetClaw.stop(); ratchetClaw.service(); }
+inline void stopAll() { claw.stop(); claw.service(); }
 
 void fixture::advance() {
     pros::motor_test::currentMa = current().clawCurrentMa;
     pros::rotation_test::angle = current().clawAngleCdeg;
-    ratchetClaw.service(); // The persistent output task consumes this driver sample.
-    snapshots.push_back({ratchetClaw.closing(), pros::motor_test::voltage(), pros::motor_test::velocity(),
+    claw.service(); // The persistent output task consumes this driver sample.
+    snapshots.push_back({claw.closing(), pros::motor_test::voltage(), pros::motor_test::velocity(),
                          hWrites()});
     ++index;
     pros::c::nowMs += 10;
@@ -142,7 +156,6 @@ void fixture::advance() {
 // Generated directly from src/main.cpp; this is not a reimplementation.
 #include "opcontrol_under_test.inc"
 
-using robot::subsystems::ClawPosition;
 void run(std::vector<fixture::Input> inputs, bool handoff = true, unsigned expectedHomeStarts = 0,
          unsigned expectedCaptureLiftRequests = 0) {
     fixture::inputs = std::move(inputs);
@@ -152,6 +165,7 @@ void run(std::vector<fixture::Input> inputs, bool handoff = true, unsigned expec
     fixture::liftRequestedAt = 0;
     pros::adi::valveWrites.clear();
     pros::motor_test::commands.clear();
+    const auto started = pros::c::nowMs;
     opcontrol();
     // Compare drive/lift inputs; the physical claw additionally requires P2 feedback.
     driver_controls::Controller simulated;
@@ -160,7 +174,8 @@ void run(std::vector<fixture::Input> inputs, bool handoff = true, unsigned expec
         const auto& input = fixture::inputs[i];
         const bool linked = input.connected == 1 || input.connected == 2;
         const auto intent = simulated.update({linked, input.throttle, input.steer,
-                                              input.l1, input.l2, input.b, input.r1, input.r2});
+                                              input.l1, input.l2, input.b, input.r1, input.r2},
+                                             started + i * 10);
         assert(intent.throttle == (linked && std::abs(input.throttle) >= 7 ? input.throttle : 0));
         assert(intent.steer == (linked ? input.steer : 0));
         homes += intent.home;
@@ -174,10 +189,10 @@ void run(std::vector<fixture::Input> inputs, bool handoff = true, unsigned expec
     const auto idle = simulated.update({});
     assert(!idle.throttle && !idle.steer && !idle.home && !idle.raise && !idle.lower && !idle.claw);
     assert(simulated == driver_controls::Controller{});
-    assert(!ratchetClaw.closing() && pros::motor_test::voltage() == 0);
+    assert(!claw.closing() && pros::motor_test::voltage() == 0);
     for (const auto& write : pros::motor_test::commands) {
         assert(write.port == -3);
-        constexpr robot::subsystems::RatchetClawConfig config;
+        constexpr robot::subsystems::ClawConfig config;
         assert(write.voltage == config.closeVoltageMv || std::abs(write.voltage) <= config.maxTravelMv);
         assert(write.rpm == 0);
         assert(!write.calledBrake || write.voltage == 0);
@@ -189,7 +204,7 @@ void run(std::vector<fixture::Input> inputs, bool handoff = true, unsigned expec
 void expect(unsigned index, bool intaking, bool opening = false) {
     assert(index < fixture::snapshots.size());
     assert(fixture::snapshots[index].intaking == intaking);
-    constexpr robot::subsystems::RatchetClawConfig config;
+    constexpr robot::subsystems::ClawConfig config;
     const int mv = fixture::snapshots[index].voltage;
     if (opening) assert(mv < 0 && mv >= -config.maxTravelMv);
     else if (intaking) {
@@ -201,7 +216,7 @@ void expect(unsigned index, bool intaking, bool opening = false) {
     assert(fixture::snapshots[index].hWrites == 0);
 }
 void testDriverLoop() {
-    ratchetClaw.initialize(); togglePistons.initialize();
+    claw.initialize();
     run({{.throttle=-7,.steer=127},{.throttle=-6,.steer=6},
          {.throttle=6,.steer=-6},{.l1=true,.l2=true,.throttle=7,.steer=-127}});
     run({{}, {.y=true}, {}});
@@ -314,33 +329,6 @@ void testDriverLoop() {
     expect(7,false,true); // Disable at the end of run clears this request.
 }
 
-void testLegacyScheduledCommands() {
-    // The unused pneumatic route API is preserved independently of active P3.
-    robot::subsystems::Claw manualClaw;
-    manualClaw.initialize();
-    const auto serviceClaw = [&](std::uint32_t now) {
-        const bool fired = manualClaw.service(now);
-        manualClaw.serviceOutput();
-        return fired;
-    };
-
-    // Scheduled open/close for routes: fires on service() once due, i.e. during the motion the route is blocked in.
-    manualClaw.beginAutonomousControl(); manualClaw.close(); manualClaw.serviceOutput(); pros::adi::valveWrites.clear();
-    manualClaw.openIn(200);
-    assert(manualClaw.scheduledPending() && !serviceClaw(1000)); // first service stamps due = 1200
-    assert(!serviceClaw(1199) && manualClaw.position() == ClawPosition::Closed && pros::adi::valveWrites.empty());
-    assert(serviceClaw(1200) && manualClaw.position() == ClawPosition::Open && pros::adi::valveWrites.size() == 1);
-    assert(!serviceClaw(5000) && !manualClaw.scheduledPending()); // one-shot
-    manualClaw.closeIn(0); assert(serviceClaw(6000) && manualClaw.position() == ClawPosition::Closed); // zero delay: next tick
-    manualClaw.openIn(50); manualClaw.closeIn(50); // a new call replaces the pending one
-    assert(!serviceClaw(7000) && serviceClaw(7050) && manualClaw.position() == ClawPosition::Closed);
-    manualClaw.openIn(50); manualClaw.cancelScheduled(); assert(!serviceClaw(9000) && manualClaw.position() == ClawPosition::Closed);
-    manualClaw.openIn(10); manualClaw.beginDriverControl(false); // driver entry drops it
-    assert(!manualClaw.scheduledPending() && !serviceClaw(99999) && manualClaw.position() == ClawPosition::Closed);
-    manualClaw.beginAutonomousControl(); manualClaw.openIn(1); // due across the millis rollover
-    assert(!serviceClaw(0xfffffffeu) && serviceClaw(0) && manualClaw.position() == ClawPosition::Open);
-}
-
 void testTripRaisesLiftOnce() {
     std::vector<fixture::Input> capture(310, fixture::Input{.clawCurrentMa=2200, .clawAngleCdeg=4500});
     capture[1].r1 = true;
@@ -370,6 +358,5 @@ void testTripRaisesLiftOnce() {
 int main() {
     testDriverLoop();
     testTripRaisesLiftOnce();
-    testLegacyScheduledCommands();
     std::puts("Real driver: R1/R2, one lift raise per trip, B return, and mode gates: PASS");
 }

@@ -122,7 +122,7 @@ int main() {
         # The helper is a route function, not another run submission/callback.
         helper = function(source, "bool runFourPinSkillsOpener()")
         for forbidden in ("runRoutine(", "runAuton(", "startPose(", "setPose(",
-                          "syncToPods(", "cascade_bringup::stop("):
+                          "syncToPods(", "superstructure.cascade().stop("):
             self.assertNotIn(forbidden, helper)
         self.assertEqual(helper.count("fourPinStack();"), 1)
         self.assertNotIn("runFourPinSkillsOpener(", (ROOT / "src/main.cpp").read_text())

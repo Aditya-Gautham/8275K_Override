@@ -3,21 +3,26 @@
 #include <cmath>
 #include "pros/error.h"
 #include "pros/rtos.h"
-#include "subsystems/ratchet_claw.hpp"
+#include "subsystems/claw.hpp"
 
 namespace fixture { inline bool driver = true, autonomous = false; }
 namespace robot {
 bool driverEnabled() { return fixture::driver; }
 bool autonomousEnabled() { return fixture::autonomous; }
+class Superstructure {
+  public:
+    static uint32_t clawRequest(const subsystems::Claw& claw) { return claw.requested_.load(); }
+    static bool openIfCurrent(subsystems::Claw& claw, uint32_t request) { return claw.openIfCurrent(request); }
+};
 }
 
-using robot::subsystems::RatchetClaw;
-using robot::subsystems::RatchetClawConfig;
-using State = RatchetClaw::PositionState;
+using robot::subsystems::Claw;
+using robot::subsystems::ClawConfig;
+using State = Claw::PositionState;
 namespace pid = robot::subsystems::claw_pid;
 namespace motor = pros::motor_test;
 namespace sensor = pros::rotation_test;
-constexpr RatchetClawConfig config;
+constexpr ClawConfig config;
 
 void testPid() {
     assert(config.pid.valid());
@@ -80,13 +85,13 @@ int initialPidVoltage(int target, int angle) {
                                      -float(config.maxTravelMv), float(config.maxTravelMv))));
 }
 
-void powered(const RatchetClaw& claw, State state, int mv) {
+void powered(const Claw& claw, State state, int mv) {
     assert(claw.positionState() == state && motor::voltage() == mv);
     assert(!motor::commands.back().calledBrake);
     assert(motor::brakeWrites.back().mode == pros::MotorBrake::hold);
 }
 
-void stopped(const RatchetClaw& claw, State state) {
+void stopped(const Claw& claw, State state) {
     assert(claw.positionState() == state && motor::voltage() == 0);
     assert(motor::commands.back().calledBrake);
     assert(motor::brakeWrites.back().mode == pros::MotorBrake::hold);
@@ -94,7 +99,7 @@ void stopped(const RatchetClaw& claw, State state) {
 
 int main() {
     testPid();
-    RatchetClaw claw;
+    Claw claw;
     sensor::angle = 29100; // No tare or assumed starting angle.
     assert(motor::constructions.empty() && sensor::port == 0);
     claw.initialize();
@@ -196,7 +201,11 @@ int main() {
     assert(claw.closeTripToken() == 0);
     motor::currentMa = threshold - 1;
     claw.service(); powered(claw, State::Closing, closeMv);
-    assert(claw.open());
+    const auto earlierClose = robot::Superstructure::clawRequest(claw);
+    assert(claw.close({.liftAssist = false}));
+    assert(!robot::Superstructure::openIfCurrent(claw, earlierClose)); // A new grip supersedes the armed open.
+    const auto currentClose = robot::Superstructure::clawRequest(claw);
+    assert(robot::Superstructure::openIfCurrent(claw, currentClose));
     claw.service(); powered(claw, State::Opening, initialPidVoltage(config.openAngleCdeg, 0));
     fixture::autonomous = false;
     claw.service(); stopped(claw, State::Idle);
@@ -221,7 +230,7 @@ int main() {
     sensor::angle = PROS_ERR;
     claw.service(); stopped(claw, State::SensorFault);
     assert(claw.closeTripToken() == 0);
-    assert(claw.angleCdeg() == RatchetClaw::invalidAngleCdeg);
+    assert(claw.angleCdeg() == Claw::invalidAngleCdeg);
     sensor::angle = 500;
     claw.service(); stopped(claw, State::SensorFault);
     sensor::installed = false;

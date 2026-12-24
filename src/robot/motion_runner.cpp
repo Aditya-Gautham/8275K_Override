@@ -364,7 +364,9 @@ MotionResult runMotion(const MotionRequest& request) {
         if (request.holdHeading) p.lockedHeading = request.target.heading;
         chassis.moveToPoint(request.target.x, request.target.y, request.timeoutMs, p, false);
     } else if (request.kind == Kind::Path) {
-        chassis.follow(*request.path, request.lookaheadIn, request.timeoutMs, request.forwards, false);
+        chassis.follow(*request.path, request.lookaheadIn, request.timeoutMs,
+            {.forwards=request.forwards, .maxSpeed=request.maxSpeed, .minSpeed=request.minSpeed,
+             .earlyExitRange=request.earlyExitRange}, false);
     } else if (request.kind == Kind::Pose) {
         lemlib::MoveToPoseParams p;
         p.forwards = request.forwards; p.maxSpeed = request.maxSpeed; p.minSpeed = request.minSpeed;

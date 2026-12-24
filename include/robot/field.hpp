@@ -19,11 +19,11 @@
 
 namespace field {
 
-// Inner width of the field is ~140.5"; half-size matches what we used last
-// season. VERIFY once on your event's perimeter — the manual (rule T9) allows
-// TWO perimeter types this season (classic plastic + metal), which may differ
-// by a fraction of an inch.
-inline constexpr float HALF = 70.25; // in, wall coordinate magnitude
+// Override v2.2 Appendix A: metal-frame perimeter (278-1501), measured
+// between the inside faces. Portable perimeter (276-8242) is nominally 140.40 in.
+// https://manuals.vex.com/v5/override/v2.2/appendix-a/
+inline constexpr float INSIDE_WALL_TO_WALL_IN = 140.50f;
+inline constexpr float HALF = INSIDE_WALL_TO_WALL_IN / 2; // in, wall coordinate magnitude
 
 enum Wall : uint8_t { WALL_NORTH = 0, WALL_SOUTH, WALL_EAST, WALL_WEST, WALL_NONE };
 

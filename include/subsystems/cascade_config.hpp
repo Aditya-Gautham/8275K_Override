@@ -8,7 +8,7 @@
 #include "subsystems/active_toggle_config.hpp"
 
 // Configuration for the active cascade subsystem.
-namespace cascade_bringup {
+namespace robot::subsystems::cascade_config {
 inline constexpr auto motorPorts = drive_bringup::pending::cascadeMotorPorts;
 inline constexpr auto cartridgeRpm = drive_bringup::pending::cascadeCartridgeRpm;
 inline constexpr int rotationPort = drive_bringup::pending::cascadeRotationPort;
@@ -64,6 +64,10 @@ static_assert(0 < returnHomeConfig.downSpeedsIps[0] &&
 inline constexpr cascade_home::SwitchReturnConfig switchReturnConfig {
     .bottomIn = bottomHeightIn, .downMv = 11000, .seatMv = 8000, .seatMs = 200,
 };
+// Per-request switch return ceilings, in millivolts.
+inline constexpr int returnVoltage8V = 8000;
+inline constexpr int returnVoltage6V = 6000;
+inline constexpr int returnVoltage4V = 4000;
 // Archived switch LQR for host replay or future autonomous work. Driver B
 // uses switchReturnConfig; no competition routine calls this LQR.
 inline constexpr auto switchHomeConfig = [] {
@@ -120,7 +124,7 @@ inline constexpr cascade_home::Config autonomousHeightConfig {encoderConfig.bott
                                                              AUTON_LIFT_RAISE_MV, AUTON_LIFT_LOWER_MV};
 constexpr bool validPorts() {
     constexpr auto opticalPort = robot::subsystems::active_toggle_config::opticalPort;
-    const std::array<int, 15> ports {
+    const std::array<int, 16> ports {
         drive_bringup::physicalPort(drive_bringup::leftPorts[0]),
         drive_bringup::physicalPort(drive_bringup::leftPorts[1]),
         drive_bringup::physicalPort(drive_bringup::leftPorts[2]),
@@ -130,8 +134,8 @@ constexpr bool validPorts() {
         motorPorts[0], motorPorts[1], motorPorts[2], rotationPort,
         drive_bringup::pending::imuPort, drive_bringup::pending::horizontalPodPort,
         drive_bringup::pending::verticalPodPort, drive_bringup::pending::clawMotorPort,
-        drive_bringup::pending::clawRotationPort};
-    if (opticalPort < 0 || opticalPort > 21 || opticalPort == 5) return false; // P5 radio.
+        drive_bringup::pending::clawRotationPort, drive_bringup::pending::radioPort};
+    if (opticalPort < 0 || opticalPort > 21) return false;
     for (unsigned i = 0; i < ports.size(); ++i) {
         if (ports[i] < 1 || ports[i] > 21) return false;
         if (ports[i] == opticalPort) return false;
@@ -140,4 +144,4 @@ constexpr bool validPorts() {
     return true;
 }
 static_assert(validPorts(), "Cascade device ports conflict with the rebuilt robot map");
-} // namespace cascade_bringup
+} // namespace robot::subsystems::cascade_config

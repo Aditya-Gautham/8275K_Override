@@ -20,7 +20,7 @@ class DriverClawTests(unittest.TestCase):
             bool liftAvailable = true;
             unsigned now = 0, trip = 0, generation = 1, liftRequests = 0, matchloadRequests = 0;
             namespace pros { unsigned millis() { return now; } }
-            namespace cascade_bringup {
+            struct Cascade {
                 bool consumeDriverHomeContact() { bool edge = homeContact; homeContact = false; return edge; }
                 unsigned captureLiftGeneration() { return generation; }
                 bool canMoveToCarryHeightInAutonomous(unsigned token) { return liftAvailable && token == generation; }
@@ -29,13 +29,19 @@ class DriverClawTests(unittest.TestCase):
                     ++liftRequests;
                     return true;
                 }
-            }
+            };
             namespace robot {
                 struct Claw {
                     void service(bool home) { if (home) ++matchloadRequests; }
                     unsigned closeTripToken() const { return trip; }
                 };
-                class Superstructure { Claw claw_; public: void serviceClaw(); };
+                class Superstructure {
+                    Claw claw_;
+                    Cascade cascade_;
+                    IntakeLiftDelay autonCarry_{subsystems::cascade_config::intakeCarryDelayMs};
+                  public:
+                    void serviceClaw();
+                };
                 // SERVICE
             }
             int main() {
@@ -84,6 +90,11 @@ class DriverClawTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="8275k-driver-claw-") as directory:
             directory = Path(directory)
             (directory / "opcontrol_under_test.inc").write_text(driver)
+            superstructure = (ROOT / "src/robot/superstructure.cpp").read_text()
+            (directory / "superstructure_driver_under_test.inc").write_text(superstructure[
+                superstructure.index("void Superstructure::beginDriverControl("):
+                superstructure.index("void Superstructure::serviceClaw(")
+            ])
             executable = directory / "driver-claw"
             subprocess.run([
                 "clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
@@ -91,8 +102,6 @@ class DriverClawTests(unittest.TestCase):
                 "-I", str(ROOT / "tests/fakes"), "-I", str(ROOT / "include"),
                 str(ROOT / "tests/driver_claw_tests.cpp"),
                 str(ROOT / "src/subsystems/claw.cpp"),
-                str(ROOT / "src/subsystems/ratchet_claw.cpp"),
-                str(ROOT / "src/subsystems/toggle_pistons.cpp"),
                 "-o", str(executable),
             ], cwd=ROOT, check=True, timeout=60)
             subprocess.run([str(executable)], check=True, timeout=10)

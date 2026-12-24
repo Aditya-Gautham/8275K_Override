@@ -64,5 +64,6 @@ public:
     void follow(const asset&,float,int,bool=true,bool=true);
     void follow(const asset&,float,int,pursuit::FollowOptions);
     void follow(const pursuit::Path&,float,int,bool,bool);
+    void follow(const pursuit::Path&,float,int,pursuit::FollowOptions,bool);
 };
 }

@@ -83,6 +83,8 @@ int main(int argc, char** argv){
     assert(closest(path,{0,0,0},1)==1); // No regression after progress.
     const auto f=wheelCommands(100,.1f,12,true),r=wheelCommands(100,.1f,12,false);
     assert(f.left>f.right && r.left==-f.right && r.right==-f.left && f.left<=127);
+    const auto limited=wheelCommands(100,.1f,12,true,65);
+    assert(std::fabs(limited.left-65)<.001f && std::fabs(limited.right/limited.left-f.right/f.left)<.001f);
     lemlib::Chassis chassis;
     for(bool forwards:{true,false}) {
         fixture::reset();fixture::position.theta=forwards?0:180;
@@ -92,6 +94,46 @@ int main(int argc, char** argv){
         assert(forwards?fixture::firstLeft>0:fixture::firstLeft<0);
         assert(fixture::left==0 && fixture::right==0);
     }
+    // Named limits apply to each request, including reverse travel. The
+    // speed floor goes through the original slew ramp and the stop stays zero.
+    Path gentle=path;
+    gentle.points[0].speed=5;
+    const auto originalSlew=chassis.lateralSettings.slew;
+    for(bool forwards:{true,false}) {
+        fixture::reset();
+        fixture::position.theta=forwards?0:180;
+        chassis.lateralSettings.slew=0;
+        chassis.follow(gentle,10,30,FollowOptions{.forwards=forwards,.maxSpeed=35,.minSpeed=25},false);
+        assert(fixture::result==Exit::TimedOut && fixture::writes==3);
+        assert(std::fabs(fixture::firstLeft-(forwards?25:-25))<.001f);
+        assert(fixture::left==0 && fixture::right==0);
+    }
+    fixture::reset();chassis.lateralSettings.slew=7;
+    chassis.follow(gentle,10,30,FollowOptions{.minSpeed=25},false);
+    assert(std::fabs(fixture::firstLeft-7)<.001f);
+    fixture::reset();chassis.lateralSettings.slew=0;
+    chassis.follow(path,10,30,FollowOptions{.maxSpeed=35},false);
+    assert(std::fabs(fixture::firstLeft-35)<.001f);
+    chassis.lateralSettings.slew=originalSlew;
+    fixture::reset();chassis.follow(path,10,30,FollowOptions{.maxSpeed=30,.minSpeed=31},false);
+    assert(fixture::result==Exit::ExecutionFault && !fixture::writes && !chassis.locked);
+
+    Path tail{{{0,0,30},{0,12,30},{0,20,25},{0,24,0},{0,44,0}},3};
+    for(float minSpeed:{0.f,20.f}) {
+        fixture::reset();
+        fixture::poseAt=[](unsigned t){fixture::position.y=t>=20?24:20;};
+        chassis.follow(tail,10,30,FollowOptions{.minSpeed=minSpeed,.earlyExitRange=4},false);
+        assert(fixture::result==Exit::EarlyExit && !chassis.locked);
+        assert(fixture::now==(minSpeed>0?10u:20u) && fixture::left==0 && fixture::right==0);
+    }
+    fixture::reset();
+    fixture::position={3,20,0}; // In the path's final tail, but 5 in from the actual endpoint.
+    chassis.follow(tail,10,30,FollowOptions{.minSpeed=20,.earlyExitRange=4},false);
+    assert(fixture::result==Exit::TimedOut && fixture::writes);
+    fixture::reset();
+    const Path loop{{{0,0,30},{0,10,30},{10,10,30},{1,0,0}},3};
+    chassis.follow(loop,10,30,FollowOptions{.minSpeed=20,.earlyExitRange=4},false);
+    assert(fixture::result==Exit::TimedOut && fixture::writes); // Close from the start is not along-path progress.
     for(int fault=0;fault<5;++fault) {
         fixture::reset();
         if(fault==0)fixture::cancelAt=10;
@@ -187,9 +229,12 @@ int main(int argc, char** argv){
     for(bool forwards:{true,false}) {
         fixture::reset();fixture::direct=true;
         std::string data=text;asset file{reinterpret_cast<uint8_t*>(data.data()),data.size()};
-        chassis.follow(file,10,500,FollowOptions{.forwards=forwards,.reverseOrder=true});
+        chassis.follow(file,10,500,FollowOptions{
+            .forwards=forwards,.reverseOrder=true,.maxSpeed=85,.minSpeed=20,.earlyExitRange=3
+        });
         assert(fixture::intercepts==1 && !fixture::writes && motiontest::validRequest(fixture::captured));
         assert(fixture::captured.forwards==forwards && fixture::captured.target.y==0);
+        assert(fixture::captured.maxSpeed==85 && fixture::captured.minSpeed==20 && fixture::captured.earlyExitRange==3);
         assert(fixture::captured.path->points.front().y==24);
         data.clear();assert(fixture::captured.path->valid());
     }

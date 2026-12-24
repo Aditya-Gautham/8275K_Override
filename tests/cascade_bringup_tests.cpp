@@ -12,7 +12,7 @@ void expect(const Controller& controller, std::array<int, 3> voltages) {
     assert(controller.state().commandMv == voltages);
 }
 void testControl() {
-    Controller c(cascade_bringup::initialReversals);
+    Controller c(robot::subsystems::cascade_config::initialReversals);
     assert((c.state().reversed == std::array<bool, 3> {false, true, true}));
     DriverInputs i;
     i.enabled = i.positive = true;
@@ -43,7 +43,7 @@ void testControl() {
 }
 
 void testFixedDirections() {
-    Controller c(cascade_bringup::initialReversals);
+    Controller c(robot::subsystems::cascade_config::initialReversals);
     for (int trial = 0; trial < 100; ++trial) {
         c.update({true, true});
         expect(c, {12000, -12000, -12000});
@@ -51,12 +51,12 @@ void testFixedDirections() {
         expect(c, {-12000, 12000, 12000});
         c.stop();
         expect(c, {0, 0, 0});
-        assert(c.state().reversed == cascade_bringup::initialReversals);
+        assert(c.state().reversed == robot::subsystems::cascade_config::initialReversals);
     }
 }
 
 void testEncoder() {
-    namespace cb = cascade_bringup;
+    namespace cb = robot::subsystems::cascade_config;
     assert(cb::validPorts());
     assert((cb::motorPorts == std::array<int, 3> {4, 19, 20}));
     assert((cb::cartridgeRpm == std::array<int, 3> {600, 600, 200}));
@@ -91,7 +91,7 @@ void testEncoder() {
 }
 
 void testMeasuredHeight() {
-    namespace cb = cascade_bringup;
+    namespace cb = robot::subsystems::cascade_config;
     // Compare the unadjusted archived profile against its own video evidence.
     constexpr double b0 = 6.5; // Actual bottom reference used for the archived ruler run.
     auto archived = cb::encoderConfig;
@@ -133,7 +133,7 @@ void testMeasuredHeight() {
 }
 
 void testNoFlatBottomBand() {
-    namespace cb = cascade_bringup;
+    namespace cb = robot::subsystems::cascade_config;
     const double b0 = cb::bottomHeightIn, join = cb::nearBottomJoinDegrees;
     cascade_estimation::Estimator e(cb::encoderConfig);
     e.initializeAtBottom();
@@ -184,7 +184,7 @@ void testNoFlatBottomBand() {
 }
 
 void testCompensationReduction() {
-    namespace cb = cascade_bringup;
+    namespace cb = robot::subsystems::cascade_config;
     // Check the ramp midpoint, its end, and the unchanged upper-line slope.
     cascade_estimation::Estimator e(cb::encoderConfig);
     e.initializeAtBottom();

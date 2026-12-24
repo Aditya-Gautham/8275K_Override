@@ -61,7 +61,7 @@ void send(unsigned index, Cursor& cursor) {
     if(id>0 && id<=count)s=chunk.samples[id-1];
     lock.give();
     Text t;t.add("CL1|%s|%u|%u|",session,run,id);
-    using namespace cascade_bringup;
+    using namespace robot::subsystems::cascade_config;
     if(id==0) {
         t.add("META|{\"schema\":1,\"name\":\"Cascade Driver Test\",\"simulation\":false,"
               "\"firmware\":\"8275K-cascade-scope %s %s\",\"start_ms\":%u,"

@@ -9,7 +9,7 @@ struct ClawCloseOptions {
 };
 
 // Claw hardware, jaw targets and controller tuning live together here.
-struct RatchetClawConfig {
+struct ClawConfig {
     int port = drive_bringup::pending::clawMotorPort;
     bool reversed = true; // Logical positive voltage closes the jaw.
     int rotationPort = drive_bringup::pending::clawRotationPort;

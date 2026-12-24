@@ -1,4 +1,5 @@
 #include "subsystems/active_toggle.hpp"
+#include "subsystems/cascade.hpp"
 
 #include "robot/competition.hpp"
 #include "robot/mode.hpp"
@@ -11,8 +12,8 @@ toggle_color::Color allianceColor() {
 }
 }
 
-void ActiveToggle::initialize(SharedMotor motor) {
-    sharedMotor_ = motor;
+void ActiveToggle::initialize(const Cascade& cascade) {
+    cascade_ = &cascade;
     if constexpr (active_toggle_config::opticalPort != 0)
         optical_.emplace(active_toggle_config::opticalPort);
 }
@@ -58,7 +59,7 @@ bool ActiveToggle::finish(unsigned token, Result result) {
 }
 
 bool ActiveToggle::requestAllowed() const {
-    return autonEnabled() && sharedMotor_.generation() == active_.generation &&
+    return autonEnabled() && cascade_->captureLiftGeneration() == active_.generation &&
            job_.load() == record(active_.token, Result::Running);
 }
 
@@ -73,7 +74,7 @@ ActiveToggle::Command ActiveToggle::update(bool driverAllowed, bool liftOwnsMoto
 
     const auto observed = reading_.status.observed;
     Command command;
-    if (const auto generation = sharedMotor_.generation(); driverGeneration_ != generation) {
+    if (const auto generation = cascade_->captureLiftGeneration(); driverGeneration_ != generation) {
         driverGeneration_ = generation;
         driverColor_ = toggle_color::Controller(active_toggle_config::color);
     }
@@ -130,15 +131,15 @@ bool ActiveToggle::autonomousAlignmentActive() const {
 ActiveToggle::Result ActiveToggle::alignToAlliance(uint32_t timeoutMs) {
     if (timeoutMs == 0 || timeoutMs > 10000) return Result::InvalidTimeout;
     if (!autonEnabled()) return Result::Cancelled;
-    if (!optical_ || !sharedMotor_.generation || !sharedMotor_.liftBusy) return Result::SensorFault;
+    if (!optical_ || !cascade_) return Result::SensorFault;
     if (!requestMutex_.take(10)) return Result::Busy;
-    const auto generation = sharedMotor_.generation();
-    if (sharedMotor_.liftBusy() ||
+    const auto generation = cascade_->captureLiftGeneration();
+    if (cascade_->routeOwnsLift() ||
         (job_.load() == record(pending_.token, Result::Running) && pending_.generation == generation)) {
         requestMutex_.give();
         return Result::Busy;
     }
-    if (!autonEnabled() || sharedMotor_.generation() != generation) {
+    if (!autonEnabled() || cascade_->captureLiftGeneration() != generation) {
         requestMutex_.give();
         return Result::Cancelled;
     }
@@ -150,7 +151,7 @@ ActiveToggle::Result ActiveToggle::alignToAlliance(uint32_t timeoutMs) {
     job_.store(record(token, Result::Running));
     requestMutex_.give();
     while (true) {
-        if (!autonEnabled() || sharedMotor_.generation() != generation) {
+        if (!autonEnabled() || cascade_->captureLiftGeneration() != generation) {
             finish(token, Result::Cancelled);
             return Result::Cancelled;
         }

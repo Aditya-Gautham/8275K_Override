@@ -16,14 +16,14 @@ void step(PidController& c, uint32_t now, double height, bool request = false,
     c.update(now, enabled, manual, request, reading(now, height));
 }
 int main() {
-    auto config = cascade_bringup::scoringLowerConfig;
+    auto config = robot::subsystems::cascade_config::scoringLowerConfig;
     config.coarseVoltageMv = 12000; // Historic two-stage test fixture; driver Y uses one stage.
     assert(config.quickDistanceIn == 5);
     assert(config.kP == 700 && config.kI == 0 && config.kD == 200);
     assert(config.quickGains.kP == 800 && config.quickGains.kI == 0 && config.quickGains.kD == 240);
     assert(config.coarseVoltageMv == 12000 && config.quickMinVoltageMv == 2000 && config.maxVoltageMv == 12000);
     // Scoring keeps its separate 6 V coarse descent.
-    auto scoring = cascade_bringup::scoringLowerConfig;
+    auto scoring = robot::subsystems::cascade_config::scoringLowerConfig;
     assert(scoring.coarseVoltageMv == 6000 && scoring.quickDistanceIn == 5);
     assert(scoring.quickMinVoltageMv == 2000);
     assert(scoring.quickGains.kP == config.quickGains.kP &&

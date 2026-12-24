@@ -21,8 +21,8 @@ void step(Controller& c, uint32_t now, double height, bool request = false,
 }
 
 void testDriverLqr() {
-    cascade_home::LqrController c(cascade_bringup::returnHomeConfig);
-    constexpr double bottom = cascade_bringup::bottomHeightIn, stalled = bottom + 1;
+    cascade_home::LqrController c(robot::subsystems::cascade_config::returnHomeConfig);
+    constexpr double bottom = robot::subsystems::cascade_config::bottomHeightIn, stalled = bottom + 1;
     step(c, 0, bottom, true);
     assert(c.state().phase == Phase::Completed && c.state().commandMv == 0);
     c.cancel(); // Separate scenario: already stationary at 15 in.
@@ -60,7 +60,7 @@ void testDriverLqr() {
 }
 
 void testSwitchTaper() {
-    const auto config = cascade_bringup::switchHomeConfig;
+    const auto config = robot::subsystems::cascade_config::switchHomeConfig;
     auto downwardRequest = [&](double aboveReference) {
         cascade_home::LqrController c(config);
         c.update(10, true, false, true, reading(10, config.targetHeightIn + aboveReference), BottomContact::Open);
@@ -82,7 +82,7 @@ void testSwitchTaper() {
 int main() {
     testDriverLqr();
     testSwitchTaper();
-    const auto live = cascade_bringup::driverReturnPidBaseline;
+    const auto live = robot::subsystems::cascade_config::driverReturnPidBaseline;
     assert(live.descentOnly && live.maxVoltageMv == 12000 && live.coarseVoltageMv == 0);
     PidController y(live);
     step(y, 0, 5, true);
@@ -100,9 +100,9 @@ int main() {
     step(y, 150, 8);
     assert(y.state().commandMv == 0); // No restart without a fresh press.
 
-    auto config = cascade_bringup::scoringLowerConfig;
+    auto config = robot::subsystems::cascade_config::scoringLowerConfig;
     config.coarseVoltageMv = 12000; // Historical fixture for the generic PID arithmetic tests.
-    assert(config.targetHeightIn == cascade_bringup::encoderConfig.bottomHeightIn);
+    assert(config.targetHeightIn == robot::subsystems::cascade_config::encoderConfig.bottomHeightIn);
     assert(config.maxVoltageMv == 12000 && config.kI == 0 && config.kD > 0);
     assert(config.coarseVoltageMv == 12000 && config.quickMinVoltageMv == 2000);
     assert(config.quickDistanceIn == 5 && config.quickGains.kP == 800 && config.quickGains.kD == 240);

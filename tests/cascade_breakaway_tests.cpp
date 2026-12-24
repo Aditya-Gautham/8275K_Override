@@ -13,7 +13,7 @@ cascade_estimation::CascadeState feedback(uint32_t now, double in, double deg) {
 }
 
 Controller make(double limit = 37.5) {
-    return Controller(6.5, limit, cascade_bringup::breakawayTransferConfig);
+    return Controller(6.5, limit, robot::subsystems::cascade_config::breakawayTransferConfig);
 }
 
 void run(Controller& c, uint32_t now, double in, double deg) {

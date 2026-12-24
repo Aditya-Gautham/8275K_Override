@@ -34,6 +34,9 @@ struct FollowOptions {
     bool forwards = true; // Which end of the ROBOT leads; does not reorder points.
     bool reverseOrder = false; // End-to-start traversal of the same asset.
     float reverseDeceleration = 127; // Provisional output-profile cap, not physical in/s^2.
+    float maxSpeed = 127; // Maximum magnitude on either drive side (0–127 scale).
+    float minSpeed = 0; // Floor on the travel profile, before slew and curvature mixing.
+    float earlyExitRange = 0; // Inches; with minSpeed > 0, exit in the final path segment range.
 };
 
 inline Parsed reversed(const Path& source, float deceleration = 127) {
@@ -101,6 +104,15 @@ inline Parsed parse(const char* bytes, std::size_t size) {
     return {path,nullptr}; // Owned immutable points survive the caller's asset/string lifetime.
 }
 inline float distance(Point a, Point b) { return std::hypot(a.x-b.x,a.y-b.y); }
+inline std::size_t firstSampleInTail(const Path& path, float range) {
+    std::size_t i=path.stopIndex;
+    float remaining=0;
+    for (; i>0; --i) {
+        remaining+=distance(path.points[i],path.points[i-1]);
+        if (remaining>range) break;
+    }
+    return i;
+}
 inline std::size_t closest(const Path& path, Point pose, std::size_t previous) {
     auto best = std::min(previous,path.stopIndex);
     float bestDistance=distance(pose,path.points[best]);
@@ -133,9 +145,9 @@ inline float curvature(Point pose, float compassRadians, Point target) {
     return 2*(dx*std::cos(compassRadians)-dy*std::sin(compassRadians))/d2;
 }
 struct Output { float left, right; };
-inline Output wheelCommands(float speed, float curve, float trackWidth, bool forwards) {
+inline Output wheelCommands(float speed, float curve, float trackWidth, bool forwards, float maxSpeed=127) {
     float left=speed*(1+curve*trackWidth/2),right=speed*(1-curve*trackWidth/2);
-    const float ratio=std::max(std::fabs(left),std::fabs(right))/127;
+    const float ratio=std::max(std::fabs(left),std::fabs(right))/maxSpeed;
     if (ratio>1) { left/=ratio; right/=ratio; }
     return forwards ? Output{left,right} : Output{-right,-left};
 }
