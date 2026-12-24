@@ -749,7 +749,8 @@ void drawResults() {
     }
     if ((std::strcmp(report.name, "Elims Opener") == 0 ||
          std::strcmp(report.name, "Solo AWP") == 0 ||
-         std::strcmp(report.name, "farSideTwoGoal") == 0) && !report.handoffFault) {
+         std::strcmp(report.name, "farSideTwoGoal") == 0 ||
+         std::strcmp(report.name, "farSideCap") == 0) && !report.handoffFault) {
         const auto lift = superstructure.cascade().status();
         const auto phase = lift.autonomousHeight.phase;
         const char* state = lift.autonomousStartRejected ? "START REJECTED" :

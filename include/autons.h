@@ -40,6 +40,7 @@ void cancelRoutine(); // clear supervisor ownership when an enabled callback end
 void elims();
 void soloAWP();
 void farSideTwoGoal();
+void farSideCap();
 void leftQual();
 void rightQual();
 
