@@ -11,6 +11,21 @@ cascade.waitForHeight();          // Wait for completion when required.
 cascade.returnToBottom();        // Nonblocking; can overlap with drive.
 ```
 
+For scoring on the way down:
+
+```cpp
+superstructure.startLowerToBottom(2500, {.openClawBelowIn = 18});
+// The next drive or mechanism step can start immediately.
+```
+
+This queues one bottom-switch return and arms one motorized-claw open
+below the specified height (inches above the floor, strictly above the
+6-inch bottom reference). It does not wait for the claw or lift. The
+descent continues to H and seats as usual; both voltage phases are capped
+at 8 V unless overridden. A timeout, fault, disable, already-seated lift,
+or a newer lift/claw command before release prevents a late opening.
+Plain returns and driver inputs do not arm this feature.
+
 - The raise uses P = 2500 mV/in, I = 0, D = 120
   mV per in/s, a 0.35-inch tolerance, and the existing per-move voltage
   options. It never commands down. If asked to go to a height below the lift

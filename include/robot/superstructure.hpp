@@ -18,6 +18,9 @@ class Superstructure {
     void initialize();
     void stop();
     void serviceClaw(); // Persistent output task only.
+    // Enabled-auto, nonblocking. Open once below the supplied height while
+    // descending, then keep lowering to the bottom switch.
+    bool startLowerToBottom(uint32_t timeoutMs, subsystems::LowerToBottomOptions options);
 
     void beginDriverControl(bool closeHeld, bool openHeld);
     // Claw input is independent of drivetrain handoff; lift publishes separately.

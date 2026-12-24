@@ -8,8 +8,9 @@
 // on the brain). Copy a name EXACTLY as it appears in AUTON_LIST at the
 // bottom of src/autons.cpp. Current options:
 //
-//   "Solo AWP"   "farSideTwoGoal"   "farSideCap"   "Four Pin"   "Elims Opener"   "Left Qual"   "Right Qual"
-//   "Skills"     "Prog Skills"    "None"
+//   "Solo AWP"   "Solo AWP 2"   "farSideTwoGoal"   "farSideCap"   "Four Pin"
+//   "Elims Opener"   "Left Qual"   "Right Qual"
+//   "Skills"     "Prog Skills"    "Skills Pursuit"   "PID Tuning"   "None"
 //   "Cascade Breakaway"  (bench only; competition switch required, no chassis motion)
 //
 inline constexpr const char* COMP_AUTON = "farSideCap"; // the autonomous routine run in a real match

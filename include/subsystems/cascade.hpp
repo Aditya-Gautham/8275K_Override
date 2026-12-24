@@ -11,6 +11,7 @@
 #include "subsystems/cascade_config.hpp"
 #include "subsystems/cascade_types.hpp"
 
+namespace robot { class Superstructure; }
 namespace robot::subsystems {
 class ActiveToggle;
 
@@ -65,6 +66,11 @@ class Cascade {
 
   private:
     friend class ActiveToggle;
+    friend class ::robot::Superstructure;
+    struct ClawRelease { double belowIn; uint32_t clawRequest; };
+    struct DueClawRelease { unsigned liftEpoch; uint32_t clawRequest; };
+    bool startScoringDescent(uint32_t timeoutMs, LowerToBottomOptions options, uint32_t clawRequest);
+    std::optional<uint32_t> consumeClawRelease();
     bool routeOwnsLift() const;
     bool initialized_ = false;
     // All ports stay positive. Output commands apply the individual reversal signs.
@@ -78,6 +84,9 @@ class Cascade {
     ActiveToggle* activeToggle = nullptr;
     pros::Mutex mutex;
     pros::Mutex heightRequestMutex; // Protect only request copies/phase publication, never lift travel.
+    std::optional<ClawRelease> requestedClawRelease_; // Under heightRequestMutex.
+    std::optional<ClawRelease> activeClawRelease_; // Sampler-owned.
+    std::optional<DueClawRelease> dueClawRelease_; // Under heightRequestMutex.
     cascade_manual::Controller control{cascade_config::initialReversals};
     cascade_home::SwitchReturnController returnHome{cascade_config::switchReturnConfig};
     cascade_home::PidController driverHeight{cascade_config::autonomousRaiseConfig};
@@ -129,6 +138,6 @@ class Cascade {
     void sample();
     void sampleTask();
     bool startHeightRequest(double floorHeightIn, uint32_t timeoutMs, int minVoltageMv, int maxVoltageMv,
-                            HeightKind kind = HeightKind::RaisePid);
+                            HeightKind kind = HeightKind::RaisePid, std::optional<ClawRelease> release = {});
 };
 } // namespace robot::subsystems

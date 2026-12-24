@@ -1,4 +1,4 @@
-"""Five-pin Skills uses the motorized claw and staged lift moves."""
+"""The old pneumatic scoring sequence is not wired into the rebuilt robot."""
 from pathlib import Path
 import re
 import unittest
@@ -12,18 +12,17 @@ class ProgSkillsScoringTests(unittest.TestCase):
         active = re.sub(r"/\*.*?\*/|//[^\n]*", "", self.source, flags=re.S)
         self.skills = active.split("void progSkills() {", 1)[1].split("void turn135()", 1)[0]
 
-    def test_no_legacy_release_in_skills(self):
+    def test_no_legacy_release_or_new_claw_commands_in_routes(self):
         for symbol in ("manualClaw", "togglePistons", "startLowerToBottom",
                        "openClawBelowIn", "waitForClawRelease", "ratchetClaw"):
             with self.subTest(symbol=symbol):
-                self.assertNotRegex(self.skills, rf"\b{symbol}\b")
+                self.assertNotRegex(self.source, rf"\b{symbol}\b")
 
-    def test_five_scores_and_lift_targets(self):
-        self.assertEqual(self.skills.count("claw.open();"), 6)  # Also opens before one pickup.
-        self.assertEqual(self.skills.count("claw.close({.liftAssist = false});"), 2)
-        self.assertIn("cascade.moveToHeight(32);", self.skills)
-        self.assertIn("cascade.moveToHeight(38.5);", self.skills)
-        self.assertEqual(self.skills.count("cascade.returnToBottom6V();"), 2)
+    def test_opener_and_independent_lift_moves_are_retained(self):
+        self.assertIn("if (!runFourPinSkillsOpener()) return;", self.skills)
+        self.assertIn("moveToHeight(3)", self.skills)
+        self.assertIn("moveToHeight(32.5)", self.skills)
+        self.assertIn("moveToHeight(34.5)", self.skills)
 
 
 if __name__ == "__main__":

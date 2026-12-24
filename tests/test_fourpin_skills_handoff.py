@@ -106,12 +106,19 @@ int main() {
             ], check=True)
             subprocess.run([str(exe)], check=True)
 
-    def test_handoff_remains_available_but_is_not_used_by_five_pin_skills(self):
+    def test_skills_starts_with_handoff_not_nominal_pose_reset(self):
         source = (ROOT / "src/autons.cpp").read_text()
         skills = function(source, "void progSkills()")
-        self.assertNotIn("runFourPinSkillsOpener(", skills)
-        self.assertEqual(skills.count("startPose("), 1)
-        self.assertLess(skills.index("startPose("), skills.index("chassis.moveToPoint("))
+        body = skills.split("{", 1)[1].lstrip()
+        self.assertTrue(body.startswith("if (!runFourPinSkillsOpener()) return;"))
+        self.assertNotIn("startPose(", skills)
+        self.assertNotIn("setPose(", skills)
+        self.assertNotIn("syncToPods(", skills)
+        self.assertNotIn("asyncMotions(true)", skills)
+        # The handoff must precede Skills driving; the route author controls
+        # claw/lift timing, including whether to open the claw at this boundary.
+        self.assertLess(skills.index("runFourPinSkillsOpener()"),
+                        skills.index("chassis.moveToPoint("))
         # The helper is a route function, not another run submission/callback.
         helper = function(source, "bool runFourPinSkillsOpener()")
         for forbidden in ("runRoutine(", "runAuton(", "startPose(", "setPose(",
@@ -120,7 +127,7 @@ int main() {
         self.assertEqual(helper.count("fourPinStack();"), 1)
         self.assertNotIn("runFourPinSkillsOpener(", (ROOT / "src/main.cpp").read_text())
 
-    def test_standalone_routes_and_independent_motion_capacity(self):
+    def test_standalone_opener_and_combined_motion_capacity(self):
         source = (ROOT / "src/autons.cpp").read_text()
         four_pin = function(source, "void fourPinStack()")
         skills = function(source, "void progSkills()")
@@ -136,7 +143,7 @@ int main() {
                                 (ROOT / "include/robot/motion_config.hpp").read_text()).group(1))
         self.assertGreater(opener_count, 0)
         self.assertGreater(skills_count, 0)
-        self.assertLessEqual(max(opener_count, skills_count), capacity)
+        self.assertLessEqual(opener_count + skills_count, capacity)
         registry = source.split("const AutonRoutine AUTON_LIST[] = {", 1)[1].split("};", 1)[0]
         self.assertRegex(registry, r'\{"Four Pin",\s*fourPinStack(?:,\s*true)?\}')
         self.assertIn("bool worker = true;", (ROOT / "include/autons.h").read_text())

@@ -58,7 +58,10 @@ void Claw::stop() {
 }
 
 bool Claw::publishAutonomous(Request kind, uint32_t flags) {
-    auto previous = requested_.load();
+    return publishAutonomousIfCurrent(requested_.load(), kind, flags);
+}
+
+bool Claw::publishAutonomousIfCurrent(uint32_t previous, Request kind, uint32_t flags) {
     if (!autonEnabled() || !motor_ || !motor_->is_installed() ||
         (kind != Request::Close && !rotation_->is_installed())) return false;
     return requested_.compare_exchange_strong(previous, nextRequest(previous, kind, flags));

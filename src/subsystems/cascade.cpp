@@ -92,6 +92,7 @@ void Cascade::sample() {
     const unsigned epoch = heightEpoch.load();
     if (observedEpoch != epoch) {
         observedEpoch = epoch;
+        activeClawRelease_.reset();
         manualHalfOnly = false;
         autonomousHeight.cancel(); autonomousReturn.cancel(); returnHome.cancel(); control.stop();
         driverHeight.cancel();
@@ -115,6 +116,7 @@ void Cascade::sample() {
             activeHeightEpoch = requestedHeightEpoch.load();
             observedEpoch = activeHeightEpoch; // May have arrived after this tick's initial epoch read.
             activeKind = requestedKind.load();
+            activeClawRelease_ = requestedClawRelease_;
             breakaway.cancel(); // A new request takes sole lift ownership on this tick.
             auto config = autonomousRaiseConfig;
             // lowerToHeight(): same controller and request path, downward-only gains.
@@ -266,8 +268,18 @@ void Cascade::sample() {
                                                      : output.commandMv[halfMotorIndex];
     // Publish completion only after the sampler wrote the stop command.
     if (heightRequestMutex.take(0)) {
-        if (activeHeightEpoch == requestedHeightEpoch.load() && activeHeightEpoch == heightEpoch.load())
+        if (activeHeightEpoch == requestedHeightEpoch.load() && activeHeightEpoch == heightEpoch.load()) {
             heightPhase.store(diagnostics.autonomousHeight.phase);
+            const bool loweringAboveBottom = diagnostics.autonomousHeight.commandMv < 0 &&
+                diagnostics.bottomContact == cascade_home::BottomContact::Open &&
+                std::all_of(commandWriteOk.begin(), commandWriteOk.end(), [](bool ok) { return ok; });
+            if (!loweringAboveBottom) dueClawRelease_.reset();
+            if (activeClawRelease_ && heightEnabled(activeKind) && !robot::driverEnabled() &&
+                loweringAboveBottom && diagnostics.encoder.heightIn < activeClawRelease_->belowIn) {
+                dueClawRelease_ = DueClawRelease{activeHeightEpoch, activeClawRelease_->clawRequest};
+                activeClawRelease_.reset(); // One opening attempt per descent.
+            }
+        }
         heightRequestMutex.give();
     }
     homeActive.store(returnHome.state().active());
@@ -408,7 +420,7 @@ bool Cascade::consumeDriverHomeContact() {
 }
 
 bool Cascade::startHeightRequest(double floorHeightIn, uint32_t timeoutMs, int minVoltageMv, int maxVoltageMv,
-                        HeightKind kind) {
+                                 HeightKind kind, std::optional<ClawRelease> release) {
     const auto timeoutLimit = kind == HeightKind::Breakaway ? cascade_breakaway::timeoutMs : 10000;
     if (!heightEnabled(kind) || !std::isfinite(floorHeightIn) || !std::isfinite(static_cast<float>(floorHeightIn)) ||
         timeoutMs == 0 || timeoutMs > timeoutLimit ||
@@ -435,10 +447,30 @@ bool Cascade::startHeightRequest(double floorHeightIn, uint32_t timeoutMs, int m
     requestedStarted.store(pros::millis());
     requestedHeightEpoch.store(token);
     requestedKind.store(kind);
+    requestedClawRelease_ = release;
+    dueClawRelease_.reset();
     heightPhase.store(cascade_home::Phase::Running);
     heightPending.store(true);
     heightRequestMutex.give();
     return heightEnabled(kind) && heightEpoch.load() == token;
+}
+
+bool Cascade::startScoringDescent(uint32_t timeoutMs, LowerToBottomOptions options, uint32_t clawRequest) {
+    if (!options.valid(bottomHeightIn) || robot::driverEnabled()) return false;
+    return startHeightRequest(bottomHeightIn, timeoutMs, 0, std::lround(options.maxVoltage * 1000),
+                              HeightKind::ReturnToBottom, ClawRelease{options.openClawBelowIn, clawRequest});
+}
+
+std::optional<uint32_t> Cascade::consumeClawRelease() {
+    if (!robot::autonomousEnabled() || robot::driverEnabled() || !heightRequestMutex.take(0)) return std::nullopt;
+    const auto due = dueClawRelease_;
+    dueClawRelease_.reset();
+    heightRequestMutex.give();
+    if (!due || !robot::autonomousEnabled() || robot::driverEnabled() ||
+        due->liftEpoch != heightEpoch.load() || heightPhase.load() != cascade_home::Phase::Running ||
+        !heightMotionHealthy() || uint32_t(pros::millis() - requestedStarted.load()) >= requestedTimeout.load())
+        return std::nullopt;
+    return due->clawRequest;
 }
 
 bool Cascade::runBreakawayTest() {

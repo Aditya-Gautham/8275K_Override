@@ -22,6 +22,8 @@ void lemlib::Chassis::follow(const asset& assetPath, float lookahead, int timeou
     motiontest::MotionRequest request;
     request.kind=motiontest::Kind::Path; request.timeoutMs=timeout;
     request.forwards=options.forwards; request.lookaheadIn=lookahead;
+    request.maxSpeed=options.maxSpeed; request.minSpeed=options.minSpeed;
+    request.earlyExitRange=std::fabs(options.earlyExitRange);
     if (motiontest::allowed()) {
         auto parsed=pursuit::parse(reinterpret_cast<const char*>(assetPath.buf),assetPath.size);
         if (parsed.path && options.reverseOrder) parsed=pursuit::reversed(*parsed.path,options.reverseDeceleration);
@@ -36,6 +38,10 @@ void lemlib::Chassis::follow(const asset& assetPath, float lookahead, int timeou
 }
 
 void lemlib::Chassis::follow(const pursuit::Path& path, float lookahead, int timeout, bool forwards, bool async) {
+    follow(path,lookahead,timeout,pursuit::FollowOptions{.forwards=forwards},async);
+}
+
+void lemlib::Chassis::follow(const pursuit::Path& path, float lookahead, int timeout, pursuit::FollowOptions options, bool async) {
     // Retain output only on an explicitly chained, successful terminal exit.
     // Faults, cancellation, timeout and unchained paths still stop on every exit.
     auto stop=motiontest::onExit([this] {
@@ -43,12 +49,17 @@ void lemlib::Chassis::follow(const pursuit::Path& path, float lookahead, int tim
     });
     if (async || !motiontest::allowed()) { motiontest::finish(motiontest::Exit::Cancelled); return; }
     if (!path.valid() || !std::isfinite(lookahead) || lookahead<=0 || timeout<=0 ||
-        timeout>motion_config::maxRunMs || !std::isfinite(drivetrain.trackWidth) || drivetrain.trackWidth<=0) {
+        timeout>motion_config::maxRunMs || !std::isfinite(drivetrain.trackWidth) || drivetrain.trackWidth<=0 ||
+        !std::isfinite(options.maxSpeed) || options.maxSpeed<=0 || options.maxSpeed>127 ||
+        !std::isfinite(options.minSpeed) || options.minSpeed<0 || options.minSpeed>options.maxSpeed ||
+        !std::isfinite(options.earlyExitRange)) {
         motiontest::finish(motiontest::Exit::ExecutionFault); return;
     }
     if (!requestMotionStartBounded()) { motiontest::finish(motiontest::Exit::ExecutionFault); return; }
     auto release=motiontest::onExit([this] { endMotion(); });
     Timer timer(timeout);
+    const float exitRange=options.minSpeed>0 ? std::fabs(options.earlyExitRange) : 0;
+    const auto earlySample=exitRange>0 ? pursuit::firstSampleInTail(path,exitRange) : path.stopIndex;
     std::size_t closestIndex=0,lookaheadSegment=0;
     float previousSpeed=0;
     bool wroteOutput=false;
@@ -67,17 +78,20 @@ void lemlib::Chassis::follow(const pursuit::Path& path, float lookahead, int tim
         distTraveled+=std::hypot(pose.x-last.x,pose.y-last.y); last=pose;
         const pursuit::Point position{pose.x,pose.y,0};
         closestIndex=pursuit::closest(path,position,closestIndex);
-        // LemLib's terminal-zero sample rule. This is NOT a position/heading PID settle.
-        if (closestIndex==path.stopIndex) {
+        // Terminal-zero always stops. An optional early exit also checks path
+        // progress, so merely passing near the endpoint earlier isn't enough.
+        if (closestIndex==path.stopIndex || (closestIndex>=earlySample &&
+            pursuit::distance(position,path.endpoint())<=exitRange)) {
             if (!wroteOutput) motiontest::stopOutput(); // Never forward an incoming command without running this path.
             motiontest::finish(motiontest::Exit::EarlyExit); return;
         }
         const auto aim=pursuit::lookahead(path,position,closestIndex,lookaheadSegment,lookahead);
-        const float travelHeading=pose.theta+(forwards ? 0 : float(M_PI));
+        const float travelHeading=pose.theta+(options.forwards ? 0 : float(M_PI));
         const float curve=pursuit::curvature(position,travelHeading,aim);
-        const float speed=slew(path.points[closestIndex].speed,previousSpeed,lateralSettings.slew);
+        const float targetSpeed=std::clamp(path.points[closestIndex].speed,options.minSpeed,options.maxSpeed);
+        const float speed=slew(targetSpeed,previousSpeed,lateralSettings.slew);
         previousSpeed=speed;
-        const auto commands=pursuit::wheelCommands(speed,curve,drivetrain.trackWidth,forwards);
+        const auto commands=pursuit::wheelCommands(speed,curve,drivetrain.trackWidth,options.forwards,options.maxSpeed);
         const float endpointError=pursuit::distance(position,path.endpoint());
         const float bearing=std::atan2(aim.x-pose.x,aim.y-pose.y);
         const float headingError=motiontest::wrappedError(radToDeg(bearing),radToDeg(travelHeading));

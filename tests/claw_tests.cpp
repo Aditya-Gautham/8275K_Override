@@ -9,6 +9,11 @@ namespace fixture { inline bool driver = true, autonomous = false; }
 namespace robot {
 bool driverEnabled() { return fixture::driver; }
 bool autonomousEnabled() { return fixture::autonomous; }
+class Superstructure {
+  public:
+    static uint32_t clawRequest(const subsystems::Claw& claw) { return claw.requested_.load(); }
+    static bool openIfCurrent(subsystems::Claw& claw, uint32_t request) { return claw.openIfCurrent(request); }
+};
 }
 
 using robot::subsystems::Claw;
@@ -196,7 +201,11 @@ int main() {
     assert(claw.closeTripToken() == 0);
     motor::currentMa = threshold - 1;
     claw.service(); powered(claw, State::Closing, closeMv);
-    assert(claw.open());
+    const auto earlierClose = robot::Superstructure::clawRequest(claw);
+    assert(claw.close({.liftAssist = false}));
+    assert(!robot::Superstructure::openIfCurrent(claw, earlierClose)); // A new grip supersedes the armed open.
+    const auto currentClose = robot::Superstructure::clawRequest(claw);
+    assert(robot::Superstructure::openIfCurrent(claw, currentClose));
     claw.service(); powered(claw, State::Opening, initialPidVoltage(config.openAngleCdeg, 0));
     fixture::autonomous = false;
     claw.service(); stopped(claw, State::Idle);

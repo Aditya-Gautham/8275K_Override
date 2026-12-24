@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include "cascade/estimator.hpp"
 #include "cascade/manual_control.hpp"
 #include "cascade/return_home.hpp"
@@ -26,5 +27,14 @@ struct CascadeStatus {
 struct HeightMoveOptions {
     double minVoltage = 0;  // Volts, magnitude while moving; never applied to a stop.
     double maxVoltage = 12; // Volts, per-request ceiling (not a requested speed).
+};
+
+struct LowerToBottomOptions {
+    double openClawBelowIn = cascade_estimation::unavailable; // Absolute height above the floor.
+    double maxVoltage = 8; // Volts; caps descent and bottom seating for this request only.
+    bool valid(double bottomHeightIn) const {
+        return std::isfinite(openClawBelowIn) && openClawBelowIn > bottomHeightIn &&
+               std::isfinite(maxVoltage) && maxVoltage >= 0.001 && maxVoltage <= 12;
+    }
 };
 } // namespace robot::subsystems

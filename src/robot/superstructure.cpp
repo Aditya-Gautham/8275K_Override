@@ -16,6 +16,10 @@ void Superstructure::stop() {
     cascade_.stop(); // Also invalidates requests on shared P20.
 }
 
+bool Superstructure::startLowerToBottom(uint32_t timeoutMs, subsystems::LowerToBottomOptions options) {
+    return cascade_.startScoringDescent(timeoutMs, options, claw_.requested_.load());
+}
+
 void Superstructure::beginDriverControl(bool closeHeld, bool openHeld) {
     closeWasHeld_ = closeHeld;
     driverCarry_ = IntakeLiftDelay(intakeCarryDelayMs);
@@ -42,6 +46,7 @@ void Superstructure::updateDriverLift(const cascade_manual::DriverInputs& lift, 
 
 void Superstructure::serviceClaw() {
     const auto generation = cascade_.captureLiftGeneration();
+    if (const auto request = cascade_.consumeClawRelease()) claw_.openIfCurrent(*request);
     claw_.service(cascade_.consumeDriverHomeContact());
     const auto trip = claw_.closeTripToken();
     const bool carryAllowed = trip != 0 && cascade_.canMoveToCarryHeightInAutonomous(generation);

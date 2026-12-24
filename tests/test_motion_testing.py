@@ -165,16 +165,16 @@ class MotionTests(unittest.TestCase):
 
     def test_autonomous_cascade_lift_ownership(self):
         adapter=(ROOT/"src/subsystems/cascade.cpp").read_text()
-        wait=adapter[adapter.index("bool Cascade::heightMotionHealthy()"):adapter.index("void Cascade::stop()")]
-        start=adapter[adapter.index("bool Cascade::startHeightRequest("):adapter.index("bool Cascade::runBreakawayTest()")]
-        start+=adapter[adapter.index("bool Cascade::moveToHeight("):adapter.index("bool Cascade::heightMotionHealthy()")]
-        self.assertIn("return robot::autonomousEnabled() &&",wait)
+        wait=adapter[adapter.index("bool heightMotionHealthy()"):adapter.index("void stop()")]
+        start=adapter[adapter.index("bool startHeightRequest("):adapter.index("bool runBreakawayTest()")]
+        start+=adapter[adapter.index("bool moveToHeight("):adapter.index("bool heightMotionHealthy()")]
+        self.assertIn("return autonomousEnabled() &&",wait)
         self.assertIn("heightEpoch.load() == token",wait)
         self.assertIn("cascade_home::Phase::Completed",wait)
         self.assertIn("heightEpoch.compare_exchange_strong",wait)
         for forbidden in ("mutex.take", "move_voltage", "apply(", "rotation.reset_position", "estimator.initializeAtBottom"):
             self.assertNotIn(forbidden,wait)
-        sample=adapter[adapter.index("void Cascade::sample()"):adapter.index("void Cascade::sampleTask()")]
+        sample=adapter[adapter.index("void sample()"):adapter.index("void sampleTask()")]
         self.assertIn("auto config = autonomousRaiseConfig",sample)
         self.assertIn("config.targetHeightIn = std::max(bottomHeightIn, double(requestedHeight.load()))",sample)
         self.assertIn("config.maxVoltageMv = requestedMaxVoltageMv.load()",sample)
@@ -183,10 +183,10 @@ class MotionTests(unittest.TestCase):
         self.assertIn("heightEnabled(activeKind) && activeHeightEpoch == heightEpoch.load()",sample)
         self.assertLess(sample.index("apply(diagnostics.control)"),
                         sample.index("heightPhase.store"))
-        stop=adapter[adapter.index("void Cascade::stop()"):adapter.index("CascadeStatus Cascade::status()")]
+        stop=adapter[adapter.index("void stop()"):adapter.index("Diagnostics status()")]
         self.assertIn("heightEpoch.fetch_add(1)",stop)
         self.assertNotIn("mutex.take",stop)
-        driver=adapter[adapter.index("void Cascade::updateDriverInputs("):adapter.index("bool Cascade::moveToHeightInDriver(")]
+        driver=adapter[adapter.index("void updateDriverInputs("):adapter.index("bool moveToHeight(")]
         self.assertNotIn("mutex.take",driver)
         self.assertNotIn("apply(",driver)
         self.assertEqual(adapter.count("motors[i].move_voltage"),1)

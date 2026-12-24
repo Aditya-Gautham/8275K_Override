@@ -41,17 +41,20 @@ void elims();
 void soloAWP();
 void farSideTwoGoal();
 void farSideCap();
+void soloAWP2();
 void leftQual();
 void rightQual();
 
 // skills
 void skills();
 void progSkills();
+void skillsPursuit();
 // Run Four Pin, drain its final drive motion, and restore synchronous Skills
 // calls without resetting the actual pose. Autonomous route context only.
 bool runFourPinSkillsOpener();
 
 // test / diagnostic routines
+void pidTuning();
 void forward48();
 void turn90();
 void turn180();

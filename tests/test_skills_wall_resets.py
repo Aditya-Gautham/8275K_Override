@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SkillsWallResetTests(unittest.TestCase):
-    def test_only_calibrated_axis_resets_run_at_stopped_dock(self):
+    def test_autonomous_wall_resets_are_temporarily_disabled(self):
         source = (ROOT / "src/autons.cpp").read_text()
         routines = source.split("void elims() {", 1)[1].split(
             "\n// test / tuning routines", 1)[0]
@@ -16,16 +16,17 @@ class SkillsWallResetTests(unittest.TestCase):
         active_routines = re.sub(r"/\*.*?\*/|//[^\n]*", "", routines, flags=re.S)
         active = re.sub(r"/\*.*?\*/|//[^\n]*", "", skills, flags=re.S)
         self.assertNotIn("wallReset(", active_routines)
-        self.assertNotIn("chassis.setPose(", active)
-        self.assertNotIn("resetY(", active)
-        self.assertEqual(active.count("startPose("), 1)
-        first_dock = active.index("chassis.turnToPoint(58.5, -9.5")
-        self.assertNotIn("resetXFromRight(", active[:first_dock])
-        self.assertEqual(active.count("resetXFromRight();"), 2)
-        self.assertEqual(active.count("resetYFromBack();"), 2)
-        self.assertEqual(len(re.findall(
-            r"chassis\.waitUntilDone\(\);\s+claw\.close\(\{\.liftAssist = false\}\);\s+"
-            r"resetXFromRight\(\);\s+resetYFromBack\(\);\s+pros::delay\(500\);", active)), 2)
+        self.assertNotIn("chassis.setPose(", skills)
+        self.assertEqual(active.count("startPose("), 0)
+        self.assertIn("if (!runFourPinSkillsOpener()) return;", active)
+        call = "wallReset(MATCHLOADER_WALL_SENSORS, true)"
+        commented = re.findall(
+            r"^\s*//\s*if \(motiontest::stopped\(\)\) " + re.escape(call) + r";",
+            skills, flags=re.M)
+        self.assertEqual(len(commented), 7)
+        # Disabling the reset does not remove the existing settle or permission checks.
+        self.assertEqual(skills.count("if (!waitAuton(200)) return;"), 7)
+        self.assertEqual(skills.count("if (!motiontest::allowed()) return;"), 7)
 
     def test_mask_frame_and_axis_guards_are_preserved(self):
         source = (ROOT / "src/autons.cpp").read_text()

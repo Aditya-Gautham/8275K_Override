@@ -11,8 +11,9 @@ lemlib::Chassis chassis;
 namespace fixture {
 std::uint32_t now=0;
 bool healthy=true;
+bool rejectedFrontJump=false;
 std::array<pros::Distance,cfg::DS_COUNT> sensors;
-void reset() { now=0; healthy=true; sensors={}; chassis={}; }
+void reset() { now=0; healthy=true; rejectedFrontJump=false; sensors={}; chassis={}; }
 int mm(float inches) { return int(std::lround(inches*25.4f)); }
 void reading(int index,float inches) { sensors[index].readings={mm(inches)}; }
 // Wall ranges for a surveyed truth pose, independent from chassis.pose.
@@ -31,10 +32,13 @@ pros::Distance* distanceSensor(int i) { return &fixture::sensors.at(i); }
 namespace motiontest { bool allowed() { return fixture::healthy; } }
 namespace ui {
 void reportDistanceReset(const wallloc::ResetReport& report, float beforeX, float beforeY,
-                         float afterX, float afterY, bool useX, bool useY, bool, bool) {
-    if (report.sensorMask==wallloc::maskOf(cfg::DS_RIGHT)) assert(!useY && beforeY==afterY);
+                         float afterX, float afterY, bool useX, bool useY, bool, bool jumpY) {
+    if (report.sensorMask==wallloc::maskOf(cfg::DS_RIGHT) && !useY) assert(beforeY==afterY);
     else {
-        assert(report.sensorMask==wallloc::maskOf(cfg::DS_BACK));
+        assert(report.sensorMask==wallloc::maskOf(cfg::DS_BACK) ||
+               report.sensorMask==wallloc::maskOf(cfg::DS_FRONT) ||
+               report.sensorMask==wallloc::maskOf(cfg::DS_RIGHT));
+        if (report.sensorMask==wallloc::maskOf(cfg::DS_FRONT)) fixture::rejectedFrontJump=jumpY;
         assert(!useX && beforeX==afterX);
     }
 }
@@ -47,8 +51,34 @@ int main() {
     constexpr float x=59.5f,y=-59.3f,epsilon=.021f;
     fixture::reset(); fixture::loaderRanges(x,y,0);
     auto& back=fixture::sensors[cfg::DS_BACK]; auto& right=fixture::sensors[cfg::DS_RIGHT];
+    auto& front=fixture::sensors[cfg::DS_FRONT];
     const auto& bm=cfg::DISTANCE_SENSORS[cfg::DS_BACK];
     const auto& rm=cfg::DISTANCE_SENSORS[cfg::DS_RIGHT];
+
+    // South-wall start in the Skills coordinate frame. A range of roughly
+    // 3.75 in from the front lens gives robot-center route Y of -15.5 in.
+    fixture::reset();
+    chassis.pose={5.625f,-14.f,180.f};
+    front.readings={94,95,0,96,96}; // Invalid sample does not enter the mean.
+    const float frontY=-field::HALF + 3.f + (381.f/4)/25.4f - ROUTE_FRAME_Y_OFFSET;
+    assert(resetYFromFront() && chassis.writes==1);
+    assert(chassis.pose.x==5.625f && chassis.pose.theta==180.f && std::fabs(chassis.pose.y-frontY)<epsilon);
+    assert(front.reads==5 && fixture::now==80 && right.reads==0 && back.reads==0);
+
+    fixture::reset(); chassis.pose={5.625f,-15.5f,180.f}; front.readings={260};
+    assert(!resetYFromFront() && chassis.writes==0 && fixture::rejectedFrontJump);
+    fixture::reset(); chassis.pose={5.625f,-15.5f,180.f}; front.readings={0,0,95,0,96};
+    assert(!resetYFromFront() && chassis.writes==0 && !fixture::rejectedFrontJump);
+    fixture::reset(); chassis.pose={5.625f,-15.5f,0.f}; front.readings={95};
+    assert(!resetYFromFront() && chassis.writes==0);
+    assert(observeFrontStartY(nullptr,5.625f,-63.5f,180.f,30.f).status==Status::Disabled);
+
+    fixture::reset(); chassis.pose={5.625f,-14.f,90.f}; right.readings={43};
+    const float rightY=-field::HALF + rm.x + 43.f/25.4f - ROUTE_FRAME_Y_OFFSET;
+    assert(resetYFromRight() && chassis.writes==1);
+    assert(chassis.pose.x==5.625f && chassis.pose.theta==90.f && std::fabs(chassis.pose.y-rightY)<epsilon);
+    assert(right.reads==5 && front.reads==0 && back.reads==0);
+
     fixture::reset();
     chassis.pose={58.75f,-8.5f,0}; // The approach can stop short in odometry.
     back.readings={217,218,0,221,224}; // The four valid reads average 220 mm.

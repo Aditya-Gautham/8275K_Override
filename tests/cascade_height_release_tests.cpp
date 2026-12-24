@@ -130,6 +130,19 @@ void append(const Sample& sample) { fixture::lastSample = sample; }
 #include "active_toggle_under_test.inc"
 #include "cascade_adapter_under_test.inc"
 
+namespace robot {
+// Exercise the sampler handoff used by the production Superstructure.
+class Superstructure {
+  public:
+    static bool score(subsystems::Cascade& lift, uint32_t timeout, subsystems::LowerToBottomOptions options) {
+        return lift.startScoringDescent(timeout, options, 41);
+    }
+    static std::optional<uint32_t> release(subsystems::Cascade& lift) {
+        return lift.consumeClawRelease();
+    }
+};
+}
+
 namespace {
 using namespace robot::subsystems::cascade_config;
 using robot::subsystems::Cascade;
@@ -198,6 +211,72 @@ void assertStopped() {
 }
 void assertBrake(pros::MotorBrake mode) {
     for (unsigned i = 0; i < 3; ++i) assert(motor(i).mode == mode && motor(i).modeAtOutput == mode);
+}
+void scoringRelease(std::string_view scenario) {
+    using robot::Superstructure;
+    boot(scenario == "scoring_release_at_bottom" ? bottomHeightIn : 20);
+    if (scenario == "scoring_release_at_bottom") {
+        fixture::bottomInput = 1;
+        assert(Superstructure::score(cascade, 2000, {.openClawBelowIn = 14}));
+        tick();
+        assert(cascade.status().autonomousHeight.phase == Phase::Completed);
+        assert(!Superstructure::release(cascade));
+        return;
+    }
+    assert(!Superstructure::score(cascade, 2000, {.openClawBelowIn = bottomHeightIn}));
+    assert(!Superstructure::score(cascade, 2000, {.openClawBelowIn = 14, .maxVoltage = 0}));
+    if (scenario == "scoring_release_driver") {
+        fixture::autonomous = false;
+        fixture::driver = true;
+        assert(!Superstructure::score(cascade, 2000, {.openClawBelowIn = 14}));
+        tick();
+        assertStopped();
+        assert(!Superstructure::release(cascade));
+        return;
+    }
+    const auto start = pros::millis();
+    const auto timeout = scenario == "scoring_release_timeout" ? 70u :
+                         scenario == "scoring_release_expired" ? 120u : 2000u;
+    assert(Superstructure::score(cascade, timeout,
+                                 {.openClawBelowIn = 14}));
+    assert(pros::millis() == start && !Superstructure::release(cascade)); // Nonblocking publish.
+    tick();
+    assertCommand(-8000);
+    at(15, 50);
+    assert(!Superstructure::release(cascade));
+    if (scenario == "scoring_release_sensor_fault") fixture::rotationConnected = false;
+    at(13.5, 50);
+    if (scenario == "scoring_release_timeout" || scenario == "scoring_release_sensor_fault") {
+        assertStopped();
+        assert(!Superstructure::release(cascade));
+        return;
+    }
+    if (scenario == "scoring_release_replacement") assert(cascade.returnToBottom8V());
+    if (scenario == "scoring_release_cancel") cascade.stop();
+    if (scenario == "scoring_release_disable") fixture::autonomous = false;
+    if (scenario == "scoring_release_expired") pros::c::nowMs += 30; // Output task was delayed past the deadline.
+    if (scenario == "scoring_release_seated") {
+        fixture::bottomInput = 1;
+        at(bottomHeightIn, 50);
+    }
+    const auto due = Superstructure::release(cascade);
+    if (scenario != "scoring_release_once") {
+        assert(!due);
+        tick();
+        assert(!Superstructure::release(cascade));
+        return;
+    }
+    assert(due && *due == 41);
+    assertCommand(-8000); // Opening does not terminate the lift.
+    at(10, 50);
+    assert(!Superstructure::release(cascade));
+    fixture::bottomInput = 1;
+    at(bottomHeightIn, 50);
+    assertCommand(-8000);
+    tick(200);
+    assertStopped();
+    assert(cascade.status().autonomousHeight.phase == Phase::Completed);
+    assert(!Superstructure::release(cascade));
 }
 void pidRaise() {
     boot(19);
@@ -994,6 +1073,7 @@ int main(int argc, char** argv) {
     else if (scenario == "raise_options") raiseOptions();
     else if (scenario == "reject_lower_target") rejectLowerTarget();
     else if (scenario.starts_with("auton_bottom_")) autonomousBottom(scenario);
+    else if (scenario.starts_with("scoring_release_")) scoringRelease(scenario);
     else if (scenario == "driver_b_home") driverHomeButton();
     else if (scenario == "driver_intake_lift") driverIntakeLift();
     else if (scenario == "auton_intake_lift") autonomousIntakeLift();

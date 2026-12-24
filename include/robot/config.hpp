@@ -122,8 +122,8 @@ struct DistanceMount {
 // Index into DISTANCE_SENSORS — keep this order everywhere.
 enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 
-// The right and back sensors' planar offsets are measured on the rebuilt
-// robot; the other offsets are historical.
+// The front, right and back offsets are measured on the rebuilt robot.
+// The disabled left mount is historical.
 // Heights are still 0: measure lens-to-tile for obstruction checks.
 // Port 0 disables a slot;
 // main.cpp does NOT construct a PROS device for a disabled slot.

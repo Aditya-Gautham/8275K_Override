@@ -7,6 +7,7 @@
 #include "pros/rotation.hpp"
 #include "subsystems/claw_config.hpp"
 
+namespace robot { class Superstructure; }
 namespace robot::subsystems {
 // Sole P3/P2 owner. The persistent output task owns all runtime motor writes.
 class Claw {
@@ -32,12 +33,15 @@ class Claw {
     bool connected();
 
   private:
+    friend class ::robot::Superstructure;
     enum class Request : uint32_t { Stop, Driver, Close, Open, Matchload };
     static constexpr uint32_t kindMask = 7, flagsMask = 31;
     static constexpr uint32_t initialR1Held = 8, initialR2Held = 16; // Driver requests only.
     static constexpr uint32_t skipLiftAssist = 8; // Close requests only.
     static uint32_t nextRequest(uint32_t previous, Request kind, uint32_t flags = 0);
     bool publishAutonomous(Request kind, uint32_t flags = 0);
+    bool publishAutonomousIfCurrent(uint32_t previous, Request kind, uint32_t flags = 0);
+    bool openIfCurrent(uint32_t previous) { return publishAutonomousIfCurrent(previous, Request::Open); }
     bool ensureHoldMode();
     bool brake();
     ClawConfig config_;

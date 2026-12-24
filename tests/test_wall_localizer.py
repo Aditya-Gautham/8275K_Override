@@ -20,12 +20,13 @@ class WallLocalizerTests(unittest.TestCase):
             (legacy / "robot/config.hpp").write_text(config)
             routes = (ROOT / "src/autons.cpp").read_text()
             helpers = []
-            for name in ("resetXFromRight", "resetYFromBack"):
+            for name in ("resetXFromRight", "resetYFromBack", "resetYFromFront", "resetYFromRight"):
                 start = routes.index("[[maybe_unused]] bool " + name + "(")
                 end = routes.index("\n}", start) + 2
                 helpers.append(routes[start:end])
             constants = "\n".join(line for line in routes.splitlines()
                                   if line.startswith(("constexpr float ROUTE_FRAME_Y_OFFSET",
+                                                      "constexpr float WALL_RESET_MAX_CORRECTION",
                                                       "constexpr float ROUTE_RESET_MAX_INCIDENCE")))
             (directory / "dock_resets_under_test.inc").write_text(constants + "\n" + "\n".join(helpers))
             for extra_include in ([], ["-I", str(legacy)]):
