@@ -74,7 +74,7 @@ struct Results {
 inline bool finitePose(Pose p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.heading); }
 inline bool validRequest(const MotionRequest& r) {
     return (r.kind == Kind::Point || r.kind == Kind::Turn || r.kind == Kind::Pose || r.kind == Kind::Swing || r.kind == Kind::Path) && finitePose(r.target) && r.timeoutMs > 0 && r.timeoutMs <= motion_config::maxRunMs &&
-        r.pidSelector >= 0 && r.pidSelector <= (r.kind == Kind::Swing ? 0 : r.kind == Kind::Turn ? 3 : 1) &&
+        r.pidSelector >= 0 && r.pidSelector <= (r.kind == Kind::Swing ? 0 : r.kind == Kind::Turn ? 3 : r.kind == Kind::Point ? 2 : 1) &&
         (r.kind != Kind::Swing || (r.lockedSide >= 0 && r.lockedSide <= 1)) &&
         std::isfinite(r.maxSpeed) && r.maxSpeed > 0 && r.maxSpeed <= 127 &&
         std::isfinite(r.minSpeed) && r.minSpeed >= 0 && r.minSpeed <= r.maxSpeed &&

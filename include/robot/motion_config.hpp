@@ -19,12 +19,17 @@ inline constexpr Gains angularShort{1.52f, 0, 5.3, 5, 1, 100, 3, 200, 20}; // 1
 inline constexpr Gains angular135{1.11f, 0, 5, 5, 1, 100, 3, 200, 20}; // 2
 inline constexpr Gains angular180{1, 0, 4.2, 5, 1, 100, 3, 200, 20}; // 3
 inline constexpr Gains headingCurve{5, 0, 30, 0, 1, 100, 2, 500, 0}; // lateral 1
+// moveToPoint pidSelector = 2: headingCurve with a stronger P, so it curves onto the line faster.
+// Translation gains are the same as selector 1 (linearCurve).
+inline constexpr Gains headingCurveExtreme{10, 0, 30, 0, 1, 100, 2, 500, 0}; // lateral 2
 inline constexpr Gains turn(int selector) {
     return selector == 1 ? angularShort : selector == 2 ? angular135 :
            selector == 3 ? angular180 : angular;
 }
 inline constexpr Gains translation(int selector) { return selector == 0 ? linear : linearCurve; }
-inline constexpr Gains steering(int selector) { return selector == 0 ? heading : headingCurve; }
+inline constexpr Gains steering(int selector) {
+    return selector == 0 ? heading : selector == 2 ? headingCurveExtreme : headingCurve;
+}
 inline constexpr int acquisitionMs = 250, handoffMs = 250, timeoutPauseMs = 500;
 inline constexpr int sampleMs = 10, motorMs = 100, maxRunMs = 120000, maxSteps = 64;
 // Manual lab testing: retain RESULTS, but do not allocate CSV buffers or start

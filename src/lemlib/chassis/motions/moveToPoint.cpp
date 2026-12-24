@@ -39,6 +39,11 @@ void lemlib::Chassis::moveToPoint(float x, float y, int timeout, MoveToPointPara
     // select PID settings based on pidSelector
     ControllerSettings selectedLateralSettings = (params.pidSelector == 0) ? lateralSettings : lateralSettingsCurve;
     ControllerSettings selectedHeadingSettings = (params.pidSelector == 0) ? headingSettings : headingSettingsCurve;
+    if (params.pidSelector == 2) { // headingCurveExtreme: steering gains only, same exits as the curve preset
+        const auto extreme = motion_config::headingCurveExtreme;
+        selectedHeadingSettings.kP = extreme.p; selectedHeadingSettings.kI = extreme.i;
+        selectedHeadingSettings.kD = extreme.d; selectedHeadingSettings.windupRange = extreme.windup;
+    }
 
     // create local PIDs and exit conditions
     PID localLateralPID(selectedLateralSettings.kP, selectedLateralSettings.kI, selectedLateralSettings.kD, selectedLateralSettings.windupRange, true);

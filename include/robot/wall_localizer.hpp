@@ -98,6 +98,20 @@ Observation observeRightDockX(pros::Distance* sensor, float poseX, float poseY,
 // Y-only south-wall observation at the same dock. Disabled until calibrated.
 Observation observeBackDockY(pros::Distance* sensor, float poseX, float poseY,
                              float headingDeg, float maxIncidenceDeg);
+// Y-only south-wall observation from the front sensor at a start that faces
+// the south wall. Runs every range/confidence/angle/obstruction check of
+// observe(); it does not need, and does not enable, the general wall map.
+Observation observeFrontStartY(pros::Distance* sensor, float poseX, float poseY,
+                               float headingDeg, float maxIncidenceDeg);
+// Y-only observation from the right sensor, for when the robot's right side
+// faces the south or north wall (heading near 90 or 270). Same checks as
+// observe(); it does not need, and does not enable, the general wall map.
+Observation observeRightWallY(pros::Distance* sensor, float poseX, float poseY,
+                              float headingDeg, float maxIncidenceDeg);
+// The same from the left sensor (left side facing the south or north wall).
+// Returns a disabled observation while the LEFT slot has port 0.
+Observation observeLeftWallY(pros::Distance* sensor, float poseX, float poseY,
+                             float headingDeg, float maxIncidenceDeg);
 
 /** Bitmask helpers for selecting sensors (indices from cfg::DistanceSensorId). */
 inline constexpr uint8_t maskOf(int id) { return uint8_t(1u << id); }

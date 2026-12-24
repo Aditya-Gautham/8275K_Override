@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "Prog Skills",
+    "project_name": "jiasol",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -592,8 +592,8 @@
       }
     },
     "upload_options": {
-      "description": "Cascade H Home",
-      "icon": "pizza",
+      "description": "jia",
+      "icon": "alien",
       "slot": 1,
       "after": "screen"
     },

@@ -129,7 +129,7 @@ enum DistanceSensorId { DS_FRONT = 0, DS_BACK, DS_LEFT, DS_RIGHT, DS_COUNT };
 // main.cpp does NOT construct a PROS device for a disabled slot.
 inline constexpr DistanceMount DISTANCE_SENSORS[DS_COUNT] = {
     // port   x     y     angle  height
-    {0, 0.0, 4.0, 0, 0}, // FRONT — lens 4.0" ahead of tracking center
+    {1, 0.0, 3.0, 0, 0}, // FRONT — P1, lens 3.0" ahead of tracking center (tape-checked 2026-12-23); start Y reset only
     {10, -4.6875f, -1.375f, 180, 0}, // BACK — P10; assumed straight back, lens height unmeasured
     {0, -5.25, 0.0, 270, 0}, // LEFT  — lens 5.25" left of tracking center
     {5, 5.0625f, 2.75f, 90, 0}, // RIGHT — P5, lens height still unmeasured

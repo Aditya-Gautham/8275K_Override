@@ -8,11 +8,11 @@
 // on the brain). Copy a name EXACTLY as it appears in AUTON_LIST at the
 // bottom of src/autons.cpp. Current options:
 //
-//   "Solo AWP"   "Four Pin"   "Elims Opener"   "Left Qual"   "Right Qual"
+//   "Solo AWP"   "farSideTwoGoal"   "Four Pin"   "Elims Opener"   "Left Qual"   "Right Qual"
 //   "Skills"     "Prog Skills"    "None"
 //   "Cascade Breakaway"  (bench only; competition switch required, no chassis motion)
 //
-inline constexpr const char* COMP_AUTON = "Prog Skills";
+inline constexpr const char* COMP_AUTON = "farSideTwoGoal"; // the autonomous routine run in a real match
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.

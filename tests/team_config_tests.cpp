@@ -17,7 +17,7 @@ int main() {
     assert(cfg::ODOMETRY_GEOMETRY_VALIDATED && cfg::ODOMETRY_CALIBRATION_ENABLED);
     assert(!cfg::WALL_GEOMETRY_VALIDATED);
     for (int i = 0; i < cfg::DS_COUNT; ++i)
-        assert(cfg::DISTANCE_SENSORS[i].port == (i == cfg::DS_RIGHT ? 5 : i == cfg::DS_BACK ? 10 : 0));
+        assert(cfg::DISTANCE_SENSORS[i].port == (i == cfg::DS_RIGHT ? 5 : i == cfg::DS_BACK ? 10 : i == cfg::DS_FRONT ? 1 : 0));
     assert(drive_bringup::pending::radioPort == 8);
     assert(robot::subsystems::cascade_config::validPorts());
     assert(robot::subsystems::cascade_config::rotationPort == 6);

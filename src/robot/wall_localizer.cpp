@@ -103,9 +103,11 @@ Observation readRange(const cfg::DistanceMount& mount, pros::Distance* sensor,
 }
 }
 
-Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
-                    float poseY, float headingDeg, float maxIncidenceDeg, bool clearWallVerified) {
-    if (!robot::wallResetsConfigured()) return {};
+namespace {
+// Every check of observe(), without the general wall-map switch. Callers decide
+// whether that switch applies to them.
+Observation observeChecked(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
+                           float poseY, float headingDeg, float maxIncidenceDeg, bool clearWallVerified) {
     Observation obs = readRange(mount, sensor);
     if (!obs.ok()) return obs;
     const float d = obs.measured;
@@ -196,6 +198,13 @@ Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, flo
                 cfg::kalman::R_PER_DEG * obs.incidence;
     obs.status = Status::OK;
     return obs;
+}
+}
+
+Observation observe(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
+                    float poseY, float headingDeg, float maxIncidenceDeg, bool clearWallVerified) {
+    if (!robot::wallResetsConfigured()) return {};
+    return observeChecked(mount, sensor, poseX, poseY, headingDeg, maxIncidenceDeg, clearWallVerified);
 }
 
 Observation observeMedian(const cfg::DistanceMount& mount, pros::Distance* sensor, float poseX,
@@ -321,6 +330,42 @@ Observation observeBackDockY(pros::Distance* sensor, float poseX, float poseY,
     return observeDockAxis(cfg::DISTANCE_SENSORS[cfg::DS_BACK], sensor, poseX, poseY,
                            headingDeg, maxIncidenceDeg, false, referenceRangeMm,
                            maxPriorYErrorIn, maxResultYErrorIn);
+}
+
+Observation observeFrontStartY(pros::Distance* sensor, float poseX, float poseY,
+                               float headingDeg, float maxIncidenceDeg) {
+    const auto& mount = cfg::DISTANCE_SENSORS[cfg::DS_FRONT];
+    if (mount.port == 0 || sensor == nullptr) return {};
+    auto result = sampleMean([&] {
+        return observeChecked(mount, sensor, poseX, poseY, headingDeg, maxIncidenceDeg, false);
+    }, 5, 20);
+    // Only a south-wall Y fix is wanted here; anything else is not this start.
+    if (result.ok() && (result.isX || result.wall != field::WALL_SOUTH)) result.status = Status::OffField;
+    return result;
+}
+
+Observation observeRightWallY(pros::Distance* sensor, float poseX, float poseY,
+                              float headingDeg, float maxIncidenceDeg) {
+    const auto& mount = cfg::DISTANCE_SENSORS[cfg::DS_RIGHT];
+    if (mount.port == 0 || sensor == nullptr) return {};
+    auto result = sampleMean([&] {
+        return observeChecked(mount, sensor, poseX, poseY, headingDeg, maxIncidenceDeg, false);
+    }, 5, 20);
+    // Only a Y fix (south or north wall) is wanted; an east/west hit is the wrong heading for this.
+    if (result.ok() && result.isX) result.status = Status::OffField;
+    return result;
+}
+
+Observation observeLeftWallY(pros::Distance* sensor, float poseX, float poseY,
+                             float headingDeg, float maxIncidenceDeg) {
+    const auto& mount = cfg::DISTANCE_SENSORS[cfg::DS_LEFT];
+    if (mount.port == 0 || sensor == nullptr) return {};
+    auto result = sampleMean([&] {
+        return observeChecked(mount, sensor, poseX, poseY, headingDeg, maxIncidenceDeg, false);
+    }, 5, 20);
+    // Only a Y fix (south or north wall) is wanted; an east/west hit is the wrong heading for this.
+    if (result.ok() && result.isX) result.status = Status::OffField;
+    return result;
 }
 
 int resetFromWalls(uint8_t mask, float maxIncidenceDeg, int samples, int periodMs, bool clearWallVerified,
