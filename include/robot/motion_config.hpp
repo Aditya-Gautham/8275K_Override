@@ -11,13 +11,13 @@ struct Gains {
     float slew;
 };
 // Default translation: team gains and endpoint bands from the pid baseline.
-inline constexpr Gains linear{4.5f, 0, 4, 0, 1, 100, 3, 300, 15}; // lateral 0
+inline constexpr Gains linear{5.0f, 0, 4, 0, 1, 100, 3, 300, 15}; // lateral 0
 inline constexpr Gains angular{1.22f, 0, 5, 5, 1, 100, 3, 200, 20}; // 0
-inline constexpr Gains heading{0.32, 0, 30, 0, 1, 100, 2, 500, 0}; // lateral 0 
+inline constexpr Gains heading{0.6, 0, 30, 0, 1, 100, 2, 500, 0}; // lateral 0 
 inline constexpr Gains linearCurve{4, 0, 4, 0, 1, 100, 3, 300, 15}; // lateral 1
-inline constexpr Gains angularShort{1.52f, 0, 5.3, 5, 1, 100, 3, 200, 20}; // 1  
+inline constexpr Gains angularShort{1.52f, 0, 5, 5, 1, 100, 3, 200, 20}; // 1  
 inline constexpr Gains angular135{1.11f, 0, 5, 5, 1, 100, 3, 200, 20}; // 2
-inline constexpr Gains angular180{1, 0, 4.2, 5, 1, 100, 3, 200, 20}; // 3
+inline constexpr Gains angular180{1, 0, 5, 5, 1, 100, 3, 200, 20}; // 3
 inline constexpr Gains headingCurve{5, 0, 30, 0, 1, 100, 2, 500, 0}; // lateral 1
 // moveToPoint pidSelector = 2: headingCurve with a stronger P, so it curves onto the line faster.
 // Translation gains are the same as selector 1 (linearCurve).

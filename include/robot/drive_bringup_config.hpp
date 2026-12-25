@@ -16,7 +16,7 @@ inline constexpr std::uint32_t updateMs = 10;
 
 // Team drivetrain geometry (measured on the Override drivetrain); manual
 // arcade does not use it to estimate pose.
-inline constexpr float trackWidthIn = 10.75f;
+inline constexpr float trackWidthIn = 9.85f;
 inline constexpr float wheelDiameterIn = 2.75f;
 inline constexpr float wheelRpm = 450;
 inline constexpr float horizontalDrift = 2;

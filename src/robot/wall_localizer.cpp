@@ -368,6 +368,47 @@ Observation observeLeftWallY(pros::Distance* sensor, float poseX, float poseY,
     return result;
 }
 
+void observeAllWalls(float poseX, float poseY, float headingDeg, float maxIncidenceDeg,
+                     ResetReport& report, int samples, int periodMs) {
+    report = {};
+    if (samples < 1 || periodMs < 0) return;
+    pros::Distance* sensors[cfg::DS_COUNT] = {};
+    Observation last[cfg::DS_COUNT], good[cfg::DS_COUNT];
+    int accepted[cfg::DS_COUNT] = {};
+    double rangeSum[cfg::DS_COUNT] = {}, coordSum[cfg::DS_COUNT] = {}, sigmaSum[cfg::DS_COUNT] = {};
+    for (int i = 0; i < cfg::DS_COUNT; i++) {
+        if (cfg::DISTANCE_SENSORS[i].port == 0) continue;
+        sensors[i] = robot::distanceSensor(i);
+        if (sensors[i] != nullptr) report.sensorMask |= maskOf(i);
+    }
+    for (int s = 0; s < samples; s++) {
+        if (s > 0) pros::delay(periodMs);
+        for (int i = 0; i < cfg::DS_COUNT; i++) {
+            if (sensors[i] == nullptr) continue;
+            last[i] = observeChecked(cfg::DISTANCE_SENSORS[i], sensors[i], poseX, poseY, headingDeg,
+                                     maxIncidenceDeg, false);
+            if (!last[i].ok() || (accepted[i] && last[i].wall != good[i].wall)) continue;
+            good[i] = last[i];
+            ++accepted[i];
+            rangeSum[i] += last[i].measured;
+            coordSum[i] += last[i].value;
+            sigmaSum[i] += last[i].sigma;
+        }
+    }
+    for (int i = 0; i < cfg::DS_COUNT; i++) {
+        if (sensors[i] == nullptr) continue;
+        if (accepted[i] < samples / 2 + 1) {
+            if (last[i].ok()) last[i].status = Status::NoReading;
+            report.observations[i] = last[i];
+            continue;
+        }
+        good[i].measured = rangeSum[i] / accepted[i];
+        good[i].value = coordSum[i] / accepted[i];
+        good[i].sigma = sigmaSum[i] / accepted[i];
+        report.observations[i] = good[i];
+    }
+}
+
 int resetFromWalls(uint8_t mask, float maxIncidenceDeg, int samples, int periodMs, bool clearWallVerified,
                    ResetReport* report) {
     if (report) {

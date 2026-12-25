@@ -113,6 +113,14 @@ Observation observeRightWallY(pros::Distance* sensor, float poseX, float poseY,
 Observation observeLeftWallY(pros::Distance* sensor, float poseX, float poseY,
                              float headingDeg, float maxIncidenceDeg);
 
+// Every configured sensor at once, for a stationary reset of both axes. All
+// sensors share ONE sample window, so it blocks about (samples - 1) * periodMs
+// in total, not per sensor. Each result is the mean of that sensor's clean
+// samples and is OK only if a majority were clean and hit the same wall. Same
+// checks as observe(); it does not need, and does not enable, the general wall map.
+void observeAllWalls(float poseX, float poseY, float headingDeg, float maxIncidenceDeg,
+                     ResetReport& report, int samples = 3, int periodMs = 20);
+
 /** Bitmask helpers for selecting sensors (indices from cfg::DistanceSensorId). */
 inline constexpr uint8_t maskOf(int id) { return uint8_t(1u << id); }
 

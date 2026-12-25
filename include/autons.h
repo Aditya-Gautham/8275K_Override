@@ -41,6 +41,7 @@ void elims();
 void soloAWP();
 void farSideTwoGoal();
 void farSideCap();
+void farSideTwoPinCap();
 void soloAWP2();
 void leftQual();
 void rightQual();
