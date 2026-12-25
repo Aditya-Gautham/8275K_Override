@@ -192,5 +192,6 @@ class TrackingWheel {
         pros::Rotation* rotation = nullptr;
         pros::MotorGroup* motors = nullptr;
         float gearRatio = 1;
+        float lastRotationDistance = 0; // in, last good rotation-sensor reading; held through a read error
 };
 } // namespace lemlib

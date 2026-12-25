@@ -25,7 +25,10 @@ lemlib::TrackingWheel::TrackingWheel(pros::MotorGroup* motors, float wheelDiamet
 
 void lemlib::TrackingWheel::reset() {
     if (this->encoder != nullptr) this->encoder->reset();
-    if (this->rotation != nullptr) this->rotation->reset_position();
+    if (this->rotation != nullptr) {
+        this->rotation->reset_position();
+        this->lastRotationDistance = 0;
+    }
     if (this->motors != nullptr) this->motors->tare_position_all();
 }
 
@@ -33,7 +36,13 @@ float lemlib::TrackingWheel::getDistanceTraveled() {
     if (this->encoder != nullptr) {
         return (float(this->encoder->get_value()) * this->diameter * M_PI / 360) / this->gearRatio;
     } else if (this->rotation != nullptr) {
-        return (float(this->rotation->get_position()) * this->diameter * M_PI / 36000) / this->gearRatio;
+        // A disconnected or glitching rotation sensor returns PROS_ERR. Read as a
+        // position, that would jump the pose by hundreds of thousands of inches,
+        // so hold the last good distance for that sample instead.
+        const std::int32_t position = this->rotation->get_position();
+        if (position != PROS_ERR)
+            this->lastRotationDistance = (float(position) * this->diameter * M_PI / 36000) / this->gearRatio;
+        return this->lastRotationDistance;
     } else if (this->motors != nullptr) {
         // get distance traveled by each motor
         std::vector<pros::MotorGears> gearsets = this->motors->get_gearing_all();
