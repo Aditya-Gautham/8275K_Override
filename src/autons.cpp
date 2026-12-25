@@ -1163,8 +1163,8 @@ void farSideCap() {
     cascade.returnToBottom();
     claw.matchload(); // jaws pulling in before it reaches the pin
     // backward to the first pin cone combo, swing onto it, grab
-    chassis.turnToPoint(-16.75, -11, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(-16.75, -11, 1400, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
+    chassis.turnToPoint(-16.75, -10, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 3});
+    chassis.moveToPoint(-16.75, -10, 1400, {.forwards = false, .minSpeed = 30, .earlyExitRange = 2});
     chassis.swingToHeading(0, DriveSide::RIGHT, 650, {.minSpeed = 90, .earlyExitRange = 5});
     chassis.waitUntilDone();
     claw.close(); // grip the pin
@@ -1186,10 +1186,10 @@ void farSideCap() {
     cascade.stop();
     // cross to the other side, drop the lift for the second pickup
     //chassis.turnToPoint(-12, -7, 1500, {.minSpeed = 25, .earlyExitRange = 2});
-    chassis.moveToPoint(-13, -7, 1500, {.minSpeed = 40, .earlyExitRange = 2, .pidSelector = 1});
-    chassis.turnToPoint(10, -10, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 20, .earlyExitRange = 2, .pidSelector = 3});
+    chassis.moveToPoint(-11, -7, 1500, {.minSpeed = 40, .earlyExitRange = 2, .pidSelector = 1});
+    chassis.turnToPoint(14.5, -10, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 20, .earlyExitRange = 2, .pidSelector = 3});
     cascade.returnToBottom();
-    chassis.moveToPoint(10, -10, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    chassis.moveToPoint(14.5, -10, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
     chassis.swingToHeading(0, DriveSide::LEFT, 700, {.minSpeed = 70, .earlyExitRange = 5});
     chassis.waitUntilDone();
     claw.close(); // grip the pin
@@ -1234,8 +1234,9 @@ void farSideCap() {
     cascade.returnToBottom4V();
     pros::delay(200);
     claw.open();
-    chassis.moveToPoint(-42, 58, 1200, {.minSpeed = 60, .earlyExitRange = 3, .pidSelector = 1});
-    chassis.moveToPoint(-68, 58, 1200, {.minSpeed = 60, .pidSelector = 1});
+
+    //chassis.moveToPoint(-42, 58, 1200, {.minSpeed = 60, .earlyExitRange = 3, .pidSelector = 1});
+    //chassis.moveToPoint(-68, 58, 1200, {.minSpeed = 60, .pidSelector = 1});
 }
 
 // farSideTwoPinCap: starts as an exact copy of farSideCap (copied 2026-12-24); edit freely.
@@ -1527,14 +1528,13 @@ bool runFourPinSkillsOpener() {
 void progSkills() {
     auto& cascade = superstructure.cascade();
     motiontest::asyncMotions(true); // moves return at once; delays/claw/lift after a move run DURING it
-    //startPose(5.625, -15.5, 180);
-    startPose(58.5, -13, 0);
+    startPose(5.625, -15.5, 180);
+    //startPose(58.5, -13, 0);
     // Y from the front distance sensor (P1) off the south wall, before anything
     // moves. A missing or rejected reading, or one more than 6 in from the
     // seeded Y, leaves the pose alone.
     distanceOdom.syncToPods();
     auto& claw = superstructure.claw();
-    /*
     claw.close();
     //claw.close(); // intaking from the very first instant: grips the preload
 
@@ -1781,7 +1781,7 @@ void progSkills() {
     resetXFromRight();
     resetYFromBack();
     pros::delay(500);
-    */
+    /*
     claw.close();
     pros::delay(500);
     cascade.moveToHeight(8);
@@ -1813,7 +1813,7 @@ void progSkills() {
     chassis.waitUntilDone();
     cascade.lowerToHeight(15);
     pros::delay(1000); 
-
+    */
 
 
 
@@ -1826,7 +1826,15 @@ void progSkills() {
 void pidTuning() {
     if (!motiontest::allowed()) return;
     chassis.setPose(0, 0, 0);
-    chassis.moveToPoint(0, -48, 2000, {.forwards = false, .pidSelector = 0});
+    chassis.turnToPoint(24, 0, 1500, {.forwards = true});
+    chassis.moveToPoint(24, 0, 1500, {.forwards = true});
+    chassis.turnToPoint(24, 24, 1500, {.forwards = true});
+    chassis.moveToPoint(24, 24, 1500, {.forwards = true});
+    chassis.turnToPoint(0, 24, 1500, {.forwards = true});
+    chassis.moveToPoint(0, 24, 1500, {.forwards = true});
+    chassis.turnToPoint(0, 0, 1500, {.forwards = true});
+    chassis.moveToPoint(0, 0, 1500, {.forwards = true});
+    chassis.turnToHeading(0, 1500);
 }
 
 void turn135() {

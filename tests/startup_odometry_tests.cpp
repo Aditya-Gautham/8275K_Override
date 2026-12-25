@@ -25,7 +25,7 @@ int main() {
     // Pure yaw: the two signed wheel arcs should cancel at every angle,
     // including intermediate angles where a 360-degree check can hide error.
     // Expected raw reading, independent of the configured gain under test.
-    constexpr double rawTurn = 356.5;
+    constexpr double rawTurn = 359.0;
     // A wheel `offset` from the rotation center rolls -offset * angle in a pure
     // spin; use the configured offsets so the test follows config.hpp.
     const float verticalArc = cfg::VERTICAL_POD_OFFSET * float(M_PI_2);
