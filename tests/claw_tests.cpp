@@ -97,6 +97,49 @@ void stopped(const Claw& claw, State state) {
     assert(motor::brakeWrites.back().mode == pros::MotorBrake::hold);
 }
 
+void testSkillsGrip() {
+    fixture::driver = false;
+    fixture::autonomous = true;
+    const int limit = config.closeCurrentLimitMa;
+    const auto tick = [&](Claw& claw, int current, int voltsMv) {
+        motor::currentMa = current;
+        pros::c::nowMs += 10;
+        claw.service();
+        powered(claw, State::Closing, voltsMv);
+    };
+    Claw claw;
+    claw.initialize();
+    assert(claw.close({.fullVoltage = true}));
+    tick(claw, limit - 1, config.closeVoltageMv);
+    assert(claw.closeTripToken() == 0);
+    tick(claw, PROS_ERR, config.closeVoltageMv); // No voltage change or false trip on a missing reading.
+    assert(claw.closeTripToken() == 0);
+    tick(claw, limit, config.closeVoltageMv); // 1 A signals the lift without changing the grip.
+    const auto trip = claw.closeTripToken();
+    assert(trip != 0);
+    tick(claw, limit - 1, config.closeVoltageMv);
+    tick(claw, PROS_ERR, config.closeVoltageMv);
+    tick(claw, limit + 1, config.closeVoltageMv);
+    assert(claw.closeTripToken() == trip);
+
+    assert(claw.close({.liftAssist = false, .fullVoltage = true}));
+    assert(claw.closeTripToken() == 0); // A new close does not reuse its predecessor's trip.
+    tick(claw, limit, config.closeVoltageMv);
+    assert(claw.closeTripToken() == 0); // The voltage option is independent of lift assist.
+    fixture::autonomous = false;
+    claw.service();
+    stopped(claw, State::Idle);
+    fixture::autonomous = true;
+    claw.service();
+    stopped(claw, State::Idle); // No resume after disable.
+    assert(claw.close());
+    tick(claw, limit - 1, config.closeVoltageMv);
+    tick(claw, limit, config.limitedCloseVoltageMv); // Normal auton grip is unchanged.
+    claw.stop();
+    claw.service();
+    stopped(claw, State::Idle);
+}
+
 int main() {
     testPid();
     Claw claw;
@@ -248,4 +291,5 @@ int main() {
     claw.service(); stopped(claw, State::Idle);
     for (const auto& write : motor::commands) assert(write.port == -3 && write.rpm == 0);
     for (const auto& write : motor::brakeWrites) assert(write.mode == pros::MotorBrake::hold);
+    testSkillsGrip();
 }

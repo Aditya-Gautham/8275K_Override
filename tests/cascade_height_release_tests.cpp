@@ -241,7 +241,7 @@ void scoringRelease(std::string_view scenario) {
                                  {.openClawBelowIn = 14}));
     assert(pros::millis() == start && !Superstructure::release(cascade)); // Nonblocking publish.
     tick();
-    assertCommand(-8000);
+    assertCommand(-7000);
     at(15, 50);
     assert(!Superstructure::release(cascade));
     if (scenario == "scoring_release_sensor_fault") fixture::rotationConnected = false;
@@ -267,12 +267,12 @@ void scoringRelease(std::string_view scenario) {
         return;
     }
     assert(due && *due == 41);
-    assertCommand(-8000); // Opening does not terminate the lift.
+    assertCommand(-7000); // Opening does not terminate the lift.
     at(10, 50);
     assert(!Superstructure::release(cascade));
     fixture::bottomInput = 1;
     at(bottomHeightIn, 50);
-    assertCommand(-8000);
+    assertCommand(-7000);
     tick(200);
     assertStopped();
     assert(cascade.status().autonomousHeight.phase == Phase::Completed);

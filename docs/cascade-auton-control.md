@@ -22,7 +22,7 @@ This queues one bottom-switch return and arms one motorized-claw open
 below the specified height (inches above the floor, strictly above the
 6-inch bottom reference). It does not wait for the claw or lift. The
 descent continues to H and seats as usual; both voltage phases are capped
-at 8 V unless overridden. A timeout, fault, disable, already-seated lift,
+at 7 V unless overridden. A timeout, fault, disable, already-seated lift,
 or a newer lift/claw command before release prevents a late opening.
 Plain returns and driver inputs do not arm this feature.
 

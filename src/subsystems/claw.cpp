@@ -69,7 +69,9 @@ bool Claw::publishAutonomousIfCurrent(uint32_t previous, Request kind, uint32_t 
 
 bool Claw::open() { return publishAutonomous(Request::Open); }
 bool Claw::close(ClawCloseOptions options) {
-    return publishAutonomous(Request::Close, options.liftAssist ? 0 : skipLiftAssist);
+    const uint32_t flags = (options.liftAssist ? 0u : skipLiftAssist) |
+                           (options.fullVoltage ? fullCloseVoltage : 0u);
+    return publishAutonomous(Request::Close, flags);
 }
 bool Claw::matchload() { return publishAutonomous(Request::Matchload); }
 
@@ -182,11 +184,13 @@ void Claw::service(bool driverHomeContact) {
         return true;
     };
     if (closing) {
-        // Close has no angle target or timeout. Current only limits voltage.
+        // Full-voltage auton closes still report valid current trips for lift assist.
+        const bool fullVoltage = !driver && (job & fullCloseVoltage);
         const int currentMa = motor_->get_current_draw();
         const bool validCurrent = currentMa != PROS_ERR && currentMa >= 0;
         const bool tripped = validCurrent && currentMa >= config_.closeCurrentLimitMa;
-        const bool applied = applyVoltage(validCurrent && !tripped ? config_.closeVoltageMv : config_.limitedCloseVoltageMv,
+        const bool fullGrip = fullVoltage || (validCurrent && !tripped);
+        const bool applied = applyVoltage(fullGrip ? config_.closeVoltageMv : config_.limitedCloseVoltageMv,
                                           PositionState::Closing);
         if (applied && tripped && (driver || !(job & skipLiftAssist)) &&
             !activeTrip_.load() && requested_.load() == job) {

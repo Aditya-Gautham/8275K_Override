@@ -20,7 +20,7 @@ class Claw {
     // Nonblocking, enabled-autonomous only. True means the command was
     // accepted, not that the jaws moved or a pin was captured.
     bool open(); // Same action as R2.
-    bool close(ClawCloseOptions options = {}); // Continuous, current-limited grip; no angle target.
+    bool close(ClawCloseOptions options = {}); // Continuous grip; no angle target.
     bool matchload(); // Same jaw-only action as R1's matchload; does not lower the lift.
     void beginDriverControl(bool closeHeld, bool openHeld);
     void updateDriverInput(bool enabled, bool closeHeld, bool openHeld);
@@ -37,7 +37,7 @@ class Claw {
     enum class Request : uint32_t { Stop, Driver, Close, Open, Matchload };
     static constexpr uint32_t kindMask = 7, flagsMask = 31;
     static constexpr uint32_t initialR1Held = 8, initialR2Held = 16; // Driver requests only.
-    static constexpr uint32_t skipLiftAssist = 8; // Close requests only.
+    static constexpr uint32_t skipLiftAssist = 8, fullCloseVoltage = 16; // Close requests only.
     static uint32_t nextRequest(uint32_t previous, Request kind, uint32_t flags = 0);
     bool publishAutonomous(Request kind, uint32_t flags = 0);
     bool publishAutonomousIfCurrent(uint32_t previous, Request kind, uint32_t flags = 0);

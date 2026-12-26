@@ -27,6 +27,9 @@ holds the angle targets, close voltage and open/matchload PID gains.
   position and its ±2.5° band.
 - `close({.liftAssist = false})` uses the same close voltage behavior without
   the automatic lift assist, for routes that explicitly control the cascade.
+- Prog Skills opts into `close({.fullVoltage = true})`: command 12 V from
+  the start of the close, regardless of current. A valid 1 A trip still
+  triggers lift assist unless the call opts out.
 
 In driver, fresh R1 presses alternate close and matchload. Matchload uses
 the same 6 V ceiling as opening and settles within ±2.5° of its configured

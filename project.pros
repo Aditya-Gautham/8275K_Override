@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "jiasol",
+    "project_name": "skills",
     "target": "v5",
     "templates": {
       "kernel": {
@@ -594,7 +594,7 @@
     "upload_options": {
       "description": "jia",
       "icon": "alien",
-      "slot": 1,
+      "slot": 8,
       "after": "screen"
     },
     "use_early_access": false

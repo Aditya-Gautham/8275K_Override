@@ -1535,7 +1535,8 @@ void progSkills() {
     // seeded Y, leaves the pose alone.
     distanceOdom.syncToPods();
     auto& claw = superstructure.claw();
-    claw.close();
+    constexpr robot::subsystems::ClawCloseOptions skillsGrip{.fullVoltage = true};
+    claw.close(skillsGrip);
     //claw.close(); // intaking from the very first instant: grips the preload
 
     // Toggle first. It shares a motor with the lift, so it must finish before
@@ -1567,7 +1568,8 @@ void progSkills() {
     chassis.moveToPoint(14.5, -11.5, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
     chassis.swingToHeading(0, DriveSide::LEFT, 700, {.minSpeed = 90, .earlyExitRange = 5});
     chassis.waitUntilDone();
-    claw.close(); // grip the pin
+    wallReset();
+    claw.close(skillsGrip); // grip the pin
     cascade.stop();
     pros::delay(100);
     cascade.moveToHeight(17.5);
@@ -1586,16 +1588,16 @@ void progSkills() {
     cascade.stop();
     // cross to the other side, drop the lift for the second pickup
     //chassis.turnToPoint(-12, -7, 1500, {.minSpeed = 25, .earlyExitRange = 2});
-    chassis.moveToPoint(39, -9, 1500, {.minSpeed = 40, .earlyExitRange = 5, .pidSelector = 1});
+    chassis.moveToPoint(39, -9, 1500, {.minSpeed = 40, .earlyExitRange = 2, .pidSelector = 1});
     //chassis.moveToPoint(-12, -9, 1500, {.minSpeed = 40, .earlyExitRange = 4, .pidSelector = 1});
     cascade.returnToBottom4V();
     claw.open();
     // backward to the second pin cone combo, swing onto it, grab
-    chassis.turnToPoint(46, 1, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 20, .earlyExitRange = 3});
-    chassis.moveToPoint(46, 1, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
+    chassis.turnToPoint(48, 0, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 20, .earlyExitRange = 1});
+    chassis.moveToPoint(48, 0, 1400, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
     pros::delay(250);
-    claw.close(); // grip the combo
-    chassis.moveToPoint(26, 1.5, 1650, {.forwards = false, .minSpeed = 25, .pidSelector = 1});
+    claw.close(skillsGrip); // grip the combo
+    chassis.moveToPoint(26, 1, 1650, {.forwards = false, .minSpeed = 25, .pidSelector = 1});
     cascade.stop();
     cascade.moveToHeight(24); // raise for the goal
     pros::delay(1300);
@@ -1610,179 +1612,196 @@ void progSkills() {
     claw.stop();
     chassis.turnToPoint(22.5, 24, 1500, {.forwards = false, .minSpeed = 15, .earlyExitRange = 1, .pidSelector = 1});
     //chassis.moveToPoint(18.5, 19.25, 2000, {.forwards = false, .maxSpeed = 45, .minSpeed = 10, .earlyExitRange = 1});
-    chassis.moveToPoint(22.5, 24, 2000, {.forwards = false, .minSpeed = 15, .earlyExitRange = 1});
-    chassis.waitUntil(21);
-    claw.close({.liftAssist = false}); // jaws pulling in before it reaches the pin
-    chassis.moveToPoint(24, 2, 1500, {.forwards = false, .maxSpeed = 80, .minSpeed = 25, .earlyExitRange = 1, .pidSelector = 1});
+    chassis.moveToPoint(22.5, 24, 2000, {.forwards = false, .maxSpeed = 60, .minSpeed = 15, .earlyExitRange = 1});
+    chassis.waitUntil(18);
+    claw.close(skillsGrip); // jaws pulling in before it reaches the pin
+    pros::delay(500);
+    chassis.moveToPoint(24, 2, 1500, {.forwards = false, .maxSpeed = 60, .minSpeed = 25, .earlyExitRange = 1, .pidSelector = 1});
     cascade.moveToHeight(31);
     pros::delay(1300);
     cascade.returnToBottom4V();
     pros::delay(200);
     claw.open();
     cascade.returnToBottom6V();
-    chassis.moveToPoint(24, 24, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 2});
-    chassis.turnToPoint(58.5, 0, 1500, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
+    chassis.moveToPoint(22.5, 24, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 2});
+    chassis.turnToPoint(57.5, 0, 1500, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     // ----------------------------------
     // FIRST GOAL CYCLE 5:
     // ----------------------------------
     // move to docking point
-    chassis.moveToPoint(58.5, 0, 1300, {.forwards = false, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(58.5, 0, 1500, {.forwards = false, .minSpeed = 25});
+    claw.matchload();
     //move into matchloader
-    chassis.turnToPoint(58.5, -13, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
+    chassis.turnToPoint(58.5, -20, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1, .pidSelector = 1});
     chassis.moveToPoint(58.5, -13, 1400, {.forwards = false, .minSpeed = 50, .earlyExitRange = 1});
     chassis.waitUntilDone();
-    claw.close();
+    claw.close(skillsGrip);
     resetXFromRight();
     resetYFromBack();
-    pros::delay(500);
+    pros::delay(250);
     // move backwards to docking position
-    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
     cascade.stop();
     // move to other alliance goal
-    chassis.turnToPoint(26, 0, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
-    cascade.moveToHeight(38.5); // raise to score
-    chassis.moveToPoint(26, 0, 1300, {.forwards = false, .maxSpeed = 60, .earlyExitRange = 3});
+    chassis.turnToPoint(28, 0, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
+    chassis.moveToPoint(28, 0, 1300, {.forwards = false, .maxSpeed = 50, .earlyExitRange = 1.5});
+    cascade.moveToHeight(36.5); // raise to score
     chassis.waitUntilDone();
     cascade.stop();
-    superstructure.startLowerToBottom(2500, {.openClawBelowIn = 30.5});
+    cascade.lowerToHeight(30.5);
+    pros::delay(500);
+    claw.open();
     pros::delay(250);
     cascade.returnToBottom6V();
     // --------------------------------------------
     // CYCLE 1
      // --------------------------------------------
     // move to docking point
-    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true});
+    claw.matchload();
     //move into matchloader
     chassis.turnToPoint(58.5, -13, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     chassis.moveToPoint(58.5, -13, 1400, {.forwards = false, .minSpeed = 50, .earlyExitRange = 1});
     chassis.waitUntilDone();
-    claw.close();
+    claw.close(skillsGrip);
     resetXFromRight();
     resetYFromBack();
-    pros::delay(500);
+    pros::delay(250);
     // move backwards to docking position
-    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
     cascade.stop();
     // move to other alliance goal
-    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .pidSelector = 2});
+    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
     cascade.moveToHeight(13.5);
-    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .earlyExitRange = 1});
+    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .earlyExitRange = 1.5});
     chassis.waitUntilDone();
     cascade.stop();
     cascade.returnToBottom6V();
+    pros::delay(250);
     claw.open();
-    pros::delay(500);
+    pros::delay(300);
     // --------------------------------------------
     // CYCLE 2
     // --------------------------------------------
     // move to docking point
-    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35});
+    claw.matchload();
     //move into matchloader
     chassis.turnToPoint(58.5, -13, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     chassis.moveToPoint(58.5, -13, 1400, {.forwards = false, .minSpeed = 50, .earlyExitRange = 1});
     chassis.waitUntilDone();
-    claw.close();
+    claw.close(skillsGrip);
     resetXFromRight();
     resetYFromBack();
-    pros::delay(500);
+    pros::delay(250);
     // move backwards to docking position
-    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
     cascade.stop();
     // move to other alliance goal
-    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .pidSelector = 2});
-    cascade.moveToHeight(18);
-    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .earlyExitRange = 1});
+    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
+    cascade.moveToHeight(16);
+    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .earlyExitRange = 1.5});
     chassis.waitUntilDone();
     cascade.stop();
-    superstructure.startLowerToBottom(2500, {.openClawBelowIn = 12.5});
-    pros::delay(250);
+    cascade.lowerToHeight(10.5);
+    pros::delay(300);
+    claw.open();
+    pros::delay(100);
     cascade.returnToBottom6V();
     // --------------------------------------------
     // CYCLE 3
     // --------------------------------------------
     // move to docking point
-    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35});
+    claw.matchload();
     //move into matchloader
     chassis.turnToPoint(58.5, -13, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     chassis.moveToPoint(58.5, -13, 1400, {.forwards = false, .minSpeed = 50, .earlyExitRange = 1});
     chassis.waitUntilDone();
-    claw.close();
+    claw.close(skillsGrip);
     resetXFromRight();
     resetYFromBack();
-    pros::delay(500);
+    pros::delay(250);
     // move backwards to docking position
-    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
     cascade.stop();
     // move to other alliance goal
-    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .pidSelector = 2});
-    cascade.moveToHeight(25.5);
-    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .earlyExitRange = 1});
+    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
+    cascade.moveToHeight(23.5);
+    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .earlyExitRange = 1.5});
     chassis.waitUntilDone();
     cascade.stop();
-    superstructure.startLowerToBottom(2500, {.openClawBelowIn = 19.5});
-    pros::delay(250);
+    cascade.lowerToHeight(17.5);
+    pros::delay(300);
+    claw.open();
+    pros::delay(100);
     cascade.returnToBottom6V();
     // --------------------------------------------
     // CYCLE 4
     // --------------------------------------------
-    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35});
+    claw.matchload();
     //move into matchloader
     chassis.turnToPoint(58.5, -13, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     chassis.moveToPoint(58.5, -13, 1400, {.forwards = false, .minSpeed = 50, .earlyExitRange = 1});
     chassis.waitUntilDone();
-    claw.close();
+    claw.close(skillsGrip);
     resetXFromRight();
     resetYFromBack();
-    pros::delay(500);
+    pros::delay(250);
     // move backwards to docking position
-    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
     cascade.stop();
     // move to other alliance goal
-    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .pidSelector = 2});
-    cascade.moveToHeight(32);
-    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .earlyExitRange = 1});
+    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
+    cascade.moveToHeight(30);
+    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .earlyExitRange = 1.5});
     chassis.waitUntilDone();
     cascade.stop();
-    superstructure.startLowerToBottom(2500, {.openClawBelowIn = 26});
-    pros::delay(250);
+    cascade.lowerToHeight(24);
+    pros::delay(300);
+    claw.open();
+    pros::delay(100);
     cascade.returnToBottom6V();
     // --------------------------------------------
     // CYCLE 5
     // --------------------------------------------
     // move to docking point
-    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35});
+    claw.matchload();
     //move into matchloader
     chassis.turnToPoint(58.5, -13, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     chassis.moveToPoint(58.5, -13, 1400, {.forwards = false, .minSpeed = 50, .earlyExitRange = 1});
     chassis.waitUntilDone();
-    claw.close();
+    claw.close(skillsGrip);
     resetXFromRight();
     resetYFromBack();
-    pros::delay(500);
+    pros::delay(250);
     // move backwards to docking position
-    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
     cascade.stop();
     // move to other alliance goal
-    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .pidSelector = 2});
-    cascade.moveToHeight(38);
-    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 70, .minSpeed = 25, .earlyExitRange = 1});
+    chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
+    cascade.moveToHeight(36);
+    chassis.moveToPoint(50, 20, 1300, {.forwards = false, .maxSpeed = 60, .minSpeed = 25, .earlyExitRange = 1.5});
     chassis.waitUntilDone();
     cascade.stop();
-    superstructure.startLowerToBottom(2500, {.openClawBelowIn = 32});
-    pros::delay(250);
+    cascade.lowerToHeight(32);
+    claw.open();
+    pros::delay(300);
     cascade.returnToBottom6V();
     // sixth pin
-    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
+    chassis.moveToPoint(58.5, 0, 1300, {.forwards = true, .minSpeed = 35});
+    claw.matchload();
     //move into matchloader
     chassis.turnToPoint(58.5, -13, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     chassis.moveToPoint(58.5, -13, 1400, {.forwards = false, .minSpeed = 50, .earlyExitRange = 1});
     chassis.waitUntilDone();
-    claw.close();
+    claw.close(skillsGrip);
     resetXFromRight();
     resetYFromBack();
-    pros::delay(500);
-    /*
-    claw.close();
+    pros::delay(250);
+    claw.close(skillsGrip);
     pros::delay(500);
     cascade.moveToHeight(8);
     // move backwards to docking position
@@ -1793,7 +1812,7 @@ void progSkills() {
     superstructure.activeToggle().alignToAlliance(1500);
     cascade.moveToHeight(20);
     motiontest::chainNextMotion(); // Goes before the first move, not between them.
-    chassis.moveToPoint(30, 54, 1300, {.forwards = false, .minSpeed = 75, .earlyExitRange = 1});
+    chassis.moveToPoint(30, 54, 1300, {.forwards = false, .minSpeed = 75, .earlyExitRange = 4});
     chassis.moveToPoint(6, 48, 1500, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     chassis.waitUntilDone();
     cascade.lowerToHeight(14);
@@ -1804,7 +1823,7 @@ void progSkills() {
     chassis.turnToPoint(-20, 66, 1300, {.forwards = false, .minSpeed = 45, .earlyExitRange = 1});
     chassis.moveToPoint(-20, 66, 2000, {.forwards = false, .maxSpeed = 45, .minSpeed = 25, .earlyExitRange = 1});
     chassis.waitUntilDone();
-    claw.close();
+    claw.close(skillsGrip);
     pros::delay(500);
     cascade.moveToHeight(26);
     motiontest::chainNextMotion();
@@ -1813,7 +1832,6 @@ void progSkills() {
     chassis.waitUntilDone();
     cascade.lowerToHeight(15);
     pros::delay(1000); 
-    */
 
 
 

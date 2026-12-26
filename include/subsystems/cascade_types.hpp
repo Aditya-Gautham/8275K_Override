@@ -31,7 +31,7 @@ struct HeightMoveOptions {
 
 struct LowerToBottomOptions {
     double openClawBelowIn = cascade_estimation::unavailable; // Absolute height above the floor.
-    double maxVoltage = 8; // Volts; caps descent and bottom seating for this request only.
+    double maxVoltage = 7; // Volts; caps descent and bottom seating for this request only.
     bool valid(double bottomHeightIn) const {
         return std::isfinite(openClawBelowIn) && openClawBelowIn > bottomHeightIn &&
                std::isfinite(maxVoltage) && maxVoltage >= 0.001 && maxVoltage <= 12;

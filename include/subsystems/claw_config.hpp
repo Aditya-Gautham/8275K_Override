@@ -6,6 +6,8 @@
 namespace robot::subsystems {
 struct ClawCloseOptions {
     bool liftAssist = true;
+    // Use the configured full closing voltage throughout this auton close.
+    bool fullVoltage = false;
 };
 
 // Claw hardware, jaw targets and controller tuning live together here.
