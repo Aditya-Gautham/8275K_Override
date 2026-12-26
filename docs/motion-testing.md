@@ -430,7 +430,9 @@ piston or lift command can fire into disabled or driver.
 
 `include/robot/competition.hpp` names a routine (default "Four Pin"). Under a
 field, if no autonomous period has run this power cycle, driver control starts
-by running it; the driver presses **A** at any time to take over, and control
-returns to the driver as soon as the route ends. Without a field, **X** in
-driver starts it once. A real match is unaffected because its autonomous
-period runs first. Set it to "" to turn the behaviour off.
+by running it once. Press **A** to cancel and take over after the motion
+worker stops; the same handoff happens automatically at route completion.
+The opener cannot continue after field disable or field disconnection.
+Without a field it does not auto-start; **X** in driver starts it once for
+practice. Normal match driver control does not replay the route after an
+autonomous period. Set it to "" to turn the behaviour off.

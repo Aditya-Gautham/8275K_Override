@@ -108,9 +108,24 @@ void driverAlignmentTick(bool enteringDriver = false) {
     }
     ui::updateAlignment(aligner.update(sample), sample.poseValid, reference.lost());
 }
-std::atomic<bool> testAuton {false}; // SELECT-tab RUN or driver-skills route in progress
+enum class LocalAuton { Idle, Screen, FieldSkills, PracticeSkills, Stopping };
+std::atomic<LocalAuton> localAuton {LocalAuton::Idle};
 std::atomic<bool> fieldAutonRan {false}; // a field autonomous period happened this power cycle
-std::atomic<int> testAutonIndex {-1}; // -1 = the selected routine (RUN button)
+bool competitionAutonEnabled() {
+    return pros::competition::is_autonomous() && !pros::competition::is_disabled();
+}
+bool competitionDriverEnabled() {
+    return !pros::competition::is_autonomous() && !pros::competition::is_disabled();
+}
+bool localAutonAllowed(LocalAuton mode) {
+    const bool fieldConnected = pros::competition::is_connected();
+    switch (mode) {
+        case LocalAuton::Screen: return !fieldConnected;
+        case LocalAuton::FieldSkills: return fieldConnected && competitionDriverEnabled();
+        case LocalAuton::PracticeSkills: return !fieldConnected && competitionDriverEnabled();
+        default: return false;
+    }
+}
 void runAutonomousRoutine(int index) {
     const bool liftTest = index >= 0 && index < AUTON_COUNT && AUTON_LIST[index].fieldOnlyLiftTest;
     if (liftTest && !robot::fieldAutonomousEnabled()) return;
@@ -128,39 +143,55 @@ void runAutonomousRoutine(int index) {
     ui::freezeAutonPose();
 }
 void testAutonTask(void*) {
+    const auto mode = localAuton.load();
     pros::delay(30); // let the driver loop notice and release its outputs
-    const int index = testAutonIndex.load();
-    runAutonomousRoutine(index < 0 ? ui::selectedAutonIndex() : index); // exactly what the field would call
-    testAuton.store(false);
+    if (mode == localAuton.load() && localAutonAllowed(mode)) {
+        const int index = mode == LocalAuton::Screen ? ui::selectedAutonIndex() :
+                                                       autonIndexByName(DRIVER_SKILLS_AUTON);
+        runAutonomousRoutine(index); // exactly what the field would call
+    }
+    localAuton.store(LocalAuton::Idle); // Hand control back only after route cleanup.
+}
+bool launchLocalAuton(LocalAuton mode, const char* name) {
+    auto idle = LocalAuton::Idle;
+    if (!localAutonAllowed(mode) || !localAuton.compare_exchange_strong(idle, mode)) return false;
+    if (!pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, name)) {
+        localAuton.store(LocalAuton::Idle);
+        return false;
+    }
+    return true;
 }
 }
 bool robot::autonomousEnabled() {
-    return testAuton.load() || (pros::competition::is_autonomous() && !pros::competition::is_disabled());
+    const auto mode = localAuton.load();
+    return mode == LocalAuton::Idle ? competitionAutonEnabled() : localAutonAllowed(mode);
 }
 bool robot::fieldAutonomousEnabled() {
-    return !testAuton.load() && pros::competition::is_autonomous() && !pros::competition::is_disabled();
+    return !testAutonActive() && competitionAutonEnabled();
 }
 bool robot::driverEnabled() {
-    return !testAuton.load() && !pros::competition::is_disabled() && !pros::competition::is_autonomous();
+    return !testAutonActive() && competitionDriverEnabled();
 }
-bool robot::testAutonActive() { return testAuton.load(); }
+bool robot::testAutonActive() { return localAuton.load() != LocalAuton::Idle; }
 bool robot::startTestAuton() {
     const int selected = ui::selectedAutonIndex();
     if (selected < 0 || selected >= AUTON_COUNT || AUTON_LIST[selected].fieldOnlyLiftTest) return false;
-    if (DRIVER_SETUP_ALIGNMENT || !cfg::SCREEN_RUN_ENABLED || pros::competition::is_connected() || testAuton.exchange(true)) return false;
-    testAutonIndex.store(-1);
-    pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "test-auton");
-    return true;
+    if (DRIVER_SETUP_ALIGNMENT || !cfg::SCREEN_RUN_ENABLED || pros::competition::is_connected()) return false;
+    return launchLocalAuton(LocalAuton::Screen, "test-auton");
 }
 bool robot::startDriverSkillsAuton() {
+    if (DRIVER_SETUP_ALIGNMENT || DRIVER_SKILLS_AUTON[0] == '\0' || fieldAutonRan.load() || !driverEnabled()) return false;
     const int index = autonIndexByName(DRIVER_SKILLS_AUTON);
-    if (AUTON_LIST[index].fieldOnlyLiftTest) return false;
-    if (DRIVER_SKILLS_AUTON[0] == '\0' || fieldAutonRan.load() || testAuton.exchange(true)) return false;
-    testAutonIndex.store(index);
-    pros::c::task_create(testAutonTask, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "skills-auton");
-    return true;
+    if (index <= 0 || index >= AUTON_COUNT || AUTON_LIST[index].fieldOnlyLiftTest) return false;
+    const auto mode = pros::competition::is_connected() ? LocalAuton::FieldSkills : LocalAuton::PracticeSkills;
+    return launchLocalAuton(mode, "skills-auton");
 }
-void robot::stopTestAuton() { testAuton.store(false); }
+void robot::stopTestAuton() {
+    auto mode = localAuton.load();
+    while (mode != LocalAuton::Idle && mode != LocalAuton::Stopping) {
+        if (localAuton.compare_exchange_weak(mode, LocalAuton::Stopping)) return;
+    }
+}
 pros::Distance* robot::distanceSensor(int id) {
     return id >= 0 && id < cfg::DS_COUNT ? kDistanceSensors[id] : nullptr;
 }
@@ -256,6 +287,7 @@ void initialize() {
     // Initialization only configures devices and starts read-only odometry/UI.
 }
 void disabled() {
+    robot::stopTestAuton();
     superstructure.claw().stop();
     motiontest::cancel();
     cancelRoutine();
@@ -273,9 +305,13 @@ void competition_initialize() {
 }
 void autonomous() {
     superstructure.claw().stop();
-    if (!robot::autonomousEnabled()) return;
-    if (!testAuton.load()) fieldAutonRan.store(true); // a real match: driver skills auto-start stays off
-    runAutonomousRoutine(ui::selectedAutonIndex());
+    if (!competitionAutonEnabled()) return;
+    fieldAutonRan.store(true); // A match auton prevents the driver-skills opener.
+    robot::stopTestAuton();
+    const auto start = pros::millis();
+    while (robot::testAutonActive() && competitionAutonEnabled() &&
+           pros::millis() - start < motion_config::handoffMs) pros::delay(5);
+    if (robot::fieldAutonomousEnabled()) runAutonomousRoutine(ui::selectedAutonIndex());
 }
 void opcontrol() {
   // Driver skills (robot/competition.hpp): under a field with no autonomous
@@ -283,10 +319,15 @@ void opcontrol() {
   // field, X starts it. Once per power cycle.
   static bool skillsAutonUsed = false;
   if (!skillsAutonUsed && DRIVER_SKILLS_AUTON[0] != '\0' && pros::competition::is_connected()) {
-      skillsAutonUsed = true;
-      robot::startDriverSkillsAuton();
+      skillsAutonUsed = robot::startDriverSkillsAuton();
   }
   while (true) {
+    // Do not cancel the route or claim driver outputs while it owns the robot.
+    // A cancels the route; the task stays active until it finishes cleanup.
+    while (robot::testAutonActive()) {
+        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_A) == 1) robot::stopTestAuton();
+        pros::delay(20);
+    }
     cancelRoutine();
     stopAll();
     chassis.cancelAllMotions(); // no previous autonomous motion may own driver outputs
@@ -317,9 +358,9 @@ void opcontrol() {
             continue;
         }
         if (!skillsAutonUsed && DRIVER_SKILLS_AUTON[0] != '\0' &&
+            !pros::competition::is_connected() && controllerOnline &&
             controller.get_digital(pros::E_CONTROLLER_DIGITAL_X) == 1) { // practice: X starts the skills route
-            skillsAutonUsed = true;
-            robot::startDriverSkillsAuton();
+            skillsAutonUsed = robot::startDriverSkillsAuton();
         }
         if (!driverEnabled()) break;
         if constexpr (DRIVER_SETUP_ALIGNMENT) {
@@ -337,16 +378,8 @@ void opcontrol() {
         superstructure.updateDriverLift(lift, homePressed, claw);
         pros::Task::delay_until(&wake, drive_bringup::updateMs);
     }
+    if (robot::testAutonActive()) continue; // Practice/UI route just took over.
     stopAll();
-    // A SELECT-tab RUN or the driver-skills route is in progress: wait for it,
-    // A cancels it, and either way the robot goes straight back to the driver.
-    if (robot::testAutonActive()) {
-        while (robot::testAutonActive()) {
-            if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_A) == 1) robot::stopTestAuton();
-            pros::delay(20);
-        }
-        continue;
-    }
     // Under a field, a mode change ends this task on its own.
     if (pros::competition::is_connected() || !motionIdle) return;
   }

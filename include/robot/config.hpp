@@ -60,9 +60,9 @@ inline constexpr float HORIZONTAL_DRIFT = 2; // lemlib: 2 = all omnis, 8 = tract
 // ---------------------------------------------------------------------------
 inline constexpr int IMU_PORT = drive_bringup::pending::imuPort;
 
-// P9 calibration: 359 raw degrees per physical turn (1 degree low).
+// P9 regression: actual minus raw grows by 0.8704848485 degrees per turn.
 // Ten-turn equivalent; the controller already displays the scaled heading.
-inline constexpr float IMU_DEG_PER_10_TURNS = 3590.0f;
+inline constexpr float IMU_DEG_PER_10_TURNS = 3591.29515f;
 inline constexpr float IMU_SCALE = 3600.0f / IMU_DEG_PER_10_TURNS;
 
 // true: LemLib odometry = vertical + horizontal pods + IMU (normal).

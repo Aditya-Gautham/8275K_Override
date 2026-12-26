@@ -8,6 +8,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DriverClawTests(unittest.TestCase):
+    def test_four_pin_opens_driver_skills_and_hands_back_controls(self):
+        source = (ROOT / "src/main.cpp").read_text()
+        mode = source[source.index("enum class LocalAuton"):source.index("pros::Distance* robot::distanceSensor")]
+        callbacks = source[source.index("void autonomous() {"):]
+        with tempfile.TemporaryDirectory(prefix="8275k-driver-skills-") as directory:
+            directory = Path(directory)
+            (directory / "driver_skills_mode_under_test.inc").write_text(mode)
+            (directory / "driver_skills_callbacks_under_test.inc").write_text(callbacks)
+            executable = directory / "driver-skills"
+            subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(directory), "-I", str(ROOT / "include"),
+                            str(ROOT / "tests/driver_skills_tests.cpp"), "-o", str(executable)],
+                           cwd=ROOT, check=True, timeout=30)
+            for scenario in ("field", "match", "cancel", "disable", "practice"):
+                with self.subTest(scenario=scenario):
+                    subprocess.run([str(executable), scenario], check=True, timeout=5)
+
     def test_bottom_contact_and_autonomous_lift_assist(self):
         source = (ROOT / "src/robot/superstructure.cpp").read_text()
         service = source[source.index("void Superstructure::serviceClaw() {"):

@@ -4,16 +4,15 @@
  * @file mode.hpp
  *
  * Competition mode as the rest of the code sees it. A test run started from
- * the SELECT tab (no field, no competition switch) counts as autonomous for
- * every gate that used to read pros::competition directly, so routes, the
- * motion runner and the cascade behave exactly as they do under field
- * control. Under a real field these are plain pass-throughs.
+ * the SELECT tab (no field or competition switch), or the explicitly enabled
+ * Driver Skills opener during the driver period, counts as autonomous for
+ * the motion runner and mechanisms.
  */
 namespace robot {
-bool autonomousEnabled(); // field autonomous + enabled, or a SELECT-tab test run
+bool autonomousEnabled(); // enabled field autonomous or a permitted local route
 bool fieldAutonomousEnabled(); // real enabled autonomous only (not driver Skills or SELECT RUN)
 bool driverEnabled(); // field driver + enabled, and no test run in progress
-bool testAutonActive();
+bool testAutonActive(); // Includes the local route's cancellation/cleanup.
 /** Run the selected routine without a field: refused while a field is
  * connected or a run is already active. Returns true if a run started. */
 bool startTestAuton();
