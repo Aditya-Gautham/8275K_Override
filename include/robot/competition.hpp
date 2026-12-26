@@ -13,7 +13,7 @@
 //   "Skills"     "Prog Skills"    "Skills Pursuit"   "PID Tuning"   "None"
 //   "Cascade Breakaway"  (bench only; competition switch required, no chassis motion)
 //
-inline constexpr const char* COMP_AUTON = "Prog Skills"; // the autonomous routine run in a real match
+inline constexpr const char* COMP_AUTON = "farSideTwoPinCap"; // the autonomous routine run in a real match
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.
