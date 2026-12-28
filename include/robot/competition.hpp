@@ -12,13 +12,14 @@
 //   "Elims Opener"   "Left Qual"   "Right Qual"
 //   "Skills"     "Prog Skills"    "Skills Pursuit"   "PID Tuning"   "None"
 //   "Cascade Breakaway"  (bench only; competition switch required, no chassis motion)
+//   "Drive Motor Bench"  (lifted wheels only; competition switch required)
 //
 inline constexpr const char* COMP_AUTON = "farSideTwoPinCap"; // the autonomous routine run in a real match
 
 // true  = always run COMP_AUTON. Tapping routines on the brain SELECT tab
 //         does nothing, so nobody can change it by accident in the queue.
 // false = the SELECT tab chooses, starting on COMP_AUTON.
-inline constexpr bool COMP_LOCK_AUTON = true;
+inline constexpr bool COMP_LOCK_AUTON = false;
 
 // Brain SELECT and the optical toggle share this setting. True=red, false=blue.
 inline std::atomic<bool> AUTON_ALLIANCE_RED {true};

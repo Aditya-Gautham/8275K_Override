@@ -184,8 +184,8 @@ void Claw::service(bool driverHomeContact) {
         return true;
     };
     if (closing) {
-        // Full-voltage auton closes still report valid current trips for lift assist.
-        const bool fullVoltage = !driver && (job & fullCloseVoltage);
+        // Driver and opted-in auton closes keep full grip voltage but still report current trips.
+        const bool fullVoltage = driver || (job & fullCloseVoltage);
         const int currentMa = motor_->get_current_draw();
         const bool validCurrent = currentMa != PROS_ERR && currentMa >= 0;
         const bool tripped = validCurrent && currentMa >= config_.closeCurrentLimitMa;

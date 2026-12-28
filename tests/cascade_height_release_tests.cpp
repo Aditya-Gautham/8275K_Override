@@ -606,7 +606,9 @@ void autonomousIntakeLift() {
     assert(assist.active() && assist.commandMv > 0 && assist.commandMv < 12000);
     assertMotorCommand(assist.commandMv);
     assert(!cascade.heightMotionHealthy()); // Assist does not masquerade as a route lift job.
-    at(intakeCarryHeightIn, 30);
+    at(8, 30);
+    assert(cascade.status().autonomousIntakeHeight.phase == Phase::Running); // Old target no longer completes it.
+    at(10, 30);
     assert(cascade.status().autonomousIntakeHeight.phase == Phase::Completed);
     assertStopped();
     at(intakeCarryHeightIn + 1);
@@ -615,7 +617,7 @@ void autonomousIntakeLift() {
     assert(cascade.status().autonomousIntakeHeight.phase == Phase::WrongDirection);
     assertStopped();
 
-    at(bottomHeightIn + 1, 30); // Still below the 8-inch carry target.
+    at(bottomHeightIn + 1, 30); // Still below the carry target.
     assert(cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));
     assert(cascade.moveToHeight(20)); // Explicit request wins even before either is sampled.
     assert(!cascade.moveToCarryHeightInAutonomous(cascade.captureLiftGeneration()));

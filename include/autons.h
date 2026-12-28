@@ -18,7 +18,7 @@ struct AutonRoutine {
         // the robot from there. false: it runs its own motiontest sequence
         // (benchmarks) or needs no worker (None, Drive Diag).
         bool worker = true;
-        bool fieldOnlyLiftTest = false; // No driver launch, chassis worker or match mechanisms.
+        bool fieldOnlyBench = false; // No driver or Brain RUN launch.
         // In-place turn benchmark used to validate pod offsets: may run while
         // cfg::ODOMETRY_GEOMETRY_VALIDATED is false (calibration odometry only).
         bool calibrationBenchmark = false;

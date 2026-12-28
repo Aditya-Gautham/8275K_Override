@@ -102,8 +102,10 @@ inline constexpr auto autonomousRaiseConfig = [] {
 inline constexpr cascade_home::PidConfig autonomousLowerConfig = driverReturnPidBaseline;
 static_assert(autonomousLowerConfig.descentOnly && !autonomousLowerConfig.ascentOnly,
               "lowerToHeight must never command the lift upward");
-inline constexpr double intakeCarryHeightIn = 8; // Absolute height above floor.
-inline constexpr uint32_t intakeCarryDelayMs = 200; // After the first valid claw current trip.
+inline constexpr double intakeCarryHeightIn = 10; // Autonomous carry height above the floor.
+inline constexpr double driverCarryHeightIn = 10; // Driver carry height above the floor.
+inline constexpr uint32_t driverCarryDelayMs = 200; // After the first valid claw current trip.
+inline constexpr uint32_t intakeCarryDelayMs = 200; // Autonomous delay after the first valid claw current trip.
 inline constexpr uint32_t intakeCarryTimeoutMs = 1500;
 // Keep the characterization routine's upward transfer tuning independent of driver homing.
 inline constexpr cascade_home::PidConfig breakawayTransferConfig {

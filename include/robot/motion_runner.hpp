@@ -13,6 +13,8 @@ bool runSequence(const char* name, Pose seed, const MotionRequest* steps, int co
 // Run a readable, direct-call autonomous function on the same persistent owner.
 // The function seeds its pose explicitly; seed is retained as evidence metadata.
 bool runAuton(const char* name, Pose seed, void (*routine)());
+// Lifted wheels only; enabled competition autonomous, no odometry or motion PID.
+bool runDriveMotorBench();
 bool directScriptCall(); // Hooks intercept Point/Turn only in that worker context.
 void runScriptMotion(MotionRequest request);
 // One-shot outgoing handoff for the next Point/Turn call, only in this worker.

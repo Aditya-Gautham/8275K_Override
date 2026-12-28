@@ -35,7 +35,7 @@ class Superstructure {
     subsystems::ActiveToggle activeToggle_;
     subsystems::Cascade cascade_;
     subsystems::Claw claw_;
-    IntakeLiftDelay driverCarry_{subsystems::cascade_config::intakeCarryDelayMs};
+    IntakeLiftDelay driverCarry_{subsystems::cascade_config::driverCarryDelayMs};
     IntakeLiftDelay autonCarry_{subsystems::cascade_config::intakeCarryDelayMs};
     bool closeWasHeld_ = true; // Driver-loop owned.
 };

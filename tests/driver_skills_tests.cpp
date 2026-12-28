@@ -98,7 +98,7 @@ void driverAlignmentTick(bool = false) {}
 void cancelRoutine() {}
 void stopAll() {}
 
-struct AutonRoutine { bool fieldOnlyLiftTest = false; };
+struct AutonRoutine { bool fieldOnlyBench = false; };
 constexpr AutonRoutine AUTON_LIST[3]{};
 constexpr int AUTON_COUNT = 3;
 int autonIndexByName(std::string_view name) { return name == "Four Pin" ? 1 : 0; }

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "robot/drive_motor_bench.hpp"
 #include "robot/setup_alignment.hpp"
 #include "robot/pod_spin.hpp"
 
@@ -17,7 +18,7 @@
  *             IMU, pods, 4 distance sensors | battery, drive + mechanism
  *             motors (plugged in, temps), controller. Red = NO-GO, yellow =
  *             look at it, all green = GO.
- *   MOTORS  — live per-motor data + the last Drive Diag result.
+ *   MOTORS  — live per-motor data and results from drive diagnostics.
  *   TOGGLE  — read-only optical hue wheel and toggle status.
  *   RESULTS — read-only labeled motion outcomes; opens automatically for tests.
  *   RANGE   — distance-sensor mount check: raw reading, the distance from the
@@ -53,6 +54,7 @@ struct DriveDiagResult {
 };
 
 void publishDriveDiag(const DriveDiagResult& result);
+void publishMotorBench(const drive_motor_bench::Report& report);
 
 /** Start the UI task (call once from initialize, after devices exist). */
 void start();

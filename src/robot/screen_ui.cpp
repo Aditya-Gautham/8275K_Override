@@ -54,7 +54,7 @@ constexpr uint32_t COL_BLUE = 0x2c6fd0;
 // state
 // ---------------------------------------------------------------------------
 Tab activeTab = TAB_SELECT;
-int autonIndex = defaultAutonIndex(); // AUTON_LIST is constant-initialized, so this is safe at static init
+std::atomic<int> autonIndex{defaultAutonIndex()}; // UI writes it; the autonomous callback reads it.
 auto& allianceRed = AUTON_ALLIANCE_RED;
 std::atomic<bool> setupArmed {false}; // ZERO pressed; next routine keeps the tracked pose
 bool autonPoseReport = false;
@@ -69,6 +69,7 @@ bool alignmentReferenceValid = false, alignmentReferenceLost = false;
 pod_spin::Result podSpin; bool podSpinReported = false; // protected by uiMutex
 
 DriveDiagResult diagResult; // last "Drive Diag" run, shown on MOTORS
+drive_motor_bench::Report motorBenchResult;
 pros::Mutex uiMutex;
 
 // ---------------------------------------------------------------------------
@@ -117,12 +118,20 @@ void drawTabs() {
 }
 
 // ---------------------------------------------------------------------------
-// SELECT tab — 3 x 5 auton grid on the left, alliance toggle on the right, and
-// a status strip underneath. Everything stays above the recessed bottom edge
-// of the V5 screen (y > ~230), which is hard to press and easy to miss.
+// SELECT tab — paged 3 x 5 grid on the left, alliance and test controls on the right.
 // ---------------------------------------------------------------------------
-constexpr int BTN_COLS = 3, BTN_ROWS = 5, BTN_W = 128, BTN_H = 30, BTN_GAP = 4;
+constexpr int BTN_COLS = 3, BTN_ROWS = 5, BTN_W = 128, BTN_H = 26, BTN_GAP = 4;
 constexpr int GRID_X = 4, GRID_Y = TAB_H + 8;
+constexpr int SELECT_PER_PAGE = BTN_COLS * BTN_ROWS;
+constexpr int SELECT_PAGER_TOP = GRID_Y + BTN_ROWS * (BTN_H + BTN_GAP) + 2;
+constexpr int SELECT_PAGER_BOTTOM = SELECT_PAGER_TOP + 23;
+constexpr int SELECT_PREV_X2 = GRID_X + 100, SELECT_NEXT_X1 = GRID_X + 294;
+constexpr int SELECT_NEXT_X2 = GRID_X + BTN_COLS * (BTN_W + BTN_GAP) - BTN_GAP;
+int selectPage = defaultAutonIndex() / SELECT_PER_PAGE;
+
+int selectPages() { return std::max(1, (AUTON_COUNT + SELECT_PER_PAGE - 1) / SELECT_PER_PAGE); }
+int firstVisibleAuton() { return selectPage * SELECT_PER_PAGE; }
+int endVisibleAuton() { return std::min(AUTON_COUNT, firstVisibleAuton() + SELECT_PER_PAGE); }
 
 // right-side column: alliance toggle, ZERO (setup jig) button, live pose
 constexpr int ACT_X1 = GRID_X + BTN_COLS * (BTN_W + BTN_GAP) + 8, ACT_X2 = SCREEN_W - 8;
@@ -134,7 +143,7 @@ constexpr uint32_t RUN_HOLD_MS = 1000; // hold RUN this long; a tap does nothing
 uint32_t runHoldStart = 0; // millis when a RUN hold began, 0 = not holding
 
 // status strip under the grid
-constexpr int STATUS_Y = GRID_Y + BTN_ROWS * (BTN_H + BTN_GAP) + 2;
+constexpr int STATUS_Y = SELECT_PAGER_BOTTOM + 7;
 
 void autonButtonRect(int i, int& x1, int& y1, int& x2, int& y2) {
     const int col = i % BTN_COLS, row = i / BTN_COLS;
@@ -145,14 +154,28 @@ void autonButtonRect(int i, int& x1, int& y1, int& x2, int& y2) {
 }
 
 void drawSelect() {
-    // the grid holds BTN_COLS * BTN_ROWS routines; anything past that would
-    // land on the status strip or off the screen, so it is not drawn
-    for (int i = 0; i < std::min(AUTON_COUNT, BTN_COLS * BTN_ROWS); i++) {
+    const int selected = selectedAutonIndex();
+    const bool bench = AUTON_LIST[selected].fieldOnlyBench;
+    const bool running = robot::testAutonActive();
+    for (int i = firstVisibleAuton(); i < endVisibleAuton(); ++i) {
         int x1, y1, x2, y2;
-        autonButtonRect(i, x1, y1, x2, y2);
-        const bool sel = i == autonIndex;
-        button(x1, y1, x2, y2, sel ? (allianceRed ? COL_RED : COL_BLUE) : COL_PANEL,
-               sel ? COL_TEXT : COL_DIM, AUTON_LIST[i].name);
+        autonButtonRect(i - firstVisibleAuton(), x1, y1, x2, y2);
+        const bool sel = i == selected;
+        const auto& routine = AUTON_LIST[i];
+        const char* caption = routine.name;
+        if (std::strcmp(caption, "Pure Pursuit Benchmark") == 0) caption = "Pure Pursuit";
+        else if (std::strcmp(caption, "Cascade Breakaway") == 0) caption = "Lift Breakaway";
+        else if (std::strcmp(caption, "Drive Motor Bench") == 0) caption = "Motor Bench";
+        else if (std::strcmp(caption, "farSideTwoPinCap") == 0) caption = "Far Two Pin Cap";
+        button(x1, y1, x2, y2, sel ? (routine.fieldOnlyBench ? COL_WARN : allianceRed ? COL_RED : COL_BLUE) : COL_PANEL,
+               sel ? (routine.fieldOnlyBench ? COL_BG : COL_TEXT) : routine.fieldOnlyBench ? COL_WARN : COL_DIM, caption);
+    }
+    if (selectPages() > 1) {
+        button(GRID_X, SELECT_PAGER_TOP, SELECT_PREV_X2, SELECT_PAGER_BOTTOM,
+               COL_PANEL, selectPage > 0 && !running ? COL_TEXT : COL_DIM, "PREV");
+        label(165, SELECT_PAGER_TOP + 6, COL_TEXT, "PAGE %d/%d", selectPage + 1, selectPages());
+        button(SELECT_NEXT_X1, SELECT_PAGER_TOP, SELECT_NEXT_X2, SELECT_PAGER_BOTTOM,
+               COL_PANEL, selectPage + 1 < selectPages() && !running ? COL_TEXT : COL_DIM, "NEXT");
     }
     button(ACT_X1, ALLY_Y1, ACT_X2, ALLY_Y2, allianceRed ? COL_RED : COL_BLUE, COL_TEXT,
            allianceRed ? "RED" : "BLUE");
@@ -163,13 +186,14 @@ void drawSelect() {
            DRIVER_SETUP_ALIGNMENT ? "LOCKED" : armed ? "ARMED" : "ZERO");
     // RUN / STOP: the no-field way to run the selected routine (hold 1 s).
     // With a field connected the field starts autonomous, so the button is dim.
-    const bool running = robot::testAutonActive();
     if (!cfg::SCREEN_RUN_ENABLED) {
         // feature switched off in config.hpp: no button, nothing to hold
     } else if (DRIVER_SETUP_ALIGNMENT) {
         button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_PANEL, COL_DIM, "LOCKED");
     } else if (running) {
         button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_BAD, COL_TEXT, "STOP");
+    } else if (bench) {
+        button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_PANEL, COL_WARN, "SWITCH");
     } else if (pros::competition::is_connected()) {
         button(ACT_X1, RUN_Y1, ACT_X2, RUN_Y2, COL_PANEL, COL_DIM, "FIELD");
     } else if (runHoldStart != 0) {
@@ -189,9 +213,9 @@ void drawSelect() {
         label(ACT_X1, POSE_Y, COL_WARN, "NO ODOM");
     }
     label(GRID_X, STATUS_Y, running ? COL_WARN : COL_DIM, "8275K");
-    label(GRID_X + 80, STATUS_Y, COL_TEXT, "%s%s%s  -  %s%s", running ? "RUN " : "",
-          COMP_LOCK_AUTON ? "LOCKED " : "", AUTON_LIST[autonIndex].name,
-          allianceRed ? "RED" : "BLUE", armed ? "  |  start: tracked pose" : "");
+    label(GRID_X + 62, STATUS_Y, bench ? COL_WARN : COL_TEXT, "%s%s%s | %s%s", running ? "RUN " : "",
+          COMP_LOCK_AUTON ? "LOCKED " : "", AUTON_LIST[selected].name,
+          allianceRed ? "RED" : "BLUE", bench ? " | BENCH ONLY" : armed ? " | TRACKED" : "");
 }
 
 void touchSelect(int x, int y) {
@@ -201,12 +225,21 @@ void touchSelect(int x, int y) {
         return;
     }
     if (!DRIVER_SETUP_ALIGNMENT && cfg::SCREEN_RUN_ENABLED && inRect(x, y, ACT_X1, RUN_Y1, ACT_X2, RUN_Y2)) {
-        if (!pros::competition::is_connected()) runHoldStart = pros::millis(); // see holdSelect()
+        if (!pros::competition::is_connected() && !AUTON_LIST[selectedAutonIndex()].fieldOnlyBench)
+            runHoldStart = pros::millis(); // see holdSelect()
         return;
     }
-    for (int i = 0; i < std::min(AUTON_COUNT, BTN_COLS * BTN_ROWS); i++) {
+    if (inRect(x, y, GRID_X, SELECT_PAGER_TOP, SELECT_PREV_X2, SELECT_PAGER_BOTTOM)) {
+        selectPage = std::max(0, selectPage - 1);
+        return;
+    }
+    if (inRect(x, y, SELECT_NEXT_X1, SELECT_PAGER_TOP, SELECT_NEXT_X2, SELECT_PAGER_BOTTOM)) {
+        selectPage = std::min(selectPages() - 1, selectPage + 1);
+        return;
+    }
+    for (int i = firstVisibleAuton(); i < endVisibleAuton(); ++i) {
         int x1, y1, x2, y2;
-        autonButtonRect(i, x1, y1, x2, y2);
+        autonButtonRect(i - firstVisibleAuton(), x1, y1, x2, y2);
         if (inRect(x, y, x1, y1, x2, y2)) {
             if (!COMP_LOCK_AUTON) autonIndex = i; // locked: taps do nothing (robot/competition.hpp)
             return;
@@ -455,6 +488,32 @@ void motorRow(int x, int y, const char* name, bool is55W, double vel, int32_t cu
 }
 
 void drawMotors() {
+    using namespace drive_motor_bench;
+    if (motorBenchResult.status != Status::None) {
+        const auto& report = motorBenchResult;
+        const uint32_t color = report.status == Status::Complete ? COL_GOOD :
+                               report.status == Status::Running ? COL_TEXT : COL_WARN;
+        label(8, 38, color, "DRIVE MOTOR BENCH   %s   %.1f V cmd", statusName(report.status), driveMv / 1000.0);
+        label(8, 62, COL_TEXT, "%-8s %6s %6s %6s %5s %5s %s",
+              "MOTOR", "RPM", "AVG mA", "PK mA", "V", "MAX C", "HINT");
+        for (unsigned i = 0; i < report.motors.size(); ++i) {
+            const int port = std::abs(i < 3 ? cfg::LEFT_MOTOR_PORTS[i] : cfg::RIGHT_MOTOR_PORTS[i - 3]);
+            const char* note = hint(report, i);
+            const auto rowColor = std::strcmp(note, "--") != 0 ? COL_WARN : COL_TEXT;
+            const auto& m = report.motors[i];
+            char motor[12];
+            std::snprintf(motor, sizeof(motor), "P%02d %c%c", port, i < 3 ? 'L' : 'R', "FMB"[i % 3]);
+            const int y = 82 + int(i) * 18;
+            if (m.samples)
+                label(8, y, rowColor, "%-8s %6.0f %6.0f %6.0f %5.1f %5.1f %s", motor,
+                      m.meanRpm(), m.meanMa(), m.peakMa, m.meanV(), m.maxC, note);
+            else
+                label(8, y, rowColor, "%-8s %6s %6s %6s %5s %5s %s", motor, "--", "--", "--", "--", "--", note);
+        }
+        label(8, 201, COL_DIM, "Compare middle motors only to each other (5.5 W).");
+        label(8, 220, COL_DIM, "CHECK flags an outlier; it does not prove motor failure.");
+        return;
+    }
     const std::vector<double> lv = leftMotors.get_actual_velocity_all();
     const std::vector<double> rv = rightMotors.get_actual_velocity_all();
     const std::vector<std::int32_t> lc = leftMotors.get_current_draw_all();
@@ -1024,7 +1083,7 @@ void reportDistanceReset(const wallloc::ResetReport& report,
     distanceResetQueue.publish(event);
 }
 
-int selectedAutonIndex() { return COMP_LOCK_AUTON ? defaultAutonIndex() : autonIndex; }
+int selectedAutonIndex() { return COMP_LOCK_AUTON ? defaultAutonIndex() : autonIndex.load(); }
 
 bool setupPoseArmed() { return setupArmed.load(); }
 
@@ -1036,6 +1095,12 @@ bool isRedAlliance() { return allianceRed; }
 void publishDriveDiag(const DriveDiagResult& result) {
     uiMutex.take(TIMEOUT_MAX);
     diagResult = result;
+    motorBenchResult = {};
+    uiMutex.give();
+}
+void publishMotorBench(const drive_motor_bench::Report& report) {
+    uiMutex.take(TIMEOUT_MAX);
+    motorBenchResult = report;
     uiMutex.give();
 }
 

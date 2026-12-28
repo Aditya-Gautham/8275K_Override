@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include "main.h"
+#include "robot/drive_motor_bench.hpp"
 #include "robot/motion_log.hpp"
 #include "robot/screen_ui.hpp"
 #include "robot/auton_geometry.hpp"
@@ -35,7 +36,12 @@ struct Job {
     TimeoutPolicy policy = TimeoutPolicy::Continue;
     std::uint32_t token = 0;
     void (*routine)() = nullptr;
+    bool motorBench = false;
 } job;
+using BenchStatus = drive_motor_bench::Status;
+std::atomic<BenchStatus> benchOutput{BenchStatus::None};
+std::atomic<uint32_t> benchStartMs{0};
+drive_motor_bench::Report benchReport; // stateLock-owned; copied after the motors stop.
 bool executingRequest = false, scriptAborted = false; // worker-only, never callback-owned
 // Direct-call routes run on their own task ("script"); the worker executes the
 // motions it posts. One request slot: the script never posts while one is
@@ -58,6 +64,88 @@ bool workerThread() { return pros::c::task_get_current() == workerHandle; }
 bool scriptThread() { return scriptHandle != nullptr && pros::c::task_get_current() == scriptHandle; }
 bool onRunThread() { return workerThread() || scriptThread(); } // either side of a direct-call route
 void zeroLocked() { leftMotors.move(0); rightMotors.move(0); }
+bool benchFieldEnabled() { return robot::fieldAutonomousEnabled() && pros::competition::is_connected(); }
+bool benchPermitted() {
+    return benchFieldEnabled() && busy.load() && generation.matches(workerToken.load()) &&
+           !driverOwner.load() && !handoffFault.load();
+}
+void finishBench(BenchStatus status) {
+    auto expected = BenchStatus::Running;
+    benchOutput.compare_exchange_strong(expected, status);
+}
+bool driveBenchOutputTick() {
+    const bool permitted = benchPermitted();
+    const int mv = drive_motor_bench::commandMv(pros::millis() - benchStartMs.load(), permitted);
+    if (!mv || benchOutput.load() != BenchStatus::Running) {
+        zeroLocked();
+        finishBench(permitted ? BenchStatus::Complete : BenchStatus::Cancelled);
+        return false;
+    }
+    const bool leftOk = leftMotors.move_voltage(mv) == PROS_SUCCESS;
+    const bool rightOk = rightMotors.move_voltage(mv) == PROS_SUCCESS;
+    if (leftOk && rightOk) return true;
+    zeroLocked();
+    finishBench(BenchStatus::OutputFault);
+    return false;
+}
+int benchDrivePort(unsigned i) {
+    return i < 3 ? cfg::LEFT_MOTOR_PORTS[i] : cfg::RIGHT_MOTOR_PORTS[i - 3];
+}
+bool sampleBench(drive_motor_bench::Report& report, bool plateau) {
+    bool healthy = true;
+    for (unsigned i = 0; i < report.motors.size(); ++i) {
+        const auto port = std::abs(benchDrivePort(i));
+        const int sign = benchDrivePort(i) < 0 ? -1 : 1;
+        const auto rpm = pros::c::motor_get_actual_velocity(port);
+        const auto mA = pros::c::motor_get_current_draw(port);
+        const auto mV = pros::c::motor_get_voltage(port);
+        const auto temp = pros::c::motor_get_temperature(port);
+        const auto faults = pros::c::motor_get_faults(port);
+        const bool valid = std::isfinite(rpm) && rpm != PROS_ERR && mA >= 0 && mA != PROS_ERR &&
+                           mV != PROS_ERR && std::isfinite(temp) && temp != PROS_ERR && faults != PROS_ERR;
+        report.motors[i].observe({float(sign * rpm), float(mA), (sign * float(mV)) / 1000.0f, float(temp),
+                                 faults != PROS_ERR ? faults : 0u, valid}, plateau);
+        constexpr auto severe = pros::E_MOTOR_FAULT_MOTOR_OVER_TEMP | pros::E_MOTOR_FAULT_DRIVER_FAULT |
+                                pros::E_MOTOR_FAULT_DRV_OVER_CURRENT;
+        healthy &= valid && !(faults & severe);
+    }
+    return healthy;
+}
+void runBenchJob() {
+    using namespace drive_motor_bench;
+    Report report;
+    report.status = BenchStatus::Running;
+    ui::publishMotorBench(report);
+    ui::setTab(ui::TAB_MOTORS);
+    stopOutput(); // Acknowledge zero before either side receives a bench command.
+    report.batteryMv = pros::battery::get_voltage();
+    if (!benchPermitted()) report.status = BenchStatus::Cancelled;
+    else if (!sampleBench(report, false)) report.status = BenchStatus::MotorFault;
+    else {
+        const auto start = pros::millis();
+        benchStartMs.store(start);
+        benchOutput.store(BenchStatus::Running);
+        auto sampledAt = start;
+        while (benchOutput.load() == BenchStatus::Running) {
+            const auto now = pros::millis();
+            if (!benchPermitted()) finishBench(BenchStatus::Cancelled);
+            else if (now - start >= totalMs + 50) finishBench(BenchStatus::OutputFault);
+            else if (now - start < totalMs && now - sampledAt >= sampleMs) {
+                sampledAt = now;
+                // Exclude the first 100 ms after the ramp from steady readings.
+                if (!sampleBench(report, now - start >= rampMs + sampleMs))
+                    finishBench(BenchStatus::MotorFault);
+            }
+            pros::delay(10);
+        }
+        report.status = benchOutput.load();
+    }
+    stopOutput();
+    if (handoffFault.load()) report.status = BenchStatus::OutputFault;
+    stateLock.take(); benchReport = report; stateLock.give();
+    ui::publishMotorBench(report);
+    runStopped.store(!handoffFault.load() && outputZero.load());
+}
 void saveRow(int i, MotionResult row) {
     stateLock.take();
     table.rows[i] = row;
@@ -113,6 +201,13 @@ void worker() {
         chainNext = false;
         // busy was set by the submitting thread before publishing pending.
         workerToken.store(job.token);
+        if (job.motorBench) {
+            // Keep the bench data separate from the previous motion's CSV run.
+            stateLock.take(); table = {}; control = {}; chainHandoff.clear(); stateLock.give();
+            runBenchJob();
+            busy.release();
+            continue;
+        }
         stateLock.take();
         table = {}; control = {}; runStart.store(0);
         chainHandoff.clear();
@@ -187,7 +282,10 @@ void outputs() {
         else clearTimed();
         superstructure.serviceClaw();
         bool driving = false;
-        if (driverOwner.load() && !busy.load() && !handoffFault.load() && !autoMode &&
+        if (benchOutput.load() == BenchStatus::Running) {
+            setHeldSide(-1);
+            driving = driveBenchOutputTick();
+        } else if (driverOwner.load() && !busy.load() && !handoffFault.load() && !autoMode &&
             !pros::competition::is_disabled() && pros::millis()-driverUpdated.load() <= 50) {
             setHeldSide(-1);
             if constexpr (DRIVER_SETUP_ALIGNMENT) zeroLocked(); // Enforced by the sole motor writer too.
@@ -480,6 +578,7 @@ bool runSequence(const char* name, Pose seed, const MotionRequest* steps, int co
     std::snprintf(job.name, sizeof(job.name), "%s", name);
     job.seed = seed; job.count = count; job.policy = policy;
     job.routine = nullptr;
+    job.motorBench = false;
     job.token = token;
     for (int i = 0; i < count; ++i) {
         job.steps[i] = steps[i]; job.steps[i].id = i + 1;
@@ -494,7 +593,28 @@ bool runAuton(const char* name, Pose seed, void (*routine)()) {
     std::snprintf(job.name,sizeof(job.name),"%s",name);
     job.seed = seed; job.count = 0; job.policy = TimeoutPolicy::Continue;
     job.token = token; job.routine = routine;
+    job.motorBench = false;
     return publishAndWait(token);
+}
+bool runDriveMotorBench() {
+    if (!benchFieldEnabled() || busy.load() || handoffFault.load()) return false;
+    const auto token = generation.current();
+    job.token = token;
+    job.motorBench = true;
+    if (!publishAndWait(token)) return false;
+    stateLock.take(); const auto report = benchReport; stateLock.give();
+    using namespace drive_motor_bench;
+    std::printf("MOTOR BENCH %s, request %.1f V, battery %d mV\n", statusName(report.status),
+                driveMv / 1000.0, report.batteryMv);
+    std::printf("port,rpm,avg_mA,peak_mA,volts,start_C,max_C,fault_bits,samples,hint\n");
+    for (unsigned i = 0; i < report.motors.size(); ++i) {
+        const auto& m = report.motors[i];
+        std::printf("P%d,%.1f,%.0f,%.0f,%.2f,%.1f,%.1f,%lu,%u,%s\n", std::abs(benchDrivePort(i)),
+                    m.meanRpm(), m.meanMa(), m.samples ? m.peakMa : NAN, m.meanV(), m.startC, m.maxC,
+                    static_cast<unsigned long>(m.faults), m.samples, hint(report, i));
+    }
+    std::printf("MOTOR BENCH END\n");
+    return report.status == BenchStatus::Complete;
 }
 bool after(uint32_t delayMs, HookAction action) { return armAfter(pros::millis() + delayMs, action); }
 void cancel() {

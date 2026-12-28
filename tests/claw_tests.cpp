@@ -134,7 +134,10 @@ void testSkillsGrip() {
     stopped(claw, State::Idle); // No resume after disable.
     assert(claw.close());
     tick(claw, limit - 1, config.closeVoltageMv);
+    tick(claw, PROS_ERR, config.limitedCloseVoltageMv);
+    assert(claw.closeTripToken() == 0);
     tick(claw, limit, config.limitedCloseVoltageMv); // Normal auton grip is unchanged.
+    assert(claw.closeTripToken() != 0);
     claw.stop();
     claw.service();
     stopped(claw, State::Idle);
@@ -170,21 +173,21 @@ int main() {
     driver(29100, true); powered(claw, State::Closing, closeMv);
     motor::currentMa = PROS_ERR;
     driver(4500, false, false, true, false, 100);
-    powered(claw, State::Closing, limitedMv); // No full power with unavailable current feedback.
+    powered(claw, State::Closing, closeMv); // No false trip or voltage change if current feedback is unavailable.
     assert(claw.closeTripToken() == 0);
     motor::currentMa = threshold;
     driver(4500, false, false, true, false, 120000);
-    powered(claw, State::Closing, limitedMv); // At the limit, and still gripping past any travel timeout.
+    powered(claw, State::Closing, closeMv); // A trip doesn't reduce driver voltage or time out the close.
     const auto trip = claw.closeTripToken();
     assert(trip != 0);
     motor::currentMa = threshold + 1;
-    driver(4500); powered(claw, State::Closing, limitedMv);
+    driver(4500); powered(claw, State::Closing, closeMv);
     motor::currentMa = threshold - 1;
-    driver(4500); powered(claw, State::Closing, closeMv); // Restore full voltage on the first below-limit read.
-    assert(claw.closeTripToken() == trip); // Do not erase the trip or retrigger the lift as voltage recovers.
+    driver(4500); powered(claw, State::Closing, closeMv);
+    assert(claw.closeTripToken() == trip); // Current changes don't retrigger the lift on the same close.
     motor::currentMa = threshold + 1;
     for (int angle : {6999, 7000, 9000, 10000, PROS_ERR}) {
-        driver(angle); powered(claw, State::Closing, limitedMv); // No angle-dependent close exit.
+        driver(angle); powered(claw, State::Closing, closeMv); // No angle-dependent close exit.
         assert(claw.closeTripToken() == trip);
     }
 

@@ -112,7 +112,7 @@ struct Cascade {
         if (inputs.enabled && inputs.negative) ++fixture::liftDownUpdates;
     }
     bool moveToHeightInDriver(double height) {
-        assert(height == 8);
+        assert(height == 10);
         ++fixture::captureLiftRequests;
         fixture::liftRequestedAt = pros::millis();
         return true;
@@ -131,7 +131,7 @@ class Superstructure {
   private:
     subsystems::Claw claw_;
     fake::Cascade cascade_;
-    IntakeLiftDelay driverCarry_{intakeCarryDelayMs};
+    IntakeLiftDelay driverCarry_{driverCarryDelayMs};
     bool closeWasHeld_ = true;
 };
 #include "superstructure_driver_under_test.inc"
@@ -207,11 +207,8 @@ void expect(unsigned index, bool intaking, bool opening = false) {
     constexpr robot::subsystems::ClawConfig config;
     const int mv = fixture::snapshots[index].voltage;
     if (opening) assert(mv < 0 && mv >= -config.maxTravelMv);
-    else if (intaking) {
-        const int current = fixture::inputs[index].clawCurrentMa;
-        const bool belowLimit = current >= 0 && current < config.closeCurrentLimitMa;
-        assert(mv == (belowLimit ? config.closeVoltageMv : config.limitedCloseVoltageMv));
-    } else assert(mv == 0);
+    else if (intaking) assert(mv == config.closeVoltageMv);
+    else assert(mv == 0);
     assert(fixture::snapshots[index].rpm == 0);
     assert(fixture::snapshots[index].hWrites == 0);
 }
@@ -336,14 +333,14 @@ void testTripRaisesLiftOnce() {
     capture[21].clawCurrentMa = 1000;
     capture.back().r2 = true;
     run(capture, true, 0, 1);
-    assert(fixture::liftRequestedAt == 220); // First trip observed at 20 ms, then 200 ms.
+    assert(fixture::liftRequestedAt == 220); // First trip observed at 20 ms, then wait 200 ms.
     assert(!fixture::homeStarts && !fixture::liftUpUpdates && !fixture::liftDownUpdates);
     for (unsigned i = 1; i < capture.size() - 1; ++i)
         expect(i, true);
     expect(capture.size() - 1, false, true);
     auto lower = capture;
     lower[12].l2 = true;
-    run(lower); // Manual lift cancels the pending raise.
+    run(lower); // Manual lift cancels the pending assist and it is not retried.
     auto open = capture;
     open[12].r2 = true;
     run(open);
@@ -353,6 +350,7 @@ void testTripRaisesLiftOnce() {
     auto missing = capture;
     for (auto& sample : missing) sample.clawCurrentMa = -1;
     run(missing); // A missing current reading never requests a raise.
+    expect(1, true); // It does not reduce driver grip voltage either.
 }
 
 int main() {

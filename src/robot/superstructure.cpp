@@ -22,7 +22,7 @@ bool Superstructure::startLowerToBottom(uint32_t timeoutMs, subsystems::LowerToB
 
 void Superstructure::beginDriverControl(bool closeHeld, bool openHeld) {
     closeWasHeld_ = closeHeld;
-    driverCarry_ = IntakeLiftDelay(intakeCarryDelayMs);
+    driverCarry_ = IntakeLiftDelay(driverCarryDelayMs);
     claw_.beginDriverControl(closeHeld, openHeld);
 }
 
@@ -41,7 +41,7 @@ void Superstructure::updateDriverLift(const cascade_manual::DriverInputs& lift, 
         lift.enabled && !lift.positive && !lift.negative && !homePressed && !cascade_.returnHomeActive();
     if (driverCarry_.update(pros::millis(), claw.closeTrip, cascade_.captureLiftGeneration(), carryAllowed) &&
         claw_.closeTripToken() == claw.closeTrip)
-        cascade_.moveToHeightInDriver(intakeCarryHeightIn);
+        cascade_.moveToHeightInDriver(driverCarryHeightIn);
 }
 
 void Superstructure::serviceClaw() {

@@ -1208,9 +1208,9 @@ void farSideCap() {
     // cross to the other side, drop the lift for the second pickup
     //chassis.turnToPoint(-12, -7, 1500, {.minSpeed = 25, .earlyExitRange = 2});
     chassis.moveToPoint(-11, -7, 1500, {.minSpeed = 40, .earlyExitRange = 2, .pidSelector = 1});
-    chassis.turnToPoint(14.5, -10, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 20, .earlyExitRange = 2, .pidSelector = 3});
+    chassis.turnToPoint(15.5, -11.5, 1500, {.forwards = false, .direction = AngularDirection::CW_CLOCKWISE, .minSpeed = 20, .earlyExitRange = 2, .pidSelector = 3});
     cascade.returnToBottom();
-    chassis.moveToPoint(14.5, -10, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
+    chassis.moveToPoint(15.5, -11.5, 1500, {.forwards = false, .minSpeed = 20, .earlyExitRange = 1});
     chassis.swingToHeading(0, DriveSide::LEFT, 700, {.minSpeed = 70, .earlyExitRange = 5});
     chassis.waitUntilDone();
     claw.close(); // grip the pin
@@ -1333,31 +1333,31 @@ void farSideTwoPinCap() {
     cascade.stop();
     wallReset(); // ~80 ms: back sensor south wall (Y), left sensor west wall (X)
     pros::delay(100);
-  
+
     //chassis.turnToPoint(12, -8, 1500, {.minSpeed = 20, .earlyExitRange = 3});
     chassis.moveToPoint(12, -10, 1600, {.minSpeed = 35, .earlyExitRange = 4, .pidSelector = 1});
     chassis.moveToPoint(8, -2.5, 1600, {.minSpeed = 35, .earlyExitRange = 4, .pidSelector = 1});
     // backward to the first goal again, score the combo
     //chassis.moveToPoint(10, 4, 1600, {.minSpeed = 35, .earlyExitRange = 4, .pidSelector = 1});
     chassis.turnToPoint(-25, -2.5, 1600, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
-   
+
     chassis.moveToPoint(-25, -2.5, 1600, {.forwards = false,.maxSpeed = 60, .minSpeed = 0});
     cascade.moveToHeight(24);
     //chassis.moveToPoint(21, -3.5, 1100, {.forwards = false, .minSpeed = 35, .pidSelector = 1});
     pros::delay(1400);
     cascade.stop();
-    cascade.lowerToHeight(15); 
+    cascade.lowerToHeight(15);
     pros::delay(200);
     claw.open(); // goal 1 again: score the combo
     pros::delay(150);
     cascade.stop();
-    
+
     chassis.moveToPoint(-12, -2.5, 1500, { .minSpeed = 40});
     cascade.returnToBottom4V();
     chassis.turnToPoint(-24, -12, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
     chassis.moveToPoint(-24, -12, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
     chassis.turnToPoint(-69, -12, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3, .pidSelector = 1});
-    
+
    /* chassis.turnToPoint(0, 20, 1200,{.forwards = false});
     chassis.moveToPoint(0, 18, 1200, {.forwards = false, .minSpeed = 10});
     chassis.waitUntil(18);
@@ -1597,8 +1597,8 @@ void progSkills() {
     cascade.returnToBottom();
     claw.matchload(); // jaws pulling in before it reaches the pin
     // backward to the first pin cone combo, swing onto it, grab
-    chassis.turnToPoint(14.5, -11.5, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3});
-    chassis.moveToPoint(14.5, -11.5, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
+    chassis.turnToPoint(15.5, -11.5, 1500, {.forwards = false, .minSpeed = 30, .earlyExitRange = 3});
+    chassis.moveToPoint(15.5, -11.5, 1400, {.forwards = false, .minSpeed = 35, .earlyExitRange = 2});
     chassis.swingToHeading(0, DriveSide::LEFT, 700, {.minSpeed = 90, .earlyExitRange = 5});
     chassis.waitUntilDone();
     wallReset();
@@ -1650,12 +1650,13 @@ void progSkills() {
     claw.close(skillsGrip); // jaws pulling in before it reaches the pin
     pros::delay(500);
     chassis.moveToPoint(24, 2, 1500, {.forwards = false, .maxSpeed = 60, .minSpeed = 25, .earlyExitRange = 1, .pidSelector = 1});
-    cascade.moveToHeight(31);
-    pros::delay(1300);
-    cascade.returnToBottom4V();
-    pros::delay(200);
+    cascade.moveToHeight(32.5);
+    chassis.waitUntilDone();
+    cascade.moveToHeight(26);
+    pros::delay(500);
     claw.open();
     cascade.returnToBottom6V();
+    pros::delay(500);
     chassis.moveToPoint(22.5, 24, 1300, {.forwards = true, .minSpeed = 35, .earlyExitRange = 2});
     chassis.turnToPoint(57.5, 0, 1500, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     // ----------------------------------
@@ -1672,9 +1673,9 @@ void progSkills() {
     resetXFromRight();
     resetYFromBack();
     pros::delay(250);
+    cascade.moveToHeight(8);
     // move backwards to docking position
     chassis.moveToPoint(58.5, 0, 1500, {.forwards = true, .minSpeed = 35, .earlyExitRange = 0.75});
-    cascade.stop();
     // move to other alliance goal
     chassis.turnToPoint(28, 0, 1000, {.forwards = false, .minSpeed = 35, .earlyExitRange = 1});
     chassis.moveToPoint(28, 0, 1300, {.forwards = false, .maxSpeed = 50, .earlyExitRange = 1.5});
@@ -1700,9 +1701,9 @@ void progSkills() {
     resetXFromRight();
     resetYFromBack();
     pros::delay(250);
+    cascade.moveToHeight(8);
     // move backwards to docking position
     chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
-    cascade.stop();
     // move to other alliance goal
     chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
     cascade.moveToHeight(13.5);
@@ -1727,9 +1728,9 @@ void progSkills() {
     resetXFromRight();
     resetYFromBack();
     pros::delay(250);
+    cascade.moveToHeight(8);
     // move backwards to docking position
     chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
-    cascade.stop();
     // move to other alliance goal
     chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
     cascade.moveToHeight(16);
@@ -1755,9 +1756,9 @@ void progSkills() {
     resetXFromRight();
     resetYFromBack();
     pros::delay(250);
+    cascade.moveToHeight(8);
     // move backwards to docking position
     chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
-    cascade.stop();
     // move to other alliance goal
     chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
     cascade.moveToHeight(23.5);
@@ -1782,9 +1783,9 @@ void progSkills() {
     resetXFromRight();
     resetYFromBack();
     pros::delay(250);
+    cascade.moveToHeight(8);
     // move backwards to docking position
     chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
-    cascade.stop();
     // move to other alliance goal
     chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
     cascade.moveToHeight(30);
@@ -1810,9 +1811,9 @@ void progSkills() {
     resetXFromRight();
     resetYFromBack();
     pros::delay(250);
+    cascade.moveToHeight(8);
     // move backwards to docking position
     chassis.moveToPoint(59, 0, 1300, {.forwards = true, .minSpeed = 45, .earlyExitRange = 0.75});
-    cascade.stop();
     // move to other alliance goal
     chassis.turnToPoint(50, 20, 1000, {.forwards = false, .maxSpeed = 70, .minSpeed = 35, .pidSelector = 2});
     cascade.moveToHeight(38);
@@ -1820,7 +1821,7 @@ void progSkills() {
     chassis.waitUntilDone();
     cascade.stop();
     cascade.lowerToHeight(34);
-    pros::delay(300);
+    pros::delay(700);
     claw.open();
     cascade.returnToBottom6V();
     // sixth pin
@@ -1834,13 +1835,13 @@ void progSkills() {
     resetXFromRight();
     resetYFromBack();
     pros::delay(250);
-    claw.close(skillsGrip);
+    cascade.moveToHeight(8);
     // move backwards to docking position
     chassis.moveToPoint(58.5, 45, 2000, {.forwards = true, .minSpeed = 25});
     cascade.moveToHeight(8);
     cascade.stop();
     chassis.turnToHeading(90, 1500, {.minSpeed = 45, .earlyExitRange = 1});
-    chassis.moveToPoint(69, 48, 1000, {.forwards = true, .minSpeed = 35, .earlyExitRange = 1});
+    chassis.moveToPoint(71, 48, 1000, {.forwards = true, .minSpeed = 35, .earlyExitRange = 1});
     superstructure.activeToggle().alignToAlliance(2000);
     cascade.moveToHeight(20);
     motiontest::chainNextMotion(); // Goes before the first move, not between them.
@@ -2155,6 +2156,9 @@ namespace {
 void cascadeBreakaway() {
     if (robot::fieldAutonomousEnabled()) superstructure.cascade().runBreakawayTest();
 }
+void driveMotorBench() {
+    motiontest::runDriveMotorBench();
+}
 }
 
 // ---------------------------------------------------------------------------
@@ -2186,7 +2190,8 @@ const AutonRoutine AUTON_LIST[] = {
     {"Skills Pursuit", skillsPursuit},
     {"farSideTwoGoal", farSideTwoGoal}, // copy of Solo AWP; appended so the indices above stay unchanged
     {"farSideCap", farSideCap}, // copy of farSideTwoGoal; appended
-    {"farSideTwoPinCap", farSideTwoPinCap} // copy of farSideCap; appended
+    {"farSideTwoPinCap", farSideTwoPinCap}, // copy of farSideCap; appended
+    {"Drive Motor Bench", driveMotorBench, false, true}
 };
 
 const int AUTON_COUNT = sizeof(AUTON_LIST) / sizeof(AUTON_LIST[0]);
@@ -2209,7 +2214,7 @@ void runRoutine(int index) {
     // Only autonomous() (field) or the SELECT-tab test run reach here.
     if (!robot::autonomousEnabled()) return;
     if (index < 0 || index >= AUTON_COUNT) return;
-    if (AUTON_LIST[index].fieldOnlyLiftTest && !robot::fieldAutonomousEnabled()) return;
+    if (AUTON_LIST[index].fieldOnlyBench && !robot::fieldAutonomousEnabled()) return;
     superstructure.cascade().stop();
     motiontest::clearHook(); motiontest::clearTimed(); // nothing stale from a previous run
     routeFault.store(false);

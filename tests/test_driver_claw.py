@@ -31,6 +31,7 @@ class DriverClawTests(unittest.TestCase):
                          source.index("} // namespace robot")]
         fixture = r'''
             #include <cassert>
+            #include <optional>
             #include "robot/intake_lift_delay.hpp"
             #include "subsystems/cascade_config.hpp"
             bool homeContact = false;
@@ -39,6 +40,7 @@ class DriverClawTests(unittest.TestCase):
             namespace pros { unsigned millis() { return now; } }
             struct Cascade {
                 bool consumeDriverHomeContact() { bool edge = homeContact; homeContact = false; return edge; }
+                std::optional<uint32_t> consumeClawRelease() { return std::nullopt; }
                 unsigned captureLiftGeneration() { return generation; }
                 bool canMoveToCarryHeightInAutonomous(unsigned token) { return liftAvailable && token == generation; }
                 bool moveToCarryHeightInAutonomous(unsigned token) {
@@ -51,6 +53,7 @@ class DriverClawTests(unittest.TestCase):
                 struct Claw {
                     void service(bool home) { if (home) ++matchloadRequests; }
                     unsigned closeTripToken() const { return trip; }
+                    bool openIfCurrent(uint32_t) { assert(false && "no release requested in this fixture"); return false; }
                 };
                 class Superstructure {
                     Claw claw_;

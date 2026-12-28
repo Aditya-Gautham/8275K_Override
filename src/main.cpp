@@ -127,8 +127,8 @@ bool localAutonAllowed(LocalAuton mode) {
     }
 }
 void runAutonomousRoutine(int index) {
-    const bool liftTest = index >= 0 && index < AUTON_COUNT && AUTON_LIST[index].fieldOnlyLiftTest;
-    if (liftTest && !robot::fieldAutonomousEnabled()) return;
+    const bool bench = index >= 0 && index < AUTON_COUNT && AUTON_LIST[index].fieldOnlyBench;
+    if (bench && !robot::fieldAutonomousEnabled()) return;
     superstructure.claw().stop();
     if (!robot::autonomousEnabled()) return;
     cancelRoutine();
@@ -175,14 +175,14 @@ bool robot::driverEnabled() {
 bool robot::testAutonActive() { return localAuton.load() != LocalAuton::Idle; }
 bool robot::startTestAuton() {
     const int selected = ui::selectedAutonIndex();
-    if (selected < 0 || selected >= AUTON_COUNT || AUTON_LIST[selected].fieldOnlyLiftTest) return false;
+    if (selected < 0 || selected >= AUTON_COUNT || AUTON_LIST[selected].fieldOnlyBench) return false;
     if (DRIVER_SETUP_ALIGNMENT || !cfg::SCREEN_RUN_ENABLED || pros::competition::is_connected()) return false;
     return launchLocalAuton(LocalAuton::Screen, "test-auton");
 }
 bool robot::startDriverSkillsAuton() {
     if (DRIVER_SETUP_ALIGNMENT || DRIVER_SKILLS_AUTON[0] == '\0' || fieldAutonRan.load() || !driverEnabled()) return false;
     const int index = autonIndexByName(DRIVER_SKILLS_AUTON);
-    if (index <= 0 || index >= AUTON_COUNT || AUTON_LIST[index].fieldOnlyLiftTest) return false;
+    if (index <= 0 || index >= AUTON_COUNT || AUTON_LIST[index].fieldOnlyBench) return false;
     const auto mode = pros::competition::is_connected() ? LocalAuton::FieldSkills : LocalAuton::PracticeSkills;
     return launchLocalAuton(mode, "skills-auton");
 }
